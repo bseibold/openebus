@@ -1,0 +1,316 @@
+//! eBUS hardware: timestamped reception and timed arbitration in interrupts;
+//! the protocol logic is `openebus_device::driver::Driver`, run by [`run`].
+//!
+//! - The UART receive interrupt (highest priority, in RAM) reads every byte.
+//!   When arbitration is armed and the byte is a `SYN`, it writes the master
+//!   address at the time given by `openebus_device::timing::plan`.
+//! - A GPIO interrupt on the RX pin timestamps the start edge of each byte.
+
+use core::cell::{Cell, RefCell};
+
+use critical_section::{CriticalSection, Mutex};
+use ebus_protocol::symbols::SYN;
+use embassy_futures::select::{Either4, select4};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
+use embassy_sync::pubsub::PubSubChannel;
+use embassy_time::Timer;
+use esp_hal::Blocking;
+use esp_hal::gpio::interconnect::OutputSignal;
+use esp_hal::gpio::{AnyPin, Event as PinEvent, Flex, Io, Output};
+use esp_hal::interrupt::Priority;
+use esp_hal::peripherals::IO_MUX;
+use esp_hal::time::Instant;
+use esp_hal::uart::{AnyUart, Config as UartConfig, RxConfig, Uart, UartInterrupt};
+use esp_hal::{handler, ram};
+use log::{info, warn};
+use openebus_api::FromDevice;
+use openebus_device::api::SendRequest;
+use openebus_device::driver::{Driver, DriverStats, Input, Output as DriverOutput};
+use openebus_device::timing::{self, ArbitrationPlan, ArbitrationStats};
+
+use crate::{board, config};
+
+/// eBUS bit rate (§2).
+const BAUDRATE: u32 = 2400;
+
+/// Max simultaneous API clients.
+pub const MAX_CLIENTS: usize = 3;
+
+/// A message for one API connection (`to`) or all of them.
+#[derive(Debug, Clone)]
+pub struct Event {
+    pub to: Option<u32>,
+    pub msg: FromDevice,
+}
+
+/// Telegrams, results, status and settings for the API connections.
+pub static EVENTS: PubSubChannel<CriticalSectionRawMutex, Event, 16, MAX_CLIENTS, 1> =
+    PubSubChannel::new();
+
+/// Publishes an event to the API connections (dropped if a client is too slow).
+pub fn publish(to: Option<u32>, msg: FromDevice) {
+    EVENTS
+        .immediate_publisher()
+        .publish_immediate(Event { to, msg });
+}
+
+/// Requests waiting to be sent.
+pub static REQUESTS: Channel<CriticalSectionRawMutex, SendRequest, 8> = Channel::new();
+
+static DRIVER_STATS: Mutex<Cell<DriverStats>> = Mutex::new(Cell::new(DriverStats {
+    bytes: 0,
+    decoded: 0,
+    failed: 0,
+    rx_errors: 0,
+    sent_ok: 0,
+    sent_failed: 0,
+}));
+static ARBITRATION_STATS: Mutex<Cell<ArbitrationStats>> =
+    Mutex::new(Cell::new(ArbitrationStats::new()));
+
+/// Counters for the status page.
+pub fn stats() -> (DriverStats, ArbitrationStats) {
+    critical_section::with(|cs| {
+        (
+            DRIVER_STATS.borrow(cs).get(),
+            ARBITRATION_STATS.borrow(cs).get(),
+        )
+    })
+}
+
+fn update_arbitration_stats(cs: CriticalSection<'_>, f: impl FnOnce(&mut ArbitrationStats)) {
+    let cell = ARBITRATION_STATS.borrow(cs);
+    let mut stats = cell.get();
+    f(&mut stats);
+    cell.set(stats);
+}
+
+// --- interrupt side ---
+
+static RX: Channel<CriticalSectionRawMutex, Input, 64> = Channel::new();
+
+struct Hw {
+    uart: Uart<'static, Blocking>,
+    rx_pin: Flex<'static>,
+}
+
+static HW: Mutex<RefCell<Option<Hw>>> = Mutex::new(RefCell::new(None));
+/// Address to send at the next `SYN`.
+static ARMED: Mutex<Cell<Option<u8>>> = Mutex::new(Cell::new(None));
+/// Start edge of the byte being received (`None` until its first edge).
+static BYTE_START: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
+/// Start edge of the `SYN` after which the address was sent (for measuring its echo).
+static ARBITRATION_SYN: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
+
+fn now_us() -> u64 {
+    Instant::now().duration_since_epoch().as_micros()
+}
+
+/// First edge of a byte: its start bit (§3).
+#[handler(priority = Priority::max())]
+#[ram]
+fn on_rx_edge() {
+    let now = now_us();
+    critical_section::with(|cs| {
+        if let Some(hw) = HW.borrow_ref_mut(cs).as_mut() {
+            hw.rx_pin.clear_interrupt();
+        }
+        let start = BYTE_START.borrow(cs);
+        if start.get().is_none() {
+            start.set(Some(now));
+        }
+    });
+}
+
+#[handler(priority = Priority::max())]
+#[ram]
+fn on_uart() {
+    critical_section::with(|cs| {
+        let mut hw = HW.borrow_ref_mut(cs);
+        let Some(hw) = hw.as_mut() else {
+            return;
+        };
+        let mut buf = [0u8; 16];
+        loop {
+            let len = match hw.uart.read_buffered(&mut buf) {
+                Ok(len) => len,
+                Err(_) => {
+                    let _ = RX.try_send(Input::RxError);
+                    0
+                }
+            };
+            if len == 0 {
+                break;
+            }
+            for &byte in &buf[..len] {
+                let at = now_us();
+                let start = BYTE_START.borrow(cs).take();
+                if let Some(syn_start) = ARBITRATION_SYN.borrow(cs).take()
+                    && let Some(echo_start) = start
+                {
+                    // this is the echo of our address
+                    update_arbitration_stats(cs, |s| s.record_delay(syn_start, echo_start));
+                }
+                let _ = RX.try_send(Input::Byte { byte, at });
+
+                if byte == SYN
+                    && let Some(address) = ARMED.borrow(cs).get()
+                {
+                    arbitrate(cs, hw, address, start);
+                }
+            }
+        }
+        hw.uart.clear_interrupts(UartInterrupt::RxFifoFull.into());
+    });
+}
+
+/// Sends `address` after the `SYN` that started at `syn_start`, if still in time.
+#[ram]
+fn arbitrate(cs: CriticalSection<'_>, hw: &mut Hw, address: u8, syn_start: Option<u64>) {
+    match timing::plan(syn_start, now_us(), board::ARBITRATION_ADVANCE_US) {
+        ArbitrationPlan::Missed => update_arbitration_stats(cs, |s| s.missed += 1),
+        ArbitrationPlan::SendAt(target) => {
+            while now_us() < target {}
+            let _ = hw.uart.write(&[address]);
+            let at = now_us();
+            ARMED.borrow(cs).set(None);
+            ARBITRATION_SYN.borrow(cs).set(syn_start);
+            update_arbitration_stats(cs, |s| s.attempts += 1);
+            let _ = RX.try_send(Input::ArbitrationSent { at });
+        }
+    }
+}
+
+fn send_byte(byte: u8) {
+    critical_section::with(|cs| {
+        if let Some(hw) = HW.borrow_ref_mut(cs).as_mut() {
+            let _ = hw.uart.write(&[byte]);
+        }
+    });
+}
+
+/// Connects the TX pin to the UART (sending enabled for the first time).
+fn attach_tx(pin: AnyPin<'static>) {
+    let signal = OutputSignal::from(pin).with_output_inverter(board::EBUS_TX_INVERTED);
+    critical_section::with(|cs| {
+        let mut hw = HW.borrow_ref_mut(cs);
+        if let Some(Hw { uart, rx_pin }) = hw.take() {
+            *hw = Some(Hw {
+                uart: uart.with_tx(signal),
+                rx_pin,
+            });
+        }
+    });
+    info!("eBUS TX pin enabled");
+}
+
+/// Sets up UART and interrupts. The TX pin stays unconfigured until sending
+/// is enabled (see [`run`]).
+pub fn init(uart: AnyUart<'static>, rx: AnyPin<'static>, io_mux: IO_MUX<'static>) {
+    let mut rx_pin = Flex::new(rx);
+    rx_pin.set_input_enable(true);
+    let rx_signal = rx_pin
+        .peripheral_input()
+        .with_input_inverter(board::EBUS_RX_INVERTED);
+
+    let uart_config = UartConfig::default()
+        .with_baudrate(BAUDRATE)
+        .with_rx(RxConfig::default().with_fifo_full_threshold(1));
+    let mut uart = Uart::new(uart, uart_config)
+        .expect("invalid eBUS UART config")
+        .with_rx(rx_signal);
+    uart.set_interrupt_handler(on_uart);
+    uart.listen(UartInterrupt::RxFifoFull);
+
+    let mut io = Io::new(io_mux);
+    io.set_interrupt_handler(on_rx_edge);
+    // the start bit is the first transition to LOW (§3)
+    rx_pin.listen(if board::EBUS_RX_INVERTED {
+        PinEvent::RisingEdge
+    } else {
+        PinEvent::FallingEdge
+    });
+
+    critical_section::with(|cs| HW.borrow(cs).replace(Some(Hw { uart, rx_pin })));
+}
+
+// --- task side ---
+
+fn led(led: &mut Option<Output<'static>>, on: bool) {
+    if let Some(led) = led {
+        led.set_level(if on { board::LED_ON } else { board::LED_OFF });
+    }
+}
+
+/// Runs the driver: feeds it bytes, requests, ticks and settings changes, and
+/// carries out its outputs.
+#[allow(
+    clippy::large_stack_frames,
+    reason = "the task future is built once at spawn, then lives in static task storage"
+)]
+#[embassy_executor::task]
+pub async fn run(
+    mut tx_pin: Option<AnyPin<'static>>,
+    mut led_rx: Option<Output<'static>>,
+    mut led_tx: Option<Output<'static>>,
+) {
+    let mut driver = Driver::new(config::get());
+    info!(
+        "eBUS driver running (address {:02x})",
+        driver.config().address.0
+    );
+    loop {
+        let wait_us = driver.wait_us(now_us());
+        let accepts = driver.accepts_requests();
+        let next_request = async {
+            if accepts {
+                REQUESTS.receive().await
+            } else {
+                core::future::pending().await
+            }
+        };
+
+        let input = match select4(
+            RX.receive(),
+            next_request,
+            Timer::after_micros(wait_us),
+            config::CHANGED.wait(),
+        )
+        .await
+        {
+            Either4::First(input) => {
+                if input == Input::RxError {
+                    warn!("eBUS receive error");
+                }
+                input
+            }
+            Either4::Second(request) => Input::Request(request),
+            Either4::Third(()) => Input::Tick,
+            Either4::Fourth(config) => Input::ConfigChanged(config),
+        };
+        driver.handle(input, now_us());
+
+        while let Some(output) = driver.poll() {
+            match output {
+                DriverOutput::Arm(address) => {
+                    critical_section::with(|cs| ARMED.borrow(cs).set(Some(address)));
+                }
+                DriverOutput::Cancel => {
+                    critical_section::with(|cs| ARMED.borrow(cs).set(None));
+                }
+                DriverOutput::Send(byte) => send_byte(byte),
+                DriverOutput::AttachTx => {
+                    if let Some(pin) = tx_pin.take() {
+                        attach_tx(pin);
+                    }
+                }
+                DriverOutput::LedRx(on) => led(&mut led_rx, on),
+                DriverOutput::LedTx(on) => led(&mut led_tx, on),
+                DriverOutput::Publish { to, msg } => publish(to, msg),
+            }
+        }
+        let stats = driver.stats();
+        critical_section::with(|cs| DRIVER_STATS.borrow(cs).set(stats));
+    }
+}

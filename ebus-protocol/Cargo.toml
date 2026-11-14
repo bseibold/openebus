@@ -1,0 +1,11 @@
+[package]
+name         = "ebus-protocol"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+description  = "Hardware-independent eBUS protocol primitives (OSI layer 2): symbols, CRC, escaping, telegram decoding"
+license.workspace      = true
+
+# No dependencies and `no_std`: this crate must build for any target
+# (the ESP32 firmware as well as the host for `cargo test`).
+[dependencies]

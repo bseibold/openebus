@@ -1,0 +1,6 @@
+# 4 MB flash: two app slots for OTA updates, NVS for the WiFi setup.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x6000
+ota_0,    app,  ota_0,   0x10000,  0x1F0000
+otadata,  data, ota,     0x200000, 0x2000
+ota_1,    app,  ota_1,   0x210000, 0x1F0000

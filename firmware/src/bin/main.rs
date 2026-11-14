@@ -1,0 +1,158 @@
+#![no_std]
+#![no_main]
+#![deny(
+    clippy::mem_forget,
+    reason = "mem::forget is generally not safe to do with esp_hal types, especially those \
+    holding buffers for the duration of a data transfer."
+)]
+#![deny(clippy::large_stack_frames)]
+
+use core::fmt::Write as _;
+
+use embassy_executor::Spawner;
+use embassy_net::StackResources;
+use embassy_time::{Duration, Timer};
+use esp_backtrace as _;
+use esp_hal::clock::CpuClock;
+use esp_hal::gpio::{Output, OutputConfig};
+use esp_hal::timer::timg::TimerGroup;
+use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
+use log::{error, info, warn};
+use openebus_firmware::{board, bus, config, http, netlog, take_board};
+use static_cell::StaticCell;
+
+extern crate alloc;
+
+// This creates a default app-descriptor required by the esp-idf bootloader.
+// For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
+esp_bootloader_esp_idf::esp_app_desc!();
+
+/// A new firmware confirms itself after running this long with WiFi up.
+const CONFIRM_BOOT_AFTER: Duration = Duration::from_secs(60);
+
+#[allow(
+    clippy::large_stack_frames,
+    reason = "it's not unusual to allocate larger buffers etc. in main"
+)]
+#[esp_rtos::main]
+async fn main(spawner: Spawner) -> ! {
+    netlog::init();
+
+    let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
+    let peripherals = esp_hal::init(config);
+
+    // WiFi needs ~50 KB, provisioning (AP + captive portal) another ~35 KB.
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 66320);
+    esp_alloc::heap_allocator!(size: 72 * 1024);
+
+    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+
+    let board = take_board!(peripherals);
+    info!(
+        "openebus-firmware {} on {}",
+        env!("CARGO_PKG_VERSION"),
+        board::NAME
+    );
+
+    // --- settings (NVS is shared with the WiFi setup) ---
+
+    let nvs = match Nvs::new(peripherals.FLASH) {
+        Ok(nvs) => Some(nvs),
+        Err(e) => {
+            error!("NVS unavailable, settings will not be saved: {e:?}");
+            None
+        }
+    };
+    config::load(nvs).await;
+
+    // --- eBUS (started first: keeps listening while WiFi is being set up) ---
+
+    // The TX pin stays unconfigured (as after reset) until sending is enabled.
+    bus::init(board.ebus_uart, board.ebus_rx, peripherals.IO_MUX);
+    let led = |pin| Output::new(pin, board::LED_OFF, OutputConfig::default());
+    spawner.spawn(
+        bus::run(
+            Some(board.ebus_tx),
+            board.led_rx.map(led),
+            board.led_tx.map(led),
+        )
+        .expect("spawn eBUS driver"),
+    );
+
+    // --- WiFi: saved network, or provisioning AP "openebus-<MAC>" with captive portal ---
+
+    let mut settings = WmSettings {
+        // per attempt to connect to the saved network
+        wifi_conn_timeout: Duration::from_secs(30),
+        // while provisioning, reboot after this time to retry the saved network
+        // (e.g. after a router outage)
+        esp_reset_timeout: Some(Duration::from_secs(600)),
+        // reboot after provisioning: frees the provisioning memory
+        esp_restart_after_connection: true,
+        ..Default::default()
+    };
+    settings.ssid.clear();
+    let _ = write!(
+        settings.ssid,
+        "openebus-{:06X}",
+        esp_hal_wifimanager::get_efuse_mac() & 0xFF_FFFF
+    );
+    info!(
+        "WiFi: connecting (provisioning AP / hostname: {})",
+        settings.ssid
+    );
+
+    // sockets: DHCP, log, HTTP workers
+    static RESOURCES: StaticCell<StackResources<{ 2 + http::WORKERS }>> = StaticCell::new();
+    let resources = RESOURCES.init(StackResources::new());
+
+    static WIFI: StaticCell<WifiManager> = StaticCell::new();
+    let wifi = match esp_hal_wifimanager::init_wm_with(
+        settings,
+        &spawner,
+        nvs,
+        peripherals.WIFI,
+        resources,
+    )
+    .await
+    {
+        Ok(wifi) => WIFI.init(wifi),
+        Err(e) => {
+            error!("WiFi init failed: {e:?}, restarting in 10 s");
+            Timer::after_secs(10).await;
+            esp_hal::system::software_reset();
+        }
+    };
+    info!("WiFi connected, ip {}", wifi.ip());
+
+    let stack = wifi.stack();
+    spawner.spawn(netlog::server(stack).expect("spawn log server"));
+    for _ in 0..http::WORKERS {
+        spawner.spawn(http::server(stack, wifi).expect("spawn HTTP server"));
+    }
+    info!(
+        "api: ws://{ip}/ws / log: nc {ip} {port} / status: http://{ip}/ / update: http://{ip}/update",
+        ip = wifi.ip(),
+        port = netlog::PORT,
+    );
+
+    // --- confirm a freshly updated firmware once it has proven to work ---
+    Timer::after(CONFIRM_BOOT_AFTER).await;
+    confirm_boot();
+
+    loop {
+        Timer::after_secs(3600).await;
+    }
+}
+
+/// Marks the running firmware as valid, so a rollback-capable bootloader keeps it.
+fn confirm_boot() {
+    match esp_hal_ota::Ota::new(openebus_firmware::flash()) {
+        Ok(mut ota) => match ota.mark_app_valid() {
+            Ok(()) => info!("firmware confirmed as valid"),
+            Err(e) => warn!("could not confirm firmware: {e:?}"),
+        },
+        Err(e) => warn!("could not open OTA data: {e:?}"),
+    }
+}

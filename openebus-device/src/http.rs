@@ -1,0 +1,197 @@
+//! Minimal HTTP/1.1 request parsing and routing for the device's server.
+
+use alloc::format;
+use alloc::string::String;
+
+use base64::Engine;
+
+/// Max size of request line + headers.
+pub const MAX_HEAD: usize = 1536;
+
+/// A parsed request head; `body` holds body bytes that arrived with the head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request<'a> {
+    pub method: &'a str,
+    pub path: &'a str,
+    pub query: &'a str,
+    pub content_length: Option<usize>,
+    /// `Sec-WebSocket-Key` of a WebSocket upgrade request (`Upgrade: websocket`).
+    pub ws_key: Option<&'a str>,
+    pub body: &'a [u8],
+}
+
+impl Request<'_> {
+    /// Value of a query parameter (not URL-decoded).
+    pub fn query_param(&self, key: &str) -> Option<&str> {
+        self.query
+            .split('&')
+            .filter_map(|kv| kv.split_once('='))
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    }
+}
+
+/// Parses the head once `buf` contains it completely (`None` otherwise, or
+/// if the head is malformed).
+pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
+    let head_end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = core::str::from_utf8(&buf[..head_end]).ok()?;
+    let mut lines = head.split("\r\n");
+    let mut request_line = lines.next()?.split(' ');
+    let method = request_line.next()?;
+    let target = request_line.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut content_length = None;
+    let mut ws_key = None;
+    let mut upgrade = false;
+    for (name, value) in lines.filter_map(|l| l.split_once(':')) {
+        let (name, value) = (name.trim(), value.trim());
+        if name.eq_ignore_ascii_case("content-length") {
+            content_length = value.parse().ok();
+        } else if name.eq_ignore_ascii_case("sec-websocket-key") {
+            ws_key = Some(value);
+        } else if name.eq_ignore_ascii_case("upgrade") {
+            upgrade = value.eq_ignore_ascii_case("websocket");
+        }
+    }
+    Some(Request {
+        method,
+        path,
+        query,
+        content_length,
+        ws_key: ws_key.filter(|_| upgrade),
+        body: &buf[head_end + 4..],
+    })
+}
+
+/// What to do with a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route<'a> {
+    /// `GET /`: status text.
+    Status,
+    /// `GET /update`: upload page.
+    UpdatePage,
+    /// `POST /update`: firmware upload.
+    Update,
+    /// `GET /ws` with upgrade: WebSocket API, with the client's key.
+    WebSocket(&'a str),
+    /// `GET /ws` without upgrade.
+    UpgradeRequired,
+    NotFound,
+}
+
+pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
+    match (request.method, request.path) {
+        ("GET", "/") => Route::Status,
+        ("GET", "/update") => Route::UpdatePage,
+        ("POST", "/update") => Route::Update,
+        ("GET", "/ws") => request
+            .ws_key
+            .map_or(Route::UpgradeRequired, Route::WebSocket),
+        _ => Route::NotFound,
+    }
+}
+
+/// Head of a response with a known body length.
+pub fn response_head(status: &str, content_type: &str, content_length: usize) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n"
+    )
+}
+
+/// `Sec-WebSocket-Accept` for a `Sec-WebSocket-Key` (RFC 6455, 4.2.2).
+pub fn ws_accept_key(key: &str) -> String {
+    let mut sha1 = sha1_smol::Sha1::new();
+    sha1.update(key.trim().as_bytes());
+    sha1.update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    let mut out = [0u8; 28];
+    let len = base64::engine::general_purpose::STANDARD
+        .encode_slice(sha1.digest().bytes(), &mut out)
+        .unwrap_or(0);
+    String::from(core::str::from_utf8(&out[..len]).unwrap_or(""))
+}
+
+/// The `101 Switching Protocols` response completing a WebSocket upgrade.
+pub fn ws_handshake_response(key: &str) -> String {
+    format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        ws_accept_key(key)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_head() {
+        assert_eq!(parse(b"GET / HTTP/1.1\r\nHost: x\r\n"), None);
+    }
+
+    #[test]
+    fn get_with_query() {
+        let req = parse(b"GET /update?size=10&crc=42 HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        assert_eq!((req.method, req.path), ("GET", "/update"));
+        assert_eq!(req.query_param("size"), Some("10"));
+        assert_eq!(req.query_param("crc"), Some("42"));
+        assert_eq!(req.query_param("other"), None);
+        assert_eq!(req.content_length, None);
+        assert!(req.body.is_empty());
+        assert_eq!(route(&req), Route::UpdatePage);
+    }
+
+    #[test]
+    fn post_with_partial_body() {
+        let req = parse(b"POST /update HTTP/1.1\r\ncontent-LENGTH:  5 \r\n\r\nabc").unwrap();
+        assert_eq!(req.content_length, Some(5));
+        assert_eq!(req.body, b"abc");
+        assert_eq!(route(&req), Route::Update);
+    }
+
+    #[test]
+    fn websocket_upgrade() {
+        let head = b"GET /ws HTTP/1.1\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        let req = parse(head).unwrap();
+        assert_eq!(route(&req), Route::WebSocket("dGhlIHNhbXBsZSBub25jZQ=="));
+
+        // key without upgrade header is not an upgrade
+        let req = parse(b"GET /ws HTTP/1.1\r\nSec-WebSocket-Key: abc\r\n\r\n").unwrap();
+        assert_eq!(route(&req), Route::UpgradeRequired);
+    }
+
+    #[test]
+    fn routes() {
+        let route_of = |head: &'static [u8]| route(&parse(head).unwrap());
+        assert_eq!(route_of(b"GET / HTTP/1.1\r\n\r\n"), Route::Status);
+        assert_eq!(route_of(b"GET /nope HTTP/1.1\r\n\r\n"), Route::NotFound);
+        assert_eq!(route_of(b"POST / HTTP/1.1\r\n\r\n"), Route::NotFound);
+    }
+
+    #[test]
+    fn malformed() {
+        assert_eq!(parse(b"\r\n\r\n"), None);
+        assert_eq!(parse(b"GET\r\n\r\n"), None);
+        assert_eq!(parse(b"\xff\xfe / HTTP/1.1\r\n\r\n"), None);
+    }
+
+    #[test]
+    fn rfc6455_accept_key() {
+        // example from RFC 6455, section 1.3
+        assert_eq!(
+            ws_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+        let response = ws_handshake_response("dGhlIHNhbXBsZSBub25jZQ==");
+        assert!(response.starts_with("HTTP/1.1 101 "));
+        assert!(response.contains("\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n"));
+        assert!(response.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn head() {
+        assert_eq!(
+            response_head("200 OK", "text/plain", 3),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"
+        );
+    }
+}

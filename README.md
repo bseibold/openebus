@@ -1,0 +1,168 @@
+# openebus
+
+Open-source eBUS stack in Rust: firmware for ESP32-based eBUS adapters
+(starting with the eBUS Adapter Shield v5, ESP32-C3) and a host library.
+
+- **eBUS master** in the firmware: arbitration, lockout counter, ACK/NAK and
+  repeats, slave responses; plus decoding of all bus traffic.
+- **WebSocket API** (`ws://<adapter>/ws`, JSON) for receiving telegrams and
+  sending requests; Rust **host library** `openebus` and CLI on top of it.
+- **Sending is off after installation** and has to be enabled explicitly.
+- **WiFi** with setup via access point + captive portal (no USB needed on site),
+  **status page**, **OTA updates**, debug log on TCP port 3333.
+
+## Layout
+
+| Path | What | Runs on |
+|---|---|---|
+| `ebus-protocol/` | eBUS layer 2: symbols, CRC-8, escaping, decoding, encoding, and the master state machine (sans-IO). `no_std`, no dependencies, no hardware. | anywhere: tested on the host |
+| `openebus-api/` | Messages of the WebSocket protocol (serde, `no_std` + alloc), shared by firmware and host. | both |
+| `openebus-device/` | Hardware-independent firmware logic (`no_std` + alloc): bus driver state machine, arbitration timing decision, API message handling, HTTP parsing and routing, OTA upload, settings, status page. | the adapter; tested on the host |
+| `openebus/` | Host library: async client (tokio). | host |
+| `openebus-cli/` | Command line tool `openebus` (monitor / send / config). | host |
+| `firmware/` | Embassy application (esp-hal, esp-rtos): interrupts, UART/GPIO, network and flash glue around `openebus-device`; board support in `src/board/`. | the adapter |
+| `firmware/patches/esp-hal-wifimanager/` | Patched copy of [esp-hal-wifimanager](https://github.com/filipton/esp-hal-wifimanager) 0.6.7 (see below). | |
+| `tools/ota-update.sh` | Build + upload a new firmware over WiFi. | host |
+
+The top-level cargo workspace contains the host-side crates (`cargo test` in the
+repository root runs all tests). `firmware/` is excluded from it and built on its
+own, because it builds for the ESP target (`firmware/.cargo/config.toml`).
+
+Spec section numbers (§) in the code refer to the eBUS specification
+"Physikalische Schicht – OSI 1, Verbindungsschicht – OSI 2", V1.3.1.
+
+## Prerequisites
+
+```sh
+rustup target add riscv32imc-unknown-none-elf   # ESP32-C3
+cargo install espflash --locked
+```
+
+## Getting started
+
+### 1. First flash (once, via USB)
+
+```sh
+cd firmware && cargo run --release
+```
+
+This writes bootloader, partition table (`firmware/partitions.csv`) and the
+app, and shows the USB log. After that, USB is no longer needed.
+
+### 2. WiFi setup
+
+Without a saved (or reachable) network, the adapter opens the open access point
+**`openebus-XXXXXX`** (last 6 hex digits of the MAC). Connect to it; the setup
+page opens by itself (otherwise http://192.168.4.1). Pick your network, enter the
+password, and the adapter saves it, reboots, and joins your network.
+
+- If the saved network is unreachable at boot (e.g. router down), the access
+  point comes up again and the adapter reboots after 10 minutes to retry.
+- The DHCP hostname is also `openebus-XXXXXX`; the IP is shown in your router.
+
+### 3. Remote use
+
+| What | How |
+|---|---|
+| Telegrams | `cargo run -p openebus-cli -- <adapter> monitor` |
+| Log (debug) | `nc <adapter> 3333` |
+| Status | `curl http://<adapter>/` |
+| Update (browser) | http://\<adapter\>/update |
+| Update (CLI) | `tools/ota-update.sh <adapter>` |
+
+Updates are written to the inactive app slot, CRC-verified, and only then
+activated. A new firmware confirms itself after running 60 s with WiFi up.
+
+Log level: `ESP_LOG` in `firmware/.cargo/esp-config.toml` (e.g. `debug` to
+also see arbitration-only frames).
+
+### 4. Sending
+
+```sh
+openebus <adapter> config                 # show settings (sending is disabled initially)
+openebus <adapter> config --tx on         # enable sending (saved on the adapter)
+openebus <adapter> send 08 07 04          # identification of the device at 08
+```
+
+(`openebus` is `cargo run -p openebus-cli --`.) The default master address is
+`ff`: the lowest priority, so the adapter yields to all other masters. The
+adapter does not answer requests addressed to it (slave address).
+
+## WebSocket API
+
+One JSON object per text frame; bus bytes are lowercase hex strings. The types
+are defined in `openebus-api/src/lib.rs`.
+
+```text
+← {"type":"hello","protocol":1,"firmware":"0.1.0","board":"…","config":{…}}
+← {"type":"telegram","ts":81234,"src":"10","dst":"08","pb":"b5","sb":"09","data":"0d","response":"3412"}
+→ {"type":"send","id":7,"dst":"08","pb":"07","sb":"04","data":""}
+← {"type":"result","id":7,"ok":true,"response":"0a…"}
+← {"type":"result","id":8,"ok":false,"error":"no_response"}
+→ {"type":"set_config","tx_enabled":true}
+← {"type":"config","address":"ff","tx_enabled":true,"lockout":3,"retries":3}
+← {"type":"status","signal":true}
+```
+
+Requests are processed one at a time (queue of 8). Telegrams sent by the
+adapter itself also appear as `telegram` messages.
+
+## Things to be aware of
+
+- **Sending is unverified on hardware.** The arbitration timing (address start
+  4300 … 4360 µs after the `SYN` start edge, §6.3/§10.8) depends on interrupt
+  latency and the transceiver; the status page shows the measured range. Tune
+  `ARBITRATION_ADVANCE_US` in the board file if it is outside the window.
+
+- **No authentication**: anyone in your network can send on the bus (once
+  enabled), change settings, view the log and upload a firmware, and anyone near the adapter can use the setup access point while it
+  is open.
+- **Rollback is unverified**: the new firmware is booted as "pending" and
+  confirms itself, but whether a broken update is rolled back automatically
+  depends on the bootloader being built with rollback support, which is not
+  verified for espflash's bundled bootloader. Without it, a firmware that
+  crashes on boot needs USB to recover. Test updates on the bench first.
+- **Patched dependency**: esp-hal-wifimanager 0.6.7 unconditionally declares
+  a nightly-only `#![feature(...)]` that it does not use on stable. The copy in
+  `firmware/patches/` removes that one line (see `[patch.crates-io]` in
+  `firmware/Cargo.toml`). Drop the patch once upstream fixes it.
+
+## Hardware abstraction
+
+- **Chip**: esp-hal supports all ESP32 variants; the chip is selected through
+  cargo features (`esp32c3` in `firmware/Cargo.toml`), and drivers like
+  UART/GPIO are the same API on every chip.
+- **Board**: `firmware/src/board/` maps the adapter's wiring (eBUS RX/TX pins,
+  UART, LEDs, signal polarity) to the generic `Board` struct. The application
+  only uses `Board`, so it does not change for new hardware.
+
+### Adding a board
+
+1. Copy `firmware/src/board/ebus_v5.rs` to `firmware/src/board/<your_board>.rs` and adjust
+   the pins in `take_board!`, plus the `NAME`/polarity constants.
+2. Register it in `firmware/src/board/mod.rs` (`#[cfg(feature = ...)] mod ...; pub use ...::*;`
+   and in the `compile_error!` guard).
+3. In `firmware/Cargo.toml`, add `board-<your-board> = ["<chip>"]`, and add a chip feature
+   like the existing `esp32c3` one if your chip is new.
+4. Check `firmware/partitions.csv` against your flash size.
+5. Build with `cargo build --release --no-default-features --features board-<your-board> --target <target>`:
+
+   | Chip | Target | Toolchain |
+   |---|---|---|
+   | ESP32-C2, C3 | `riscv32imc-unknown-none-elf` | stable |
+   | ESP32-C5, C6, C61, H2 | `riscv32imac-unknown-none-elf` | stable |
+   | ESP32-P4 | `riscv32imafc-unknown-none-elf` | stable |
+   | ESP32, S2, S3 | `xtensa-*-none-elf` | `esp` (install with `espup`) |
+
+## Open points
+
+- [ ] Verify on hardware: eBUS RX/TX polarity and LED polarity (`TODO(verify)` in `board/ebus_v5.rs`).
+- [ ] Verify OTA rollback with the bundled bootloader.
+- [ ] Verify sending on hardware: arbitration delay statistics, `ARBITRATION_ADVANCE_US`.
+- [ ] Slave answering (requests to the adapter's slave address) and ACK for master-master telegrams to it.
+- [ ] Python bindings for the host library.
+- [ ] Idea: firmware integration tests in Espressif's emulator ([esp-emulator](https://github.com/espressif/esp-emulator)).
+  A Rust harness would play the bus on UART1 (`--uart1-tcp`) and check what the firmware decodes.
+  Open questions: whether the RX edge interrupt fires (arbitration may need pin stimulus via `--cosim-tcp`),
+  and whether the WebSocket API is reachable over the emulated WiFi AP. Timing can't be checked this way,
+  since the emulator isn't cycle-accurate.

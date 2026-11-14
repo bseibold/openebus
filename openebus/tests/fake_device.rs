@@ -1,0 +1,148 @@
+//! The client against an in-process fake device speaking the WebSocket protocol.
+
+use futures_util::{SinkExt, StreamExt};
+use openebus::{Byte, Client, ConfigUpdate, Error, ErrorCode, Event, Request};
+use openebus_api::{Config, FromDevice, Hex, PROTOCOL_VERSION, ResultMsg, TelegramMsg, ToDevice};
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+
+/// Starts a fake device; returns its URL.
+async fn fake_device() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut config = Config {
+            address: Byte(0xff),
+            tx_enabled: false,
+            lockout: 3,
+            retries: 3,
+        };
+        let send = |msg: FromDevice| Message::text(serde_json::to_string(&msg).unwrap());
+        ws.send(send(FromDevice::Hello {
+            protocol: PROTOCOL_VERSION,
+            firmware: "test".into(),
+            board: "fake".into(),
+            config,
+        }))
+        .await
+        .unwrap();
+
+        while let Some(Ok(Message::Text(text))) = ws.next().await {
+            let replies = match serde_json::from_str::<ToDevice>(text.as_str()).unwrap() {
+                ToDevice::Send { id, .. } if !config.tx_enabled => {
+                    vec![FromDevice::Result(ResultMsg::err(
+                        id,
+                        ErrorCode::TxDisabled,
+                    ))]
+                }
+                ToDevice::Send {
+                    id,
+                    dst,
+                    pb,
+                    sb,
+                    data,
+                } => {
+                    // answers with the data reversed, and reports the telegram
+                    let mut response = data.0.clone();
+                    response.reverse();
+                    vec![
+                        FromDevice::Telegram(TelegramMsg {
+                            ts: 42,
+                            src: config.address,
+                            dst,
+                            pb,
+                            sb,
+                            data,
+                            response: Some(Hex(response.clone())),
+                        }),
+                        FromDevice::Result(ResultMsg {
+                            id,
+                            ok: true,
+                            response: Some(Hex(response)),
+                            error: None,
+                        }),
+                    ]
+                }
+                ToDevice::GetConfig => vec![FromDevice::Config(config)],
+                ToDevice::SetConfig(update) => match config.apply(&update) {
+                    Ok(new) => {
+                        config = new;
+                        vec![FromDevice::Config(config)]
+                    }
+                    Err(error) => vec![FromDevice::Error {
+                        error,
+                        message: "invalid".into(),
+                    }],
+                },
+            };
+            for reply in replies {
+                ws.send(send(reply)).await.unwrap();
+            }
+        }
+    });
+    format!("ws://{addr}/ws")
+}
+
+#[tokio::test]
+async fn hello_config_and_send() {
+    let client = Client::connect(&fake_device().await).await.unwrap();
+    assert_eq!(client.info().board, "fake");
+    assert!(!client.initial_config().tx_enabled);
+
+    let request = Request::new(0x08, 0x07, 0x04, &[0x01, 0x02]).unwrap();
+    assert!(matches!(
+        client.send(request).await,
+        Err(Error::Device(ErrorCode::TxDisabled))
+    ));
+
+    // invalid value is rejected by the device
+    let bad = ConfigUpdate {
+        address: Some(Byte(0x08)),
+        ..Default::default()
+    };
+    assert!(matches!(
+        client.set_config(bad).await,
+        Err(Error::Device(ErrorCode::Invalid))
+    ));
+
+    let enable = ConfigUpdate {
+        tx_enabled: Some(true),
+        ..Default::default()
+    };
+    assert!(client.set_config(enable).await.unwrap().tx_enabled);
+    assert!(client.config().await.unwrap().tx_enabled);
+
+    let mut telegrams = client.telegrams();
+    let response = client.send(request).await.unwrap();
+    assert_eq!(response, Some(vec![0x02, 0x01]));
+
+    let telegram = telegrams.recv().await.unwrap();
+    assert_eq!(telegram.to_string(), "ff080704020102 / 020201");
+}
+
+#[tokio::test]
+async fn events_include_config_changes() {
+    let client = Client::connect(&fake_device().await).await.unwrap();
+    let mut events = client.events();
+    client
+        .set_config(ConfigUpdate {
+            lockout: Some(5),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    match events.recv().await.unwrap() {
+        Event::Config(config) => assert_eq!(config.lockout, 5),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn connect_fails_without_device() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    drop(listener);
+    assert!(Client::connect(&url).await.is_err());
+}

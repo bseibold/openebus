@@ -1,0 +1,49 @@
+//! Hardware-independent logic of the openebus firmware.
+//!
+//! Everything here is `no_std` + alloc and tested on the host; the firmware
+//! only adds interrupts, registers, the network stack and flash access.
+//!
+//! - [`driver`]: bus driver (decoding, master, requests, settings, signal)
+//! - [`timing`]: arbitration timing decided in the receive interrupt
+//! - [`api`]: WebSocket API message handling
+//! - [`http`]: request parsing, routing, WebSocket handshake
+//! - [`ota`]: firmware upload
+//! - [`config`]: settings storage
+//! - [`status`]: status page
+
+#![no_std]
+
+extern crate alloc;
+
+pub mod api;
+pub mod config;
+pub mod driver;
+pub mod http;
+pub mod ota;
+pub mod status;
+pub mod timing;
+
+/// Log level from a name (`ESP_LOG` at build time); default `info`.
+pub fn log_level(name: Option<&str>) -> log::LevelFilter {
+    match name {
+        Some(l) if l.eq_ignore_ascii_case("trace") => log::LevelFilter::Trace,
+        Some(l) if l.eq_ignore_ascii_case("debug") => log::LevelFilter::Debug,
+        Some(l) if l.eq_ignore_ascii_case("warn") => log::LevelFilter::Warn,
+        Some(l) if l.eq_ignore_ascii_case("error") => log::LevelFilter::Error,
+        Some(l) if l.eq_ignore_ascii_case("off") => log::LevelFilter::Off,
+        _ => log::LevelFilter::Info,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use log::LevelFilter;
+
+    #[test]
+    fn log_levels() {
+        assert_eq!(super::log_level(None), LevelFilter::Info);
+        assert_eq!(super::log_level(Some("DEBUG")), LevelFilter::Debug);
+        assert_eq!(super::log_level(Some("off")), LevelFilter::Off);
+        assert_eq!(super::log_level(Some("nonsense")), LevelFilter::Info);
+    }
+}

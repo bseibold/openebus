@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members  = ["ebus-protocol", "openebus-api", "openebus-device", "openebus", "openebus-cli"]
+# The firmware builds for the ESP target (see firmware/.cargo/config.toml).
+exclude  = ["firmware"]
+
+[workspace.package]
+edition      = "2024"
+rust-version = "1.95"
+license      = "MIT OR Apache-2.0"
+version      = "0.1.0"

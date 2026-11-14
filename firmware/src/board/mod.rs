@@ -1,0 +1,40 @@
+//! Board support: everything that differs between adapter hardware.
+//!
+//! Each board lives in its own module and provides:
+//! - the constants `NAME`, `EBUS_RX_INVERTED`, `EBUS_TX_INVERTED`,
+//!   `ARBITRATION_ADVANCE_US`, `LED_ON`
+//! - a `take_board!(peripherals)` macro building a [`Board`] from the pins it uses
+//!
+//! The rest of the firmware only uses [`Board`] and these constants, so a new
+//! board (also on a different ESP32 variant) needs no changes elsewhere.
+
+use esp_hal::gpio::{AnyPin, Level};
+use esp_hal::uart::AnyUart;
+
+/// The hardware resources used by the eBUS side of the firmware.
+pub struct Board<'d> {
+    /// UART connected to the eBUS transceiver.
+    pub ebus_uart: AnyUart<'d>,
+    /// eBUS receive line (bus → ESP).
+    pub ebus_rx: AnyPin<'d>,
+    /// eBUS transmit line (ESP → bus).
+    pub ebus_tx: AnyPin<'d>,
+    /// LED signalling eBUS receive activity, if present.
+    pub led_rx: Option<AnyPin<'d>>,
+    /// LED signalling eBUS transmit activity, if present.
+    pub led_tx: Option<AnyPin<'d>>,
+}
+
+/// The output level that switches an LED off.
+pub const LED_OFF: Level = match LED_ON {
+    Level::High => Level::Low,
+    Level::Low => Level::High,
+};
+
+#[cfg(feature = "board-ebus-v5")]
+mod ebus_v5;
+#[cfg(feature = "board-ebus-v5")]
+pub use ebus_v5::*;
+
+#[cfg(not(any(feature = "board-ebus-v5")))]
+compile_error!("No board selected: enable exactly one `board-*` feature.");

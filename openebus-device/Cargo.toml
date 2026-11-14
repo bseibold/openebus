@@ -1,0 +1,20 @@
+[package]
+name        = "openebus-device"
+description = "Hardware-independent device logic of the openebus firmware (bus driver, API, HTTP, OTA, settings)"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+# no_std + alloc: used by the firmware, tested on the host.
+[dependencies]
+ebus-protocol     = { path = "../ebus-protocol" }
+openebus-api      = { path = "../openebus-api" }
+serde_json        = { version = "1.0.154", default-features = false, features = ["alloc"] }
+sha1_smol         = { version = "1", default-features = false }
+base64            = { version = "0.22", default-features = false }
+embedded-io-async = "0.7.0"
+log               = "0.4.27"
+
+[dev-dependencies]
+embassy-futures = "0.1.2"
