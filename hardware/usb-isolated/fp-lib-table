@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "openebus_jlc") (type "KiCad") (uri "${KIPRJMOD}/../lib/openebus_jlc.pretty") (options "") (descr "footprints from JLCPCB/EasyEDA (easyeda2kicad)"))
+)

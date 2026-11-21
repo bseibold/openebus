@@ -1,0 +1,5 @@
+(version 1)
+
+(rule "isolation"
+  (condition "(A.NetClass == 'Bus' || A.NetClass == 'BusPower') && B.NetName != '' && B.NetClass != 'Bus' && B.NetClass != 'BusPower'")
+  (constraint clearance (min 5mm)))

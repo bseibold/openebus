@@ -24,3 +24,12 @@ target/
 
 # Ignore .DS_Store file in mac
 **/.DS_Store
+
+# Python
+__pycache__/
+
+# KiCad local files
+*-backups/
+*.kicad_prl
+fp-info-cache
+*.lck
