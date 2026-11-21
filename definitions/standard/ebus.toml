@@ -1,0 +1,74 @@
+# Standard eBUS messages (application layer specification V1.6.1),
+# independent of the manufacturer. Values that other messages carry more
+# precisely get the command as suffix (e.g. outside_temp_0503) and the
+# category "duplicates".
+
+# 05 03 block 1: operational data of the heat generator (§3.2.4)
+[[message]]
+name = "operational_data_0503"
+pb = 0x05
+sb = 0x03
+data = "01"
+fields = [
+  { name = "state", at = 1, type = "u8", category = "operation" },
+  { name = "flame", at = 2, type = "bit", bit = 3, category = "operation" },
+  { name = "pump", at = 2, type = "bit", bit = 6, category = "operation" },
+  { name = "alarm", at = 2, type = "bit", bit = 7, category = "operation" },
+  { name = "modulation", at = 3, type = "u8", invalid = 0xff, unit = "%", category = "power" },
+  { name = "boiler_temp_0503", at = 4, type = "data1c", unit = "°C", category = "duplicates" },
+  { name = "return_temp_0503", at = 5, type = "u8", invalid = 0xff, unit = "°C", category = "duplicates" },
+  { name = "water_temp_0503", at = 6, type = "u8", invalid = 0xff, unit = "°C", category = "duplicates" },
+  { name = "outside_temp_0503", at = 7, type = "i8", invalid = 0x3f, unit = "°C", category = "duplicates" },
+]
+
+# 05 07: operational data of the controller to the heat generator (§3.2.9)
+[[message]]
+name = "controller_data_0507"
+pb = 0x05
+sb = 0x07
+fields = [
+  { name = "heat_request", at = 0, type = "u8", category = "operation" },  # 00 off, 01 none, 55 water, aa heating, ...
+  { name = "action", at = 1, type = "u8", category = "operation" },
+  { name = "target_flow_temp_0507", at = 2, type = "data2c", unit = "°C", category = "duplicates" },
+  { name = "target_pressure_0507", at = 4, type = "data2b", unit = "bar", category = "duplicates" },
+  { name = "target_modulation_0507", at = 6, type = "data1c", unit = "%", category = "duplicates" },
+  { name = "target_water_temp_0507", at = 7, type = "data1c", unit = "°C", category = "duplicates" },
+]
+
+# 07 00: date/time of a master, with outside temperature (§3.3.1)
+[[message]]
+name = "datetime_0700"
+pb = 0x07
+sb = 0x00
+fields = [
+  { name = "outside_temp_0700", at = 0, type = "data2b", unit = "°C", category = "duplicates" },
+]
+
+# 07 04: identification (§3.3.5), broadcast or as response
+[[message]]
+name = "identification_0704"
+pb = 0x07
+sb = 0x04
+len = 10
+fields = [
+  { name = "manufacturer", at = 0, type = "u8", category = "device" },
+  { name = "unit_id", at = 1, type = "hex", len = 5, category = "device" },
+  { name = "sw_version", at = 6, type = "bcd", category = "device" },
+  { name = "sw_revision", at = 7, type = "bcd", category = "device" },
+  { name = "hw_version", at = 8, type = "bcd", category = "device" },
+  { name = "hw_revision", at = 9, type = "bcd", category = "device" },
+]
+
+# 08 00: target values of a controller to other controllers (§3.4.1)
+[[message]]
+name = "targets_0800"
+pb = 0x08
+sb = 0x00
+fields = [
+  { name = "target_flow_temp_0800", at = 0, type = "data2b", unit = "°C", category = "duplicates" },
+  { name = "outside_temp_0800", at = 2, type = "data2b", unit = "°C", category = "duplicates" },
+  { name = "forced_power_0800", at = 4, type = "data1b", unit = "%", category = "duplicates" },
+  { name = "water_active", at = 5, type = "bit", bit = 0, category = "hot_water" },
+  { name = "heating_active", at = 5, type = "bit", bit = 1, category = "operation" },
+  { name = "target_water_temp_0800", at = 6, type = "data2b", unit = "°C", category = "hot_water" },
+]

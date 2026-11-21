@@ -1,0 +1,103 @@
+# Wolf KM: cascade module
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+
+[device]
+title = "Wolf KM"
+description = "cascade module"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 2, name = "set_header_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Set header temperature", de = "Sammlersolltemperatur" } },
+  { key = 44, name = "modulation_level_boilers", type = "u16", unit = "%", category = "power", text = { en = "Modulation level boilers", de = "Modulationsgrad Heizgeräte" } },
+  { key = 101, name = "mixer_circuit_operating_status", type = "u16", category = "heating_circuit", text = { en = "Mixer circuit operating status", de = "Betriebsstatus Mischerkreis" } },  # also: operating_status_output_a1
+  { key = 140, name = "overall_modulation_level", type = "u16", unit = "%", category = "power", text = { en = "Overall modulation level", de = "Gesamtmodulationsgrad" } },
+  { key = 386, name = "dhw_circulation_pump", type = "u16", category = "settings", text = { en = "DHW circulation pump", de = "Zirkulationspumpe" }, values = { "0" = "DHW circulation pump always off", "1" = "DHW circulation pump always on", "2" = "DHW circulation pump 5 min. on and 5 min. off", "3" = "DHW circulation pump 2 min. on and 8 min. off" } },
+  { key = 389, name = "blocking_time", type = "u16", unit = "min", category = "settings", text = { en = "Blocking time", de = "Sperrzeit" } },
+  { key = 469, name = "set_buffer_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Set buffer temperature", de = "Puffersolltemperatur" } },
+  { key = 623, name = "hysteresis_collector_temperature_heating_operation", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis collector temperature heating operation", de = "Hysterese Sammlertemperatur Heizbetrieb" } },
+  { key = 644, name = "maximum_flow_temperature_heating", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum flow temperature, heating", de = "Maximale Vorlauftemperatur Heizung" } },
+  { key = 660, name = "mode", type = "u16", category = "settings", text = { en = "Mode", de = "Modus" } },
+  { key = 664, name = "analogue_input_flow_sensor_fl", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Analogue input, flow sensor FL", de = "Analogeingang Vorlauffühler VF" } },
+  { key = 670, name = "tn_header_temperature_control", type = "u16", unit = "s", category = "settings", text = { en = "Tn header temperature control", de = "Tn Sammlertemperaturregelung" } },
+  { key = 671, name = "1_kp_header_temperature_switch_on", type = "u16", unit = "K/%", category = "settings", text = { en = "1/Kp header temperature switch on", de = "1/Kp Sammlertemperaturregelung Zuschaltung" } },
+  { key = 672, name = "1_kp_header_temperature_switch_off", type = "u16", unit = "K/%", category = "settings", text = { en = "1/Kp header temperature switch off", de = "1/Kp Sammlertemperaturregelung Abschaltung" } },
+  { key = 829, name = "control_deviation", factor = 0.1, unit = "K", category = "water_side", text = { en = "Control deviation", de = "Regelabweichung" } },
+  { key = 919, name = "modulation_stop", type = "u16", category = "settings", text = { en = "Modulation stop", de = "Modulationsstop" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 920, name = "hysteresis_modulation_stop", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis, modulation stop", de = "Hysterese Modulationsstop" } },
+  { key = 921, name = "set_boiler_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Set boiler temperature", de = "Kesselsollwert" } },
+  { key = 922, name = "hysteresis_set_boiler_temperature", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis, set boiler temperature", de = "Hysterese Kesselsollwert" } },
+  { key = 923, name = "set_buffer_temperature_923", factor = 0.1, unit = "°C", category = "settings", text = { en = "Set buffer temperature", de = "Puffersollwert" } },
+  { key = 924, name = "hysteresis_set_buffer_temperature", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis, set buffer temperature", de = "Hysterese Puffersollwert" } },
+  { key = 1369, name = "modulation_level_boiler_1", type = "u16", unit = "%", category = "power", text = { en = "Modulation level boiler 1", de = "Modulationsgrad Heizgerät 1" } },
+  { key = 1370, name = "modulation_level_boiler_2", type = "u16", unit = "%", category = "power", text = { en = "Modulation level boiler 2", de = "Modulationsgrad Heizgerät 2" } },
+  { key = 1371, name = "modulation_level_boiler_3", type = "u16", unit = "%", category = "power", text = { en = "Modulation level boiler 3", de = "Modulationsgrad Heizgerät 3" } },
+  { key = 1372, name = "modulation_level_boiler_4", type = "u16", unit = "%", category = "power", text = { en = "Modulation level boiler 4", de = "Modulationsgrad Heizgerät 4" } },
+  { key = 1373, name = "modulation_level_boiler_5", type = "u16", unit = "%", category = "power", text = { en = "Modulation level boiler 5", de = "Modulationsgrad Heizgerät 5" } },
+  { key = 1482, name = "pump_control_lead_boiler", type = "u16", category = "settings", text = { en = "Pump control, lead boiler", de = "Pumpensteuerung Führungskessel" }, values = { "0" = "Pump control, lead boiler OFF", "1" = "Pump control, lead boiler ON" } },
+  { key = 1483, name = "forced_output_during_cylinder_charging", type = "u16", category = "settings", text = { en = "Forced output during cylinder charging", de = "Leistungszwang bei Speicherladung" } },
+  { key = 1484, name = "hysteresis_parallel_mode", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis, parallel mode", de = "Hysterese Parallelbetrieb" } },
+  { key = 1600, name = "min_header_temperature_for_cooling_mode", factor = 0.1, unit = "°C", category = "settings", text = { en = "Min. header temperature for cooling mode", de = "Minimale Sammlertemperatur Kühlbetrieb" } },
+  { key = 1601, name = "hysteresis_header_temperature_for_cooling_mode", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis header temperature for cooling mode", de = "Hysterese Sammlertemperatur Kühlbetrieb" } },
+  { key = 1602, name = "tn_header_temperature_switch_off", type = "u16", unit = "s", category = "settings", text = { en = "Tn header temperature switch off", de = "Tn Sammlertemperaturregelung Abschaltung" } },
+  { key = 1603, name = "taf_function_on_off_runtime_switch_off_stop", type = "u16", unit = "min", category = "settings", text = { en = "TAF function ON/OFF, runtime switch off stop", de = "TAF-Funktion EIN/AUS, Laufzeit Abschaltstopp" } },
+  { key = 1607, name = "ebus_voltage", type = "u16", unit = "V", category = "operation", text = { en = "eBus voltage", de = "eBus Spannung" } },
+  { key = 1608, name = "status_cascade_operation", type = "u16", category = "operation", text = { en = "Status cascade operation", de = "Betriebsstatus Kaskadenbetrieb" } },
+  { key = 2093, name = "operating_mode_0_10_v_input", type = "u16", category = "settings", text = { en = "Operating mode 0 -10 V input", de = "Betriebsmodus 0-10V Eingang" } },
+  { key = 2405, name = "detected_cascade_boilers", type = "u16", category = "operation", text = { en = "Detected cascade boilers", de = "Erkannte Kaskadenkessel" } },
+  { key = 2554, name = "maximum_header_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum header temperature", de = "Maximale Sammlertemperatur" } },
+  { key = 2555, name = "minimum_header_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Minimum header temperature", de = "Minimale Sammlertemperatur" } },
+  { key = 2558, name = "hours_to_boiler_sequence_change", type = "u16", unit = "h", category = "settings", text = { en = "Hours to boiler sequence change", de = "STD. bis zum Heizgerätefolgewechsel" } },
+  { key = 2593, name = "configuration", type = "u16", category = "settings", text = { en = "Configuration", de = "Konfiguration" } },
+  { key = 2594, name = "ebus_current", type = "u16", unit = "mA", category = "operation", text = { en = "eBus current", de = "eBus Strom" } },
+  { key = 2601, name = "dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "DHW temperature", de = "Warmwassertemperatur" } },  # also: analogue_input_e1
+  { key = 2601, name = "analogue_input_e1_digital", type = "u16", category = "operation", text = { en = "Analogue input E1 digital", de = "Analogeingang E1 digital" }, values = { "0" = "Open", "1" = "Closed" } },
+  { key = 2602, name = "analogue_input_e2", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Analogue input E2", de = "Analogeingang E2" } },
+  { key = 2602, name = "analogue_input_e2_digital", type = "u16", category = "operation", text = { en = "Analogue input E2 digital", de = "Analogeingang E2 digital" }, values = { "0" = "Closed", "1" = "Open" } },
+  { key = 2603, name = "flow_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Flow temperature", de = "Vorlauftemperatur" } },  # also: analogue_input_flow_sensor_fl
+  { key = 2604, name = "header_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Header temperature", de = "Sammlertemperatur" } },  # also: analogue_input_header_sensor_saf
+  { key = 2605, name = "input_0_10v_config_12", factor = 0.1, unit = "V", category = "operation", text = { en = "Input 0-10V (Config 12)", de = "Eingang 0-10V (Konfig 12)" } },
+  { key = 2652, name = "configuration_input_e2", type = "u16", category = "settings", text = { en = "Configuration input E2", de = "Konfiguration Eingang E2" }, values = { "0" = "No function", "1" = "Fault message input", "2" = "On/off switch", "3" = "Dew point monitor" } },
+  { key = 2701, name = "output_a1", type = "u16", category = "operation", text = { en = "Output A1", de = "Ausgang A1" }, values = { "0" = "OFF", "1" = "ON" } },  # also: cylinder_charging_pump, heating_circuit_pump
+  { key = 2702, name = "output_mm_zu", type = "u16", category = "operation", text = { en = "Output MM-ZU", de = "Ausgang MM-ZU" }, values = { "0" = "OFF", "1" = "ON" } },  # also: mixer_motor_close
+  { key = 2703, name = "output_mm_auf", type = "u16", category = "operation", text = { en = "Output MM-AUF", de = "Ausgang MM-AUF" }, values = { "0" = "OFF", "1" = "ON" } },  # also: mixer_motor_open
+  { key = 2704, name = "output_mixer_pump", type = "u16", category = "operation", text = { en = "Output MKP", de = "Ausgang MKP" }, values = { "0" = "OFF", "1" = "ON" } },  # also: mixer_circuit_pump
+  { key = 10834, name = "total_modulation_level_external_config_12", type = "u16", unit = "%", category = "power", text = { en = "Total modulation level external (Config 12)", de = "Gesamtmodulationsgrad extern (Konfig 12)" } },
+  { key = 10835, name = "set_header_temperature_external_config_12", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Set header temperature external (Config 12)", de = "Sammlersolltemperatur extern (Konfig 12)" } },
+  { key = 10836, name = "default_external_operating_mode_heating_or_cooling_mode_conf", type = "u16", category = "operation", text = { en = "Default external operating mode: heating or cooling mode (Config 12)", de = "Vorgabe Betriebsart extern: Heiz- oder Kühlbetrieb (Konfig 12)" } },
+  { key = 20026, name = "selection_type_of_heating_requirement_for_electric_heater_au", type = "u16", category = "settings", text = { en = "Selection Type of heating requirement for electric heater/ZWE", de = "Auswahl Art der Heizungsanforderung für E-Heizstab/ZWE" } },
+  { key = 20027, name = "bivalence_point_activation_of_electric_heating_rod", factor = 0.1, unit = "°C", category = "settings", text = { en = "Bivalence point activation of electric heating rod", de = "Bivalenzpunkt Aktivierung E-Heizstab" } },
+  { key = 20028, name = "control_type_aux_heater_external_boiler", type = "u16", category = "settings", text = { en = "Control type ZWE/Fremdkessel", de = "Ansteuerungsart ZWE/Fremdkessel" } },
+  { key = 20029, name = "operating_mode_3wuv_for_config_13_14", type = "u16", category = "settings", text = { en = "Operating mode 3WUV for config 13/14", de = "Betriebsart 3WUV bei Konfig 13/14" } },
+  { key = 20030, name = "soft_start", type = "u16", unit = "min", category = "settings", text = { en = "Soft start", de = "Softstart" } },
+  { key = 20031, name = "lock_time_for_domestic_hot_water_preparation_or_external_hea", type = "u16", unit = "min", category = "settings", text = { en = "Lock time for domestic hot water preparation or external heat demand", de = "Sperrzeit für Brauchwasserbereitung od. ext. Wärmeanforderung" } },
+  { key = 20033, name = "total_modulation_level_add_heat_generator_e_heating", type = "u16", unit = "%", category = "power", text = { en = "Total modulation level add. heat generator/e-heating", de = "Gesamtmodulationsgrad ZWE/E-Heizung" } },
+  { key = 20034, name = "remaining_running_time_heater_sequence_change", type = "u16", unit = "h", category = "energy", text = { en = "Remaining running time Heater sequence change", de = "Restlaufzeit Heizgerätefolgewechsel" } },
+  { key = 64970, name = "boiler_sequence_a_1", type = "u16", category = "operation", text = { en = "Boiler sequence A 1", de = "Heizgerätefolge A 1" } },
+  { key = 64971, name = "boiler_sequence_a_2", type = "u16", category = "operation", text = { en = "Boiler sequence A 2", de = "Heizgerätefolge A 2" } },
+  { key = 64972, name = "boiler_sequence_a_3", type = "u16", category = "operation", text = { en = "Boiler sequence A 3", de = "Heizgerätefolge A 3" } },
+  { key = 64973, name = "boiler_sequence_a_4", type = "u16", category = "operation", text = { en = "Boiler sequence A 4", de = "Heizgerätefolge A 4" } },
+  { key = 64974, name = "boiler_sequence_a_5", type = "u16", category = "operation", text = { en = "Boiler sequence A 5", de = "Heizgerätefolge A 5" } },
+  { key = 64980, name = "boiler_sequence_b_1", type = "u16", category = "operation", text = { en = "Boiler sequence B 1", de = "Heizgerätefolge B 1" } },
+  { key = 64981, name = "boiler_sequence_b_2", type = "u16", category = "operation", text = { en = "Boiler sequence B 2", de = "Heizgerätefolge B 2" } },
+  { key = 64982, name = "boiler_sequence_b_3", type = "u16", category = "operation", text = { en = "Boiler sequence B 3", de = "Heizgerätefolge B 3" } },
+  { key = 64983, name = "boiler_sequence_b_4", type = "u16", category = "operation", text = { en = "Boiler sequence B 4", de = "Heizgerätefolge B 4" } },
+  { key = 64984, name = "boiler_sequence_b_5", type = "u16", category = "operation", text = { en = "Boiler sequence B 5", de = "Heizgerätefolge B 5" } },
+  { key = 65002, name = "modulation_level_start_up", type = "u16", unit = "%", category = "settings", text = { en = "Modulation level, start-up", de = "Modulationsgrad Zuschaltung" } },
+  { key = 65003, name = "modulation_level_shutdown", type = "u16", unit = "%", category = "settings", text = { en = "Modulation level, shutdown", de = "Modulationsgrad Abschaltung" } },
+  { key = 65005, name = "selection_boiler_sequence", type = "u16", category = "settings", text = { en = "Selection, boiler sequence", de = "Auswahl Heizgerätefolge" }, values = { "0" = "A", "1" = "B", "2" = "C", "3" = "D" } },
+]

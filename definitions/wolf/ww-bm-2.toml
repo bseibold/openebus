@@ -1,0 +1,34 @@
+# Wolf WW BM-2: hot water of the control module BM-2
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): Timeprog03F1/TIMEPROG_03F1 (168), UnicodeTextConverter/UnicodeWithSpecialNull (1)
+
+[device]
+title = "Wolf WW BM-2"
+description = "hot water of the control module BM-2"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 19, name = "set_dhw_temperature_adjusted", factor = 0.1, unit = "°C", category = "settings", text = { en = "Set DHW temperature, adjusted", de = "Warmwassersolltemperatur eingestellt" } },
+  { key = 2601, name = "analogue_input_e1", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Analogue input E1", de = "Analogeingang E1" } },
+  { key = 10101, name = "prog_select", type = "u16", category = "settings", text = { en = "Prog. select.", de = "Programmwahl" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Permanent" } },
+  { key = 10133, name = "afb_program_selection", type = "u16", category = "operation", text = { en = "AFB program selection", de = "Programmwahl AFB" }, values = { "0" = "Standby", "1" = "Automatic mode", "2" = "Continuous operation" } },  # also: program_selection_remote_control
+  { key = 10134, name = "dhw_status", type = "u16", category = "hot_water", text = { en = "DHW status", de = "Warmwasser Status" }, values = { "0" = "Deactivated", "1" = "Initialisation", "2" = "Pasteurisation function", "3" = "Remote switch on", "4" = "1x DHW", "5" = "ON", "6" = "Ready, no charge", "7" = "Solar mode", "8" = "Reduced mode", "9" = "OFF", "10" = "ON", "11" = "Ready, no charge", "12" = "Standby", "13" = "SmartHome", "14" = "SmartGrid" } },
+  { key = 10158, name = "time_program", type = "u16", category = "settings", text = { en = "Time program", de = "Zeitprogramm" }, values = { "1" = "1", "2" = "2", "3" = "3" } },
+  { key = 10903, name = "smarthome_dhw_set_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "SmartHome DHW set temperature", de = "Warmwassersolltemperatur SmartHome" } },
+  { key = 10904, name = "smarthome_program_selection", type = "u16", category = "operation", text = { en = "SmartHome program selection", de = "Programmwahl SmartHome" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Permanent" } },
+]

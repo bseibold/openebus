@@ -1,0 +1,44 @@
+# Wolf RM-2: room module RM-2
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): BM2Time/BM2Time (1), Timeprog03F1/TIMEPROG_03F1 (7), Timespan/TIMESPAN_DD_HH_MM (2), other command (service 4022) (2)
+
+[device]
+title = "Wolf RM-2"
+description = "room module RM-2"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 8, name = "economy_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Economy temperature", de = "Spartemperatur" } },
+  { key = 19, name = "set_dhw_temperature_adjusted", factor = 0.1, unit = "°C", category = "settings", text = { en = "Set DHW temperature, adjusted", de = "Warmwassersolltemperatur eingestellt" } },
+  { key = 41, name = "room_temperature_pi_controller_kp", type = "u16", unit = "K/K", category = "settings", text = { en = "Room temperature PI controller Kp", de = "PI-Regler Raumtemperatur Kp" } },
+  { key = 42, name = "room_temperature_pi_controller_tn", factor = 0.1, unit = "K/(K*h)", category = "settings", text = { en = "Room temperature PI controller Tn", de = "PI-Regler Raumtemperatur Tn" } },
+  { key = 257, name = "pasteurisation_function", type = "u16", category = "operation", text = { en = "Pasteurisation function", de = "Antilegionellenfunktion" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 265, name = "room_sensor_matching", factor = 0.1, unit = "K", category = "settings", text = { en = "Room sensor matching", de = "Anpassung Raumfühler" } },
+  { key = 5504, name = "ventilation_level_as_a_number_on_the_slider", category = "settings", text = { en = "Ventilation level as a number on the slider", de = "Lüftungsstufe als Zahl für Slider" } },  # also: ventilation_level_set
+  { key = 5505, name = "type_of_time_program", type = "u16", category = "settings", text = { en = "Type of time program", de = "Typ des Zeitprogramms" }, values = { "0" = "Day program", "1" = "Week program (app)" } },  # also: ventilation_time_program
+  { key = 5506, name = "day_of_week", type = "u16", category = "operation", text = { en = "Day of week", de = "Wochentag" }, values = { "1" = "Monday", "2" = "Tuesday", "3" = "Wednesday", "4" = "Thursday", "5" = "Friday", "6" = "Saturday", "7" = "Sunday" } },
+  { key = 5520, name = "battery_charge_level", type = "u16", category = "operation", text = { en = "Battery charge level", de = "Batterieladezustand" }, values = { "1" = "Empty", "2" = "Almost empty", "3" = "Half full", "4" = "Full" } },
+  { key = 5521, name = "wireless_connection_quality", type = "u16", category = "operation", text = { en = "Wireless connection quality", de = "Qualität Funkverbindung" }, values = { "1" = "No connection", "2" = "Weak", "3" = "Sufficient", "4" = "Very good" } },
+  { key = 10107, name = "low_end_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Low end temperature", de = "Sockeltemperatur" } },
+  { key = 10108, name = "maximum_flow_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum flow temperature", de = "Maximale Vorlauftemperatur" } },
+  { key = 10117, name = "1x_dhw", type = "u16", category = "settings", text = { en = "1x DHW", de = "1x Warmwasser" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 10127, name = "ventilation_program_selection", category = "settings", text = { en = "Ventilation program selection", de = "Programmwahl Lüftung" }, values = { "0" = "Auto", "1" = "Manual" } },
+  { key = 10184, name = "status_filter", category = "operation", text = { en = "Status filter", de = "Status Filter" }, values = { "0" = "OK", "1" = "Change filter" } },
+  { key = 10185, name = "firmware", factor = 0.01, category = "device", text = { en = "Firmware", de = "Firmware" } },
+  { key = 10195, name = "outside_temperature", factor = 0.1, unit = "°C", category = "outside", text = { en = "Outside temperature", de = "Außentemperatur" } },
+]

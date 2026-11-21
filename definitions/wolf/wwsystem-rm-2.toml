@@ -1,0 +1,30 @@
+# Wolf WWSystem RM-2: hot water system of the room module RM-2
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): Timeprog03F1/TIMEPROG_03F1 (7)
+
+[device]
+title = "Wolf WWSystem RM-2"
+description = "hot water system of the room module RM-2"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 14, name = "dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "DHW temperature", de = "Warmwassertemperatur" } },  # also: cylinder_temperature, cylinder_temperature, cylinder_temperature, cylinder_temperature, cylinder_temperature, cylinder_temperature, cylinder_temperature, t_dhw, t_dhw, t_dhw
+  { key = 19, name = "set_dhw_temperature_adjusted", factor = 0.1, unit = "°C", category = "settings", text = { en = "Set DHW temperature, adjusted", de = "Warmwassersolltemperatur eingestellt" } },
+  { key = 5505, name = "time_program", type = "u16", category = "settings", text = { en = "Time program", de = "Zeitprogramm" }, values = { "0" = "Day program", "1" = "Week program (app)" } },
+  { key = 10134, name = "dhw_status", type = "u16", category = "hot_water", text = { en = "DHW status", de = "Warmwasser Status" }, values = { "0" = "Deactivated", "1" = "Initialisation", "2" = "Pasteurisation function", "3" = "Remote switch on", "4" = "1x DHW", "5" = "ON", "6" = "Ready, no charge", "7" = "Solar mode", "8" = "Reduced mode", "9" = "OFF", "10" = "ON", "11" = "Ready, no charge", "12" = "Standby", "13" = "SmartHome", "14" = "SmartGrid" } },
+]

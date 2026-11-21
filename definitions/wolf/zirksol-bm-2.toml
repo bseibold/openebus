@@ -1,0 +1,27 @@
+# Wolf ZirkSol BM-2: circulation and solar of the control module BM-2
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): Timeprog03F1/TIMEPROG_03F1 (21)
+
+[device]
+title = "Wolf ZirkSol BM-2"
+description = "circulation and solar of the control module BM-2"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 10157, name = "dhw_circulation_time_program", type = "u16", category = "settings", text = { en = "DHW circulation time program", de = "Zeitprogramm Zirkulation Solarmodul" }, values = { "1" = "1", "2" = "2", "3" = "3" } },
+]

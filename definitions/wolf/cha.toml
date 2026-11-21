@@ -1,0 +1,214 @@
+# Wolf CHA: air/water monoblock heat pump
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): BM2Time/BM2Time (2)
+
+[device]
+title = "Wolf CHA"
+description = "air/water monoblock heat pump"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  # confirmed on a real installation ("display": seen on the controller display)
+  { key = 2, name = "boiler_target_temp", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Set boiler temperature", de = "Kesselsolltemperatur" } },  # display
+  { key = 12, name = "outside_temp", factor = 0.1, unit = "°C", category = "outside", text = { en = "Outside temperature", de = "Außentemperatur" } },       # display
+  { key = 13, name = "flow_temp", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Boiler water temperature", de = "Kesseltemperatur" } },          # guess
+  { key = 14, name = "water_temp", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "DHW temperature", de = "Warmwassertemperatur" } },         # display
+  { key = 22, name = "return_temp", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Return temperature", de = "Rücklauftemperatur" } },        # display
+  { key = 367, name = "power_percent", unit = "%", category = "power", text = { en = "Current capacity specification Compressor", de = "Aktuelle Leistungsvorgabe Verdichter" } },                    # display
+  { key = 410, name = "sw_version", factor = 0.01, category = "device", text = { en = "HCM-4 firmware", de = "HCM-4 Firmware" } },                    # display
+  { key = 550, name = "compressor_starts", type = "u16", category = "energy", text = { en = "compressor starts (low word)", de = "Verdichterstarts (Low-Word)" } },              # display
+  { key = 554, name = "compressor_hours", type = "u16", unit = "h", category = "energy", text = { en = "Compressor operating hours", de = "Betriebsstunden Verdichter" } },   # display
+  { key = 6105, name = "flow_rate", factor = 0.1, unit = "l/min", category = "water_side", text = { en = "HC flow rate", de = "Heizkreisdurchfluss" } },     # display
+  { key = 10007, name = "collector_temp", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Header temperature", de = "Sammlertemperatur" } },  # display
+  { key = 10010, name = "water_pressure", factor = 0.01, unit = "bar", category = "water_side", text = { en = "System pressure", de = "Anlagendruck" } },  # display
+  { key = 10071, name = "pump_speed", unit = "%", category = "power", text = { en = "Rotation speed ZHP", de = "Drehzahl ZHP" } },                     # display
+  { key = 10083, name = "fan_speed", unit = "rpm", category = "power" },                    # display
+  { key = 10814, name = "electric_heater_hours", type = "u16", unit = "h", category = "energy", text = { en = "E-Heating operating hours", de = "Betriebsstunden E-Heizung" } },  # electric heater operating hours
+  { key = 12373, name = "supply_air_temp", factor = 0.1, unit = "°C", category = "outside", text = { en = "Supply air temperature", de = "Zulufttemperatur" } }, # display
+  { key = 12375, name = "hot_gas_temp", factor = 0.1, unit = "°C", category = "refrigerant", text = { en = "Heißgastemperatur", de = "Heißgastemperatur" } },    # display
+  { key = 12376, name = "boiler_temp", factor = 0.01, unit = "°C", category = "water_side", text = { en = "Boiler temperature 2", de = "Kesseltemperatur 2" } },    # display
+  { key = 12380, name = "heat_output", factor = 100, unit = "W", category = "power", text = { en = "Heating output", de = "Heizleistung" } },      # display; negative while defrosting
+  { key = 12385, name = "compressor_frequency", unit = "Hz", category = "power", text = { en = "Compressor frequency", de = "Verdichterfrequenz" } },          # display
+  { key = 12389, name = "electrical_power", factor = 100, unit = "W", category = "power", text = { en = "Power consumption (WP + EHZ)", de = "Leistungsaufnahme (WP + EHZ)" } }, # display
+  { key = 12399, name = "energy_heating", type = "u16", unit = "kWh", category = "energy", text = { en = "Energy amount HTG (low word)", de = "Energiemenge HZ (Low-Word)" } }, # display
+  { key = 12410, name = "energy_water", type = "u16", unit = "kWh", category = "energy", text = { en = "Energy amount DHW (low word)", de = "Energiemenge WW (Low-Word)" } },   # display
+  { key = 12412, name = "energy_cooling", type = "u16", unit = "kWh", category = "energy", text = { en = "Clg energy amount (low word)", de = "Energiemenge Kühl. (Low-Word)" } }, # display
+  { key = 13070, name = "hot_gas_pressure", factor = 0.1, unit = "bar", category = "refrigerant", text = { en = "P_hot gas", de = "P_Heißgas" } },     # display
+  { key = 13071, name = "suction_gas_pressure", factor = 0.1, unit = "bar", category = "refrigerant", text = { en = "P_intake gas", de = "P_Sauggas" } }, # display
+  { key = 13073, name = "suction_gas_temp", factor = 0.1, unit = "°C", category = "refrigerant", text = { en = "suction gas temperature", de = "Sauggastemperatur" } },      # display
+  { key = 13075, name = "exhaust_air_temp", factor = 0.1, unit = "°C", category = "outside", text = { en = "Extract air temp", de = "Ablufttemperatur" } },      # display
+  { key = 13080, name = "outdoor_unit_sw_version", factor = 0.01, category = "device", text = { en = "HPM-2 firmware", de = "HPM-2 Firmware" } },           # display
+  # thermal energy, kWh (all confirmed on the display)
+  { key = 10882, name = "heat_energy_today", type = "u16", unit = "kWh", category = "energy", text = { en = "Heat generated current day", de = "Erzeugte Wärmemenge aktueller Tag" } },
+  { key = 13049, name = "heat_energy_yesterday", type = "u16", unit = "kWh", category = "energy", text = { en = "Energy prev. day (th.)", de = "Energie VT (th.)" } },
+  { key = 10884, name = "heat_energy_month", type = "u16", unit = "kWh", category = "energy", text = { en = "Heat generated current month", de = "Erzeugte Wärmemenge aktueller Monat" } },
+  { key = 10891, name = "heat_energy_period", type = "u16", unit = "kWh", category = "energy", text = { en = "Heat generated current year (low word)", de = "Erzeugte Wärmemenge aktuelles Jahr (Low-Word)" } },         # heating period (from 1 Jan)
+  { key = 10895, name = "heat_energy_last_year", type = "u16", unit = "kWh", category = "energy", text = { en = "Heat generated previous year (low word)", de = "Erzeugte Wärmemenge Vorjahr (Low-Word)" } },      # previous year
+  { key = 10899, name = "heat_energy_2years_ago", type = "u16", unit = "kWh", category = "energy", text = { en = "Heat generated year before last (low word)", de = "Erzeugte Wärmemenge Vorvorjahr (Low-Word)" } },     # year before previous
+  { key = 13052, name = "heat_energy_period_2", type = "u16", unit = "kWh", category = "duplicates", text = { en = "Energy HP (th.)", de = "Energie HP (th.)" } },       # always = 10891 (16-bit copy for the display)
+  { key = 13055, name = "heat_energy_last_year_2", type = "u16", unit = "kWh", category = "duplicates", text = { en = "Energy prev. year (th.)", de = "Energie VJ (th.)" } },     # always = 10895
+  # time counters, +24 per day; meaning unknown
+  { key = 13086, name = "hours_13086", type = "u16", unit = "h", category = "energy" },
+  { key = 13088, name = "hours_13088", type = "u16", unit = "h", category = "energy" },
+  { key = 13092, name = "hours_total", type = "u16", unit = "h", category = "energy" },  # guess: since installation
+  { key = 13096, name = "hours_total_2", type = "u16", unit = "h", category = "duplicates" }, # always = 13092
+
+  # Below: names and meanings from Wolf's parameter list for the CHA
+  # (register = "telegram number"); value ranges checked against our data.
+  { key = 12391, name = "operating_mode", category = "operation", text = { en = "Operating mode heater", de = "Betriebsart Heizgerät" }, values = { "0" = "ODU test", "1" = "Test", "2" = "Frost protection, HC", "3" = "DHW frost protection", "4" = "Flow rate, low", "5" = "Preheating", "6" = "Defrost mode", "7" = "Pasteurisation function", "8" = "DHW", "9" = "DHW run-on", "10" = "Heating mode", "11" = "Heating run-on", "12" = "Active cooling", "13" = "Cascade", "14" = "BMS", "15" = "Standby", "16" = "Pump down", "17" = "Caster K", "18" = "Undefined", "19" = "Pool" } },
+  { key = 12392, name = "compressor_state", category = "operation", text = { en = "compressor status", de = "Verdichterstatus" }, values = { "0" = "Fault", "1" = "Deactivated", "2" = "Deactivated", "3" = "Standby", "4" = "Pre-flush", "5" = "Operation", "6" = "Defrost mode", "7" = "Post-flush", "8" = "Blocking time", "9" = "Blocking time", "10" = "Power-OFF", "11" = "OT shutdown", "12" = "FL/RT > max.", "13" = "Active cooling", "14" = "Supply air < min", "15" = "DPM/MaxTh", "16" = "Test", "17" = "DPM/MaxTh", "18" = "TPW", "19" = "Maximum thermostat" } },
+  { key = 12393, name = "electric_heater_state", category = "operation", text = { en = "Electric booster heater status", de = "Status E-Heizung" }, values = { "0" = "Fault", "1" = "Deactivated", "2" = "Deactivated", "3" = "Standby", "4" = "Pre-flush", "5" = "Operation", "6" = "Defrost mode", "7" = "Post-flush", "8" = "Blocking time", "9" = "Blocking time", "10" = "Power-OFF", "11" = "OT shutdown", "12" = "FL/RT > max.", "13" = "Active cooling", "14" = "Supply air < min", "15" = "DPM/MaxTh", "16" = "Test", "17" = "DPM/MaxTh", "18" = "TPW", "19" = "Maximum thermostat" } },
+  { key = 12394, name = "aux_heater_state", category = "operation", text = { en = "Status of additional heat generator", de = "Status Zusatzwärmeerzeuger" }, values = { "0" = "Fault", "1" = "Deactivated", "2" = "Deactivated", "3" = "Standby", "4" = "Pre-flush", "5" = "Operation", "6" = "Defrost mode", "7" = "Post-flush", "8" = "Blocking time", "9" = "Blocking time", "10" = "Power-OFF", "11" = "OT shutdown", "12" = "FL/RT > max.", "13" = "Active cooling", "14" = "Supply air < min", "15" = "DPM/MaxTh", "16" = "Test", "17" = "DPM/MaxTh", "18" = "TPW", "19" = "Maximum thermostat" } },   # auxiliary heat generator
+  # outputs: bit field
+  { key = 12409, name = "outputs", type = "u16", category = "unknown" },
+  { key = 12409, name = "heating_pump", type = "bit", bit = 0, category = "operation", text = { en = "Heating circuit pump", de = "Heizkreispumpe" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12409, name = "feed_pump", type = "bit", bit = 1, category = "operation", text = { en = "Feed/heating circuit pump", de = "Zubringer-/Heizkreispumpe" }, values = { "0" = "OFF", "1" = "ON" } },          # feed / heating circuit pump
+  { key = 12409, name = "water_valve", type = "bit", bit = 2, category = "operation", text = { en = "3-way diverter valve HTG/DHW", de = "3-Wege-Umschaltventil HZ/WW" }, values = { "0" = "Heating", "1" = "DHW" } },        # 3-way valve heating (0) / hot water (1)
+  { key = 12409, name = "cooling_valve", type = "bit", bit = 3, category = "operation", text = { en = "3-way diverter valve HTG/CLG", de = "3-Wege-Umschaltventil HZ/K" }, values = { "0" = "Heating", "1" = "Cooling" } },      # 3-way valve heating (0) / cooling (1); summer only, short daily blip in winter
+  { key = 12409, name = "output_a1", type = "bit", bit = 4, category = "operation", text = { en = "Output A1", de = "Ausgang A1" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12409, name = "electric_heater", type = "bit", bit = 5, category = "operation", text = { en = "Electric booster heater", de = "E-Heizung" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12409, name = "compressor", type = "bit", bit = 6, category = "operation", text = { en = "Compressor", de = "Verdichter" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12409, name = "output_a3", type = "bit", at = 1, bit = 0, category = "operation", text = { en = "Output A3", de = "Ausgang A3" }, values = { "0" = "OFF", "1" = "ON" } },  # bit 8
+  { key = 12409, name = "output_a4", type = "bit", at = 1, bit = 1, category = "operation", text = { en = "Output A4", de = "Ausgang A4" }, values = { "0" = "OFF", "1" = "ON" } },  # bit 9
+  { key = 12409, name = "electric_heater_phase_1", type = "bit", at = 1, bit = 2, category = "operation", text = { en = "E-heating phase 1", de = "E-Heizung Phase 1" }, values = { "0" = "OFF", "1" = "ON" } },   # bit 10
+  { key = 12409, name = "electric_heater_phase_23", type = "bit", at = 1, bit = 3, category = "operation", text = { en = "Electric heating phase 2 and 3", de = "E-Heizung Phase 2 und 3" }, values = { "0" = "OFF", "1" = "ON" } },  # bit 11
+  { key = 10873, name = "night_mode", category = "operation", text = { en = "Status night operation", de = "Status Nachtbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },          # 0 off, 1 on
+  { key = 10800, name = "sg_state", category = "operation", text = { en = "SG status", de = "Status SG" }, values = { "0" = "OFF", "1" = "normal operating mode", "2" = "EVU lock", "3" = "recommended power-on", "4" = "switch-on command" } },            # 0 off, 1 normal, 2 utility lock, 3 switch-on recommendation, 4 ...
+  { key = 10815, name = "pv_state", category = "operation", text = { en = "PV status", de = "Status PV" }, values = { "0" = "OFF", "1" = "normal operating mode", "2" = "EVU lock", "3" = "recommended power-on", "4" = "PV increase" } },            # same values as sg_state
+  { key = 10006, name = "input_e1", type = "u16", category = "operation", text = { en = "Input E1", de = "Eingang E1" }, values = { "2000" = "Closed", "65088" = "Open" } },   # 65088 open, 2000 closed
+  { key = 13062, name = "input_tpw", type = "u16", category = "operation", text = { en = "DPM status", de = "Status TPW" }, values = { "2000" = "Closed", "65088" = "Open" } },  # 65088 open, 2000 closed
+  { key = 12379, name = "cooling_output", factor = 100, unit = "W", category = "power", text = { en = "Cooling capacity", de = "Kühlleistung" } },
+  { key = 13076, name = "expansion_valve_heating", category = "refrigerant", text = { en = "EEV HTG", de = "EEV HZ" } },   # electronic expansion valve position (steps)
+  { key = 13077, name = "expansion_valve_cooling", category = "refrigerant", text = { en = "EEV C", de = "EEV K" } },
+  # settings
+  { key = 12052, name = "cooling_release_outside_temp", factor = 0.1, unit = "°C", category = "settings", text = { en = "External temp. authorization cooling mode", de = "Aussentemp. Freigabe Kühlbetrieb" } },
+  { key = 12057, name = "cooling_enabled", category = "settings", text = { en = "Authorization cooling mode", de = "Freigabe Kühlbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },       # 0 off, 1 on
+  { key = 13078, name = "compressor_mode", category = "settings", text = { en = "Operating mode compressor", de = "Betriebsart Verdichter" }, values = { "0" = "Performance optimized", "1" = "Sound optimized" } },       # 0 performance, 1 low noise
+  { key = 13079, name = "water_mode", category = "settings", text = { en = "DHW operating mode", de = "Warmwasser Betriebsart" }, values = { "0" = "Efficient", "1" = "Fast" } },            # 0 efficient, 1 fast
+  { key = 13017, name = "external_raise_heating", factor = 0.1, unit = "K", category = "settings", text = { en = "External raising, HTG", de = "Externe Anhebung HZ" } },  # SG/PV raise
+  { key = 13018, name = "external_raise_water", factor = 0.1, unit = "K", category = "settings", text = { en = "External raising, DHW", de = "Externe Anhebung WW" } },
+  { key = 12397, name = "return_temp_correction", factor = 0.01, unit = "K", category = "settings", text = { en = "T_return correction", de = "Korrektur T_Rücklauf" } },
+  { key = 13057, name = "boiler_temp_2_correction", factor = 0.01, unit = "K", category = "settings", text = { en = "T_boiler_2 correction", de = "Korrektur T_Kessel_2" } },
+  { key = 10888, name = "extended_statistics", category = "settings", text = { en = "Additional statistics active", de = "erweiterte Statistik aktiv" }, values = { "0" = "OFF", "1" = "ON" } },   # 0 off, 1 on
+  { key = 13101, name = "export_functions", category = "settings", text = { en = "Expansion function for export", de = "Erweiterungsfunktionen für Export" }, values = { "0" = "Inactive", "1" = "Active" } },      # 0 off, 1 on
+  # high words of 32-bit counters (low word above)
+  { key = 551, name = "compressor_starts_high", type = "u16", category = "secondary", text = { en = "compressor starts (high word)", de = "Verdichterstarts (High-Word)" } },
+  { key = 12400, name = "energy_heating_high", type = "u16", category = "secondary", text = { en = "Energy amount HTG (high word)", de = "Energiemenge HZ (High-Word)" } },
+  { key = 12411, name = "energy_water_high", type = "u16", category = "secondary", text = { en = "Energy amount DHW (high word)", de = "Energiemenge WW (High-Word)" } },
+  { key = 12413, name = "energy_cooling_high", type = "u16", category = "secondary", text = { en = "Clg energy amount (high word)", de = "Energiemenge Kühl. (High-Word)" } },
+  { key = 10892, name = "heat_energy_period_high", type = "u16", category = "secondary", text = { en = "Heat generated current year (high word)", de = "Erzeugte Wärmemenge aktuelles Jahr (High-Word)" } },
+  { key = 10896, name = "heat_energy_last_year_high", type = "u16", category = "secondary", text = { en = "Heat generated previous year (high word)", de = "Erzeugte Wärmemenge Vorjahr (High-Word)" } },
+  { key = 10900, name = "heat_energy_2years_ago_high", type = "u16", category = "secondary", text = { en = "Heat generated year before last (high word)", de = "Erzeugte Wärmemenge Vorvorjahr (High-Word)" } },
+  # electrical energy and performance factors: need an electricity meter
+  # (S0 input), which is not connected; all zero
+  { key = 10881, name = "elec_energy_today", type = "u16", unit = "kWh", category = "secondary", text = { en = "Consumption current day", de = "Verbrauch aktueller Tag" } },
+  { key = 13048, name = "elec_energy_yesterday", type = "u16", unit = "kWh", category = "secondary", text = { en = "Energy prev. day (el.)", de = "Energie VT (el.)" } },
+  { key = 10883, name = "elec_energy_month", type = "u16", unit = "kWh", category = "secondary", text = { en = "Consumption current month", de = "Verbrauch aktueller Monat" } },
+  { key = 10885, name = "elec_energy_period", type = "u16", unit = "kWh", category = "secondary", text = { en = "Consumption current year (low word)", de = "Verbrauch aktuelles Jahr (Low-Word)" } },
+  { key = 10886, name = "elec_energy_period_high", type = "u16", category = "secondary", text = { en = "Consumption current year (high word)", de = "Verbrauch aktuelles Jahr (High-Word)" } },
+  { key = 13051, name = "elec_energy_period_2", type = "u16", unit = "kWh", category = "secondary", text = { en = "Energy HP (el.)", de = "Energie HP (el.)" } },
+  { key = 10893, name = "elec_energy_last_year", type = "u16", unit = "kWh", category = "secondary", text = { en = "Consumption previous year (low word)", de = "Verbrauch Vorjahr (Low-Word)" } },
+  { key = 10894, name = "elec_energy_last_year_high", type = "u16", category = "secondary", text = { en = "Consumption previous year (high word)", de = "Verbrauch Vorjahr (High-Word)" } },
+  { key = 13054, name = "elec_energy_last_year_2", type = "u16", unit = "kWh", category = "secondary", text = { en = "Energy prev. year (el.)", de = "Energie VJ (el.)" } },
+  { key = 10897, name = "elec_energy_2years_ago", type = "u16", unit = "kWh", category = "secondary", text = { en = "Consumption year before last (low word)", de = "Verbrauch Vorvorjahr (Low-Word)" } },
+  { key = 10898, name = "elec_energy_2years_ago_high", type = "u16", category = "secondary", text = { en = "Consumption year before last (high word)", de = "Verbrauch Vorvorjahr (High-Word)" } },
+  { key = 13103, name = "cop_today", factor = 0.1, category = "secondary", text = { en = "DPF current day", de = "TAZ aktueller Tag" } },
+  { key = 13050, name = "cop_yesterday", factor = 0.1, category = "secondary", text = { en = "Energy prev. day (DPF)", de = "Energie VT (TAZ)" } },
+  { key = 13104, name = "cop_month", factor = 0.1, category = "secondary", text = { en = "MPF current month", de = "MAZ aktueller Monat" } },
+  { key = 13053, name = "cop_period", factor = 0.1, category = "secondary", text = { en = "Energy HP (SPF)", de = "Energie HP (JAZ)" } },
+  { key = 13056, name = "cop_last_year", factor = 0.1, category = "secondary", text = { en = "Energy prev. year (SPF)", de = "Energie VJ (JAZ)" } },
+  { key = 13105, name = "cop_2years_ago", factor = 0.1, category = "secondary", text = { en = "SPF year before last", de = "JAZ Vorvorjahr" } },
+  # imported from Wolf's list, not verified
+  { key = 19, name = "set_dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "Set DHW temperature", de = "Warmwassersolltemperatur" } },
+  { key = 384, name = "max_duration_hot_water_operation", type = "u16", unit = "min", category = "settings", text = { en = "Max. Duration hot water operation", de = "Max. Zeit Warmwasserbetrieb" } },
+  { key = 552, name = "hours_with_mains_power_on", type = "u16", unit = "h", category = "energy", text = { en = "Hours with mains power on (low word)", de = "Netzbetriebsstunden (Low-Word)" } },
+  { key = 553, name = "hours_with_mains_power_on_high", type = "u16", category = "secondary", text = { en = "Hours with mains power on (high word)", de = "Netzbetriebsstunden (High-Word)" } },
+  { key = 10040, name = "output_category", type = "u16", unit = "kW", category = "device", text = { en = "Output category", de = "Leistungsklasse" } },
+  { key = 10078, name = "number_power_on", type = "u16", category = "operation", text = { en = "Number Power On", de = "Anzahl Netz Ein" } },
+  { key = 10877, name = "manufacturing_week", type = "u16", category = "device", text = { en = "manufacturing week", de = "Herstellwoche" } },
+  { key = 10878, name = "year_of_manufacture", type = "u16", category = "device", text = { en = "year of manufacture", de = "Herstelljahr" } },
+  { key = 10879, name = "serial_number_high", type = "u16", category = "secondary", text = { en = "Serial number (high word)", de = "Seriennummer (High-Word)" } },
+  { key = 10880, name = "serial_number", type = "u16", category = "device", text = { en = "Serial number (low word)", de = "Seriennummer (Low-Word)" } },
+  { key = 12006, name = "activation_night_mode", type = "u16", category = "settings", text = { en = "Activation night mode", de = "Aktivierung Nachtbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12009, name = "set_spread", factor = 0.1, unit = "K", category = "settings", text = { en = "Set spread", de = "Soll-Spreizung" } },
+  { key = 12012, name = "delay_for_heating_by_add_ht_generator_heating", type = "u16", unit = "min", category = "settings", text = { en = "Delay for heating by add. ht generator, heating", de = "Verzögerung ZWE Heizung" } },
+  { key = 12014, name = "hc_pump_rate_maximum", type = "u16", unit = "%", category = "settings", text = { en = "HC pump rate, maximum", de = "Pumpenleistung HK maximal" } },
+  { key = 12015, name = "enable_spread_control", type = "u16", category = "settings", text = { en = "Enable spread control", de = "Freigabe Spreizungsregelung" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12017, name = "min_boiler_temp_tk_min", factor = 0.1, unit = "°C", category = "settings", text = { en = "Min. boiler temp. TK-min", de = "Kesselminimaltemp TK-min" } },
+  { key = 12020, name = "authorization_max_time_hot_water_operation", type = "u16", category = "settings", text = { en = "Authorization max. time hot water operation", de = "Freigabe max. Zeit Warmwasserbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12022, name = "delay_aux_heater_hot_water_operation", type = "u16", unit = "min", category = "settings", text = { en = "Delay ZWE Hot water operation", de = "Verz. ZWE Warmwasserbetrieb" } },
+  { key = 12030, name = "bus_address", type = "u16", category = "device", text = { en = "Bus address", de = "Busadresse" } },
+  { key = 12031, name = "effect_of_sg_pv_on_heating_operation", type = "u16", category = "settings", text = { en = "Effect of SG/PV on heating operation", de = "Auswirkung SG/PV auf Heizbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12032, name = "effect_of_sg_pv_on_cooling_operation", type = "u16", category = "settings", text = { en = "Effect of SG/PV on cooling operation", de = "Auswirkung SG/PV auf Kühlbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12089, name = "enable_electric_booster_heater_for_heating_mode", type = "u16", category = "settings", text = { en = "Enable electric booster heater for heating mode", de = "Freigabe E-Heizung für HZ-Betrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12091, name = "power_off_for_electric_booster_heater", type = "u16", category = "settings", text = { en = "Power-OFF for electric booster heater", de = "EVU-Sperre für E-Heizung" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12103, name = "two_via_ebus", type = "u16", category = "settings", text = { en = "TWO via eBus", de = "ZWE über eBus" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 12120, name = "max_compressor_starts_per_hour", type = "u16", category = "settings", text = { en = "Max. compressor starts per hour", de = "Verdichter max. Starts pro Stunde" } },
+  { key = 12383, name = "fan_speed_12383", type = "u16", unit = "rpm", category = "power", text = { en = "Fan speed", de = "Drehzahl Ventilator" } },  # Wolf: fan speed; on this bus 10083 shows the displayed value
+  { key = 12396, name = "t_boiler_correction", factor = 0.01, unit = "°C", category = "water_side", text = { en = "T_boiler correction", de = "Korrektur T_Kessel" } },
+  { key = 12398, name = "current_secondary_power", factor = 0.1, unit = "kW", category = "power", text = { en = "Current secondary power", de = "Aktuelle Sekundärleistung" } },
+  { key = 12435, name = "dhw_available", type = "u16", category = "hot_water", text = { en = "DHW available", de = "Warmwasser vorhanden" } },
+  { key = 13000, name = "system_configuration", type = "u16", category = "operation", text = { en = "System configuration", de = "Anlagenkonfiguration" }, values = { "0" = "Configuration 1", "1" = "Configuration 2", "2" = "Configuration 11", "3" = "Configuration 12", "4" = "Configuration 51", "5" = "Configuration 52" } },
+  { key = 13001, name = "function_of_input_e1", type = "u16", category = "operation", text = { en = "Function of input E1", de = "Funktion Eingang E1" }, values = { "0" = "No function", "1" = "RT", "2" = "DHW", "3" = "RT/DHW", "4" = "Zirkomat", "5" = "MaxTh", "6" = "CoolingTh", "7" = "Header sens. cool.", "8" = "PV", "9" = "Ext. fault", "10" = "Pool" } },
+  { key = 13002, name = "function_of_output_a1", type = "u16", category = "operation", text = { en = "Function of output A1", de = "Funktion Ausgang A1" }, values = { "0" = "No function", "1" = "DHW circulation pump 20 %", "2" = "DHW circulation pump 50 %", "3" = "DHW circulation pump 100 %", "4" = "Alarm output", "5" = "Zirkomat", "6" = "Defrost", "7" = "Add ht gn", "8" = "Compressor ON", "9" = "EH on", "10" = "Ext. FP", "11" = "Cooling on", "12" = "Pool" } },
+  { key = 13003, name = "function_input_e3", type = "u16", category = "operation", text = { en = "Function Input E3", de = "Funktion Eingang E3" }, values = { "0" = "No function", "1" = "RT", "2" = "DHW", "3" = "RT/DHW", "4" = "Zirkomat", "5" = "MaxTh", "6" = "CoolingTh", "7" = "Header sens. cool.", "8" = "PV", "9" = "Ext. fault", "10" = "Pool" } },
+  { key = 13004, name = "function_output_a3", type = "u16", category = "operation", text = { en = "Function Output A3", de = "Funktion Ausgang A3" }, values = { "0" = "No function", "1" = "DHW circulation pump 20 %", "2" = "DHW circulation pump 50 %", "3" = "DHW circulation pump 100 %", "4" = "Alarm output", "5" = "Zirkomat", "6" = "Defrost", "7" = "Add ht gn", "8" = "Compressor ON", "9" = "EH on", "10" = "Ext. FP", "11" = "Cooling on", "12" = "Pool" } },
+  { key = 13005, name = "function_input_e4", type = "u16", category = "operation", text = { en = "Function Input E4", de = "Funktion Eingang E4" }, values = { "0" = "No function", "1" = "RT", "2" = "DHW", "3" = "RT/DHW", "4" = "Zirkomat", "5" = "MaxTh", "6" = "CoolingTh", "7" = "Header sens. cool.", "8" = "PV", "9" = "Ext. fault", "10" = "Pool" } },
+  { key = 13006, name = "function_of_output_a4", type = "u16", category = "operation", text = { en = "Function of output A4", de = "Funktion Ausgang A4" }, values = { "0" = "No function", "1" = "DHW circulation pump 20 %", "2" = "DHW circulation pump 50 %", "3" = "DHW circulation pump 100 %", "4" = "Alarm output", "5" = "Zirkomat", "6" = "Defrost", "7" = "Add ht gn", "8" = "Compressor ON", "9" = "EH on", "10" = "Ext. FP", "11" = "Cooling on", "12" = "Pool" } },
+  { key = 13007, name = "temperature_rise_collector", factor = 0.1, unit = "K", category = "settings", text = { en = "Temperature rise collector", de = "Temperaturüberhöhung Sammler" } },
+  { key = 13008, name = "hysteresis_heating_mode", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis heating mode", de = "Hysterese Heizbetrieb" } },
+  { key = 13009, name = "feed_heating_circuit_pump_run_on", type = "u16", unit = "min", category = "settings", text = { en = "Feed/heating circuit pump run-on", de = "Nachlauf ZHP" } },
+  { key = 13010, name = "heating_circuit_pump_run_on", type = "u16", unit = "min", category = "settings", text = { en = "Heating circuit pump run-on", de = "Nachlauf HKP" } },
+  { key = 13011, name = "max_boiler_temp_heating_tv_max", factor = 0.1, unit = "°C", category = "settings", text = { en = "Max. boiler temp. HZ TV-max", de = "Kesselmaximaltemp HZ TV-max" } },
+  { key = 13012, name = "hc_pump_rate_minimum", type = "u16", unit = "%", category = "settings", text = { en = "HC pump rate, minimum", de = "Pumpenleistung HK minimal" } },
+  { key = 13013, name = "hysteresis_hot_water_operation", factor = 0.1, unit = "°C", category = "settings", text = { en = "Hysteresis hot water operation", de = "Hysterese Warmwasserbetrieb" } },
+  { key = 13016, name = "sg_pv", type = "u16", category = "settings", text = { en = "SG/PV", de = "SG/PV" }, values = { "0" = "PV", "1" = "SG" } },
+  { key = 13019, name = "gmt_management_at_sg_pv", type = "u16", category = "settings", text = { en = "GMT management at SG/PV", de = "WEZ-Management bei SG/PV" }, values = { "0" = "Default", "1" = "HP", "2" = "El htg", "3" = "HP+el HTG parallel" } },
+  { key = 13020, name = "bivalence_point_compressor_sg_pv", factor = 0.1, unit = "°C", category = "settings", text = { en = "Bivalence point compressor SG/PV", de = "Bivalenzpunkt Verdichter SG/PV" } },
+  { key = 13021, name = "bivalence_point_electric_heater_sg_pv", factor = 0.1, unit = "°C", category = "settings", text = { en = "Bivalence point EHZ SG/PV", de = "Bivalenzpunkt EHZ SG/PV" } },
+  { key = 13022, name = "bivalence_point_aux_heater_sg_pv", factor = 0.1, unit = "°C", category = "settings", text = { en = "Bivalence point ZWE SG/PV", de = "Bivalenzpunkt ZWE SG/PV" } },
+  { key = 13023, name = "pump_capacity_dhw", type = "u16", unit = "%", category = "settings", text = { en = "Pump capacity WW", de = "Pumpenleistung WW" } },
+  { key = 13024, name = "min_flow_temperature_for_cooling_mode", factor = 0.1, unit = "°C", category = "settings", text = { en = "Min. flow temperature for cooling mode", de = "Min. Vorlauftemperatur für Kühlbetrieb" } },
+  { key = 13025, name = "hysteresis_cooling_mode", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis cooling mode", de = "Hysterese Kühlbetrieb" } },
+  { key = 13026, name = "limitation_night_mode", type = "u16", unit = "%", category = "settings", text = { en = "Limitation night mode", de = "Limitierung Nachtbetrieb" } },
+  { key = 13027, name = "limitation_day_mode", type = "u16", unit = "%", category = "settings", text = { en = "Limitation day mode", de = "Limitierung Tagbetrieb" } },
+  { key = 13028, name = "t_supply_air_no_defrost", factor = 0.1, unit = "°C", category = "settings", text = { en = "T_supply air, no defrost", de = "T_Zuluft keine Abtauung" } },
+  { key = 13029, name = "defrost_lockout_time", type = "u16", unit = "min", category = "settings", text = { en = "Defrost lockout time", de = "Sperrzeit Abtauung" } },
+  { key = 13030, name = "max_defrost_mode_time", type = "u16", unit = "min", category = "settings", text = { en = "Max. Defrost mode time", de = "Max. Zeit Abtaubetrieb" } },
+  { key = 13031, name = "fan_running_time_after_defrost_operation", type = "u16", unit = "s", category = "settings", text = { en = "Fan running time after defrost operation", de = "Laufzeit Lüfter nach Abtaubetrieb" } },
+  { key = 13032, name = "dual_mode_point_compressor", factor = 0.1, unit = "°C", category = "settings", text = { en = "Dual mode point, compressor", de = "Bivalenzpunkt Verdichter" } },
+  { key = 13033, name = "dual_mode_point_electric_booster_heater", factor = 0.1, unit = "°C", category = "settings", text = { en = "Dual mode point, electric booster heater", de = "Bivalenzpunkt E-Heizung" } },
+  { key = 13034, name = "type_of_electric_booster_heater", type = "u16", category = "settings", text = { en = "Type of electric booster heater", de = "Typ E-Heizung" }, values = { "0" = "None", "1" = "3 kW", "2" = "6 kW", "3" = "9 kW" } },
+  { key = 13035, name = "authorization_electric_heater_hot_water_operation", type = "u16", category = "settings", text = { en = "Authorization EHZ hot water operation", de = "Freigabe EHZ Warmwasserbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 13036, name = "dual_mode_point_add_ht_gen", factor = 0.1, unit = "°C", category = "settings", text = { en = "Dual mode point, add. ht. gen.", de = "Bivalenzpunkt ZWE" } },
+  { key = 13037, name = "add_hg_priority_in_heating_mode", type = "u16", category = "settings", text = { en = "Add HG priority in heating mode", de = "Priorität ZWE Heizbetrieb" } },
+  { key = 13038, name = "add_hg_priority_in_dhw_mode", type = "u16", category = "settings", text = { en = "Add HG priority in DHW mode", de = "Priorität ZWE Warmwasserbetrieb" } },
+  { key = 13039, name = "quality_of_the_s0_pulses_cha", type = "u16", unit = "pls/kWh", category = "settings", text = { en = "Quality of the S0 pulses CHA", de = "Wertigkeit der S0-Impulse CHA" } },
+  { key = 13040, name = "quality_of_the_s0_pulses_feed_in_counter", type = "u16", unit = "pls/kWh", category = "settings", text = { en = "Quality of the S0 pulses Feed-in counter", de = "Wertigkeit der S0-Impulse Einspeisezähler" } },
+  { key = 13042, name = "current_electricity_price_aux_heater", factor = 0.1, unit = "Cent/kWh", category = "settings", text = { en = "Current electricity price ZWE", de = "Aktueller Energiepreis ZWE" } },
+  { key = 13043, name = "current_electricity_price", factor = 0.1, unit = "Cent/kWh", category = "settings", text = { en = "Current electricity price", de = "Aktueller Strompreis" } },
+  { key = 13044, name = "hybrid_operation", type = "u16", category = "settings", text = { en = "hybrid operation", de = "Hybridbetrieb" }, values = { "0" = "Default", "1" = "Economical", "2" = "Ecological" } },
+  { key = 13060, name = "input_e3", type = "u16", category = "operation", text = { en = "Input E3", de = "Eingang E3" }, values = { "2000" = "Closed", "65088" = "Open" } },
+  { key = 13061, name = "input_e4", type = "u16", category = "operation", text = { en = "Input E4", de = "Eingang E4" }, values = { "2000" = "Closed", "65088" = "Open" } },
+  { key = 13063, name = "external_lowering_k", factor = 0.1, unit = "°C", category = "settings", text = { en = "External lowering K", de = "Externe Absenkung K" } },
+  { key = 13082, name = "utility_lock_aux_heater", type = "u16", category = "settings", text = { en = "EVU lock ZWE", de = "EVU-Sperre ZWE" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 13098, name = "flow_temperature_for_pool_operation", factor = 0.1, unit = "°C", category = "settings", text = { en = "Flow temperature for pool operation", de = "Vorlauftemperatur für Poolbetrieb" } },
+  { key = 13099, name = "delay_hg_pool_mode", type = "u16", unit = "min", category = "settings", text = { en = "Delay HG pool mode", de = "Verzögerung ZWE Poolbetrieb" } },
+  { key = 13100, name = "enable_hg_pool_mode", type = "u16", category = "settings", text = { en = "Enable HG pool mode", de = "Freigabe ZWE Poolbetrieb" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 13102, name = "sub_fault_code", type = "u16", category = "operation", text = { en = "Sub fault code", de = "Sub-Störcode" } },
+]

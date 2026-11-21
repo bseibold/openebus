@@ -36,11 +36,63 @@
 //! ]
 //! ```
 //!
+//! A register set can also take its key and value from several commands,
+//! e.g. reads (value in the response) and writes or broadcasts (value in the
+//! request after the key):
+//!
+//! ```toml
+//! [[registers]]
+//! name = "register"
+//! key = "u16"
+//! commands = [
+//!   { pb = 0x50, sb = 0x22, prefix = "cc" },
+//!   { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+//! ]
+//! ```
+//!
+//! Entries match the destination address, or the sender of a broadcast.
+//! Offsets (`at`) of request values count from the end of the key.
+//!
 //! Values can be grouped into categories for display: `[[category]]` lists
 //! them in display order (`name`, `title`, `collapsed`), and `category` on a
 //! field, a message (default for its fields), a register entry or a register
 //! set (default for its entries; `unknown_category` for keys without entry)
 //! assigns them. When categories are listed, only those may be used.
+//!
+//! Several register entries may share a key, e.g. to read single bits of a
+//! status word: `{ key = 0x3079, name = "pump", type = "bit", bit = 0 }`
+//! (bits 8..15 of a 16-bit value: `at = 1`).
+//!
+//! Numeric values can carry labels, e.g. `values = { 0 = "off", 1 = "on" }`;
+//! the label of the raw value (before `factor`) is given with the reading.
+//! `text = { en = "...", de = "..." }` describes a value in other words or
+//! languages (documentation only).
+//!
+//! ## Device library
+//!
+//! Definitions of a device type can live in a file of their own, in a
+//! library directory (one folder per manufacturer, e.g. `wolf/cha.toml`).
+//! An installation file names the library and binds device types to bus
+//! addresses:
+//!
+//! ```toml
+//! library = "../definitions"      # relative to this file
+//! include = ["categories", "standard/ebus"]   # library files used as they are
+//!
+//! [devices]
+//! 08 = { name = "heatpump", type = "wolf/cha" }
+//! 30 = "controller"
+//! ```
+//!
+//! The messages and registers of a bound device file apply to telegrams to
+//! that address (destination), and to broadcasts sent from it; register
+//! entries in device files have no `dst`. A device file may start with
+//! `[device]` (`title`, `description`). Register sets with the same command,
+//! prefix and key type are merged across files. Categories are merged too:
+//! included files first, then device files, then the installation file,
+//! which can change the title or `collapsed` of a category or add new ones.
+//! Messages are tried in this order: installation file, device files,
+//! included files.
 //!
 //! Offsets (`at`) count data bytes, i.e. after the length byte `NN`.
 //! Messages are tried in file order before register sets; the first match
@@ -82,21 +134,20 @@ pub struct Reading {
     pub name: String,
     pub value: Value,
     pub unit: Option<String>,
+    /// Label of the value (`values` in the definition), if any.
+    pub label: Option<String>,
     /// Display category (see [`Definitions::categories`]).
     pub category: Option<String>,
 }
 
 /// A display category of values.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Category {
     /// Identifier used by `category = "..."`.
     pub name: String,
     /// Display title; default: the name.
-    #[serde(default)]
     pub title: String,
     /// Shown collapsed by default (e.g. unknown values).
-    #[serde(default)]
     pub collapsed: bool,
 }
 
@@ -129,15 +180,53 @@ impl std::error::Error for LoadError {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileDef {
+    /// Directory of device files, relative to this file.
+    library: Option<String>,
+    /// Library files used without address binding.
     #[serde(default)]
-    devices: BTreeMap<String, String>,
+    include: Vec<String>,
+    /// Description of a device file (documentation only).
+    #[allow(dead_code)]
+    device: Option<DeviceInfo>,
     #[serde(default)]
-    category: Vec<Category>,
+    devices: BTreeMap<String, DeviceRef>,
+    #[serde(default)]
+    category: Vec<CategoryDef>,
     #[serde(default)]
     message: Vec<MessageDef>,
     #[serde(default)]
     registers: Vec<RegisterSetDef>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+struct DeviceInfo {
+    title: String,
+    #[serde(default)]
+    description: String,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DeviceRef {
+    Name(String),
+    Typed {
+        name: String,
+        #[serde(rename = "type")]
+        kind: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CategoryDef {
+    name: String,
+    title: Option<String>,
+    collapsed: Option<bool>,
+}
+
+type Labels = BTreeMap<String, String>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +272,10 @@ struct FieldDef {
     /// Raw value meaning "no value".
     invalid: Option<u32>,
     category: Option<String>,
+    values: Option<Labels>,
+    /// Descriptions by language (`en`, `de`, ...); documentation only.
+    #[allow(dead_code)]
+    text: Option<BTreeMap<String, String>>,
 }
 
 /// Options shared by message fields and register values.
@@ -194,16 +287,20 @@ struct FieldOpts {
     len: Option<usize>,
     invalid: Option<u32>,
     category: Option<String>,
+    labels: Option<Labels>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RegisterSetDef {
     name: String,
-    pb: u8,
-    sb: u8,
+    pb: Option<u8>,
+    sb: Option<u8>,
     #[serde(default)]
     prefix: String,
+    /// Several commands sharing the entries (instead of pb/sb/prefix).
+    #[serde(default)]
+    commands: Vec<CommandDef>,
     key: KeyType,
     #[serde(default)]
     value: ValueDef,
@@ -216,7 +313,25 @@ struct RegisterSetDef {
     entries: Vec<RegisterDef>,
 }
 
-#[derive(Deserialize, Clone, Copy, Debug)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandDef {
+    pb: u8,
+    sb: u8,
+    /// Request data before the key; `xx` matches any byte.
+    #[serde(default)]
+    prefix: String,
+    /// Where the value is: in the response (reads), or in the request
+    /// after the key (writes, broadcasts).
+    #[serde(default = "response_part")]
+    part: Part,
+}
+
+fn response_part() -> Part {
+    Part::Response
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum KeyType {
     U8,
@@ -275,7 +390,12 @@ struct RegisterDef {
     factor: Option<f64>,
     unit: Option<String>,
     invalid: Option<u32>,
+    bit: Option<u8>,
     category: Option<String>,
+    values: Option<Labels>,
+    /// Descriptions by language (`en`, `de`, ...); documentation only.
+    #[allow(dead_code)]
+    text: Option<BTreeMap<String, String>>,
 }
 
 // ---------------------------------------------------------------- compiled form
@@ -292,6 +412,8 @@ struct Field {
     len: usize,
     invalid: Option<u32>,
     category: Option<String>,
+    /// Labels by raw value.
+    labels: Vec<(f64, String)>,
 }
 
 impl Field {
@@ -319,8 +441,17 @@ impl Field {
             (_, Some(_)) => return Err(format!("{name}: len only applies to hex and ascii")),
             (_, None) => 0,
         };
-        if !kind.is_numeric() && (opts.factor.is_some() || opts.invalid.is_some()) {
-            return Err(format!("{name}: factor/invalid need a numeric type"));
+        if !kind.is_numeric()
+            && (opts.factor.is_some() || opts.invalid.is_some() || opts.labels.is_some())
+        {
+            return Err(format!("{name}: factor/invalid/values need a numeric type"));
+        }
+        let mut labels = Vec::new();
+        for (raw, label) in opts.labels.unwrap_or_default() {
+            let raw: i64 = raw
+                .parse()
+                .map_err(|_| format!("{name}: values: {raw:?} is not an integer"))?;
+            labels.push((raw as f64, label));
         }
         Ok(Self {
             name,
@@ -333,6 +464,7 @@ impl Field {
             len,
             invalid: opts.invalid,
             category: opts.category,
+            labels,
         })
     }
 
@@ -347,7 +479,16 @@ impl Field {
         {
             return None;
         }
-        let value = match (self.kind.decode(bytes, self.bit)?, self.factor) {
+        let value = self.kind.decode(bytes, self.bit)?;
+        let label = match &value {
+            Value::Number(n) => self
+                .labels
+                .iter()
+                .find(|(raw, _)| raw == n)
+                .map(|(_, l)| l.clone()),
+            Value::Text(_) => None,
+        };
+        let value = match (value, self.factor) {
             (Value::Number(n), Some(f)) => Value::Number(round(n * f)),
             (value, _) => value,
         };
@@ -355,6 +496,7 @@ impl Field {
             name: self.name.clone(),
             value,
             unit: self.unit.clone(),
+            label,
             category: self.category.clone(),
         })
     }
@@ -377,6 +519,8 @@ struct Message {
     prefix: Vec<Option<u8>>,
     len: Option<usize>,
     device: Option<String>,
+    /// Addresses of a bound device file; empty: any.
+    bound: Vec<u8>,
     fields: Vec<Field>,
 }
 
@@ -386,6 +530,9 @@ impl Message {
             && self.sb == f.sb
             && self.src.is_none_or(|s| s == f.src)
             && self.dst.is_none_or(|d| d == f.dst)
+            && (self.bound.is_empty()
+                || self.bound.contains(&f.dst)
+                || (f.dst == BROADCAST && self.bound.contains(&f.src)))
             && f.data.len() >= self.prefix.len()
             && self
                 .prefix
@@ -401,24 +548,60 @@ struct RegisterSet {
     name: String,
     pb: u8,
     sb: u8,
-    prefix: Vec<u8>,
+    prefix: Vec<Option<u8>>,
     key: KeyType,
+    part: Part,
     unknown: Option<String>,
     default: Field,
-    /// By (destination, key); destination `None` matches any.
-    entries: HashMap<(Option<u8>, u16), (Field, Option<String>)>,
+    /// By (address, key): the destination, or the sender of a broadcast;
+    /// address `None` matches any. Several
+    /// fields per key read e.g. single bits of the value.
+    entries: HashMap<(Option<u8>, u16), Entry>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Entry {
+    device: Option<String>,
+    fields: Vec<Field>,
 }
 
 impl RegisterSet {
     fn key(&self, f: &Frame<'_>) -> Option<u16> {
-        if f.pb != self.pb || f.sb != self.sb || f.response.is_none() {
+        if f.pb != self.pb
+            || f.sb != self.sb
+            || (self.part == Part::Response && f.response.is_none())
+            || f.data.len() < self.prefix.len()
+            || !self
+                .prefix
+                .iter()
+                .zip(f.data)
+                .all(|(p, b)| p.is_none_or(|p| p == *b))
+        {
             return None;
         }
-        let rest = f.data.strip_prefix(self.prefix.as_slice())?;
+        let rest = &f.data[self.prefix.len()..];
+        // a read request ends with the key; a write continues with the value
+        let exact = self.part == Part::Response;
         match (self.key, rest) {
             (KeyType::U8, [k]) => Some(*k as u16),
+            (KeyType::U8, [k, ..]) if !exact => Some(*k as u16),
             (KeyType::U16, [lo, hi]) => Some(u16::from_le_bytes([*lo, *hi])),
+            (KeyType::U16, [lo, hi, ..]) if !exact => Some(u16::from_le_bytes([*lo, *hi])),
             _ => None,
+        }
+    }
+
+    /// Where the value starts: in the response, or after the key.
+    fn base(&self) -> usize {
+        match self.part {
+            Part::Response => 0,
+            Part::Request => {
+                self.prefix.len()
+                    + match self.key {
+                        KeyType::U8 => 1,
+                        KeyType::U16 => 2,
+                    }
+            }
         }
     }
 }
@@ -432,6 +615,7 @@ pub struct Definitions {
     registers: Vec<RegisterSet>,
 }
 
+#[cfg(test)]
 fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     if !s.len().is_multiple_of(2) {
@@ -465,42 +649,154 @@ fn parse_address(s: &str) -> Result<u8, String> {
     u8::from_str_radix(digits, 16).map_err(|_| format!("not a hex address: {s:?}"))
 }
 
+fn in_file(origin: &str, e: String) -> String {
+    if origin.is_empty() {
+        e
+    } else {
+        format!("{origin}: {e}")
+    }
+}
+
+fn parse_file(text: &str) -> Result<FileDef, String> {
+    toml::from_str(text).map_err(|e| e.to_string())
+}
+
+/// One file taking part in the definitions.
+struct Source {
+    file: FileDef,
+    /// Library name (empty for the installation file).
+    origin: String,
+    /// Bound addresses of a device file; empty: unbound.
+    bound: Vec<u8>,
+}
+
 impl Definitions {
-    /// Reads definitions from a file.
+    /// Reads definitions from a file, with the library files it uses.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, LoadError> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| LoadError(format!("{}: {e}", path.display())))?;
-        Self::from_toml(&text).map_err(|e| LoadError(format!("{}: {e}", path.display())))
+        let err = |e: String| LoadError(format!("{}: {e}", path.display()));
+        let text = std::fs::read_to_string(path).map_err(|e| err(e.to_string()))?;
+        let root = parse_file(&text).map_err(err)?;
+        let base = path.parent().unwrap_or(Path::new(""));
+        let library = root.library.as_ref().map(|l| base.join(l));
+        Self::build(root, &mut |name| {
+            let Some(dir) = &library else {
+                return Err(format!("{name}: no library given"));
+            };
+            let file = dir.join(format!("{name}.toml"));
+            let text =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            parse_file(&text).map_err(|e| format!("{}: {e}", file.display()))
+        })
+        .map_err(err)
     }
 
-    /// Parses definitions from TOML text.
+    /// Parses definitions from TOML text (without library).
     pub fn from_toml(text: &str) -> Result<Self, LoadError> {
-        let file: FileDef = toml::from_str(text).map_err(|e| LoadError(e.to_string()))?;
-        Self::compile(file).map_err(LoadError)
+        Self::from_toml_with_library(text, |name| Err(format!("{name}: no library given")))
     }
 
-    fn compile(file: FileDef) -> Result<Self, String> {
+    /// Parses definitions from TOML text; `library` returns the text of a
+    /// library file by name.
+    pub fn from_toml_with_library(
+        text: &str,
+        mut library: impl FnMut(&str) -> Result<String, String>,
+    ) -> Result<Self, LoadError> {
+        let root = parse_file(text).map_err(LoadError)?;
+        Self::build(root, &mut |name| {
+            parse_file(&library(name)?).map_err(|e| format!("{name}: {e}"))
+        })
+        .map_err(LoadError)
+    }
+
+    fn build(
+        mut root: FileDef,
+        load: &mut dyn FnMut(&str) -> Result<FileDef, String>,
+    ) -> Result<Self, String> {
         let mut devices = HashMap::new();
-        for (addr, name) in file.devices {
-            devices.insert(parse_address(&addr)?, name);
+        let mut types: Vec<(String, Vec<u8>)> = Vec::new();
+        for (addr, d) in std::mem::take(&mut root.devices) {
+            let addr = parse_address(&addr)?;
+            let (name, kind) = match d {
+                DeviceRef::Name(name) => (name, None),
+                DeviceRef::Typed { name, kind } => (name, kind),
+            };
+            devices.insert(addr, name);
+            if let Some(kind) = kind {
+                match types.iter_mut().find(|(t, _)| *t == kind) {
+                    Some((_, addrs)) => addrs.push(addr),
+                    None => types.push((kind, vec![addr])),
+                }
+            }
+        }
+        let library_file = |name: &str, load: &mut dyn FnMut(&str) -> Result<FileDef, String>| {
+            let file = load(name)?;
+            if file.library.is_some() || !file.include.is_empty() || !file.devices.is_empty() {
+                return Err(format!(
+                    "{name}: library files cannot have library, include or devices"
+                ));
+            }
+            Ok(file)
+        };
+        let includes = std::mem::take(&mut root.include);
+        let mut sources = vec![Source {
+            file: root,
+            origin: String::new(),
+            bound: Vec::new(),
+        }];
+        for (kind, bound) in types {
+            let file = library_file(&kind, load)?;
+            sources.push(Source {
+                file,
+                origin: kind,
+                bound,
+            });
+        }
+        let n_bound = sources.len();
+        for name in includes {
+            let file = library_file(&name, load)?;
+            sources.push(Source {
+                file,
+                origin: name,
+                bound: Vec::new(),
+            });
         }
 
-        let mut categories = file.category;
-        for c in &mut categories {
-            if c.title.is_empty() {
-                c.title = c.name.clone();
+        // categories: included files, device files, installation file
+        let mut categories: Vec<Category> = Vec::new();
+        let order = (n_bound..sources.len()).chain(1..n_bound).chain([0]);
+        for i in order {
+            let source = &sources[i];
+            let mut here = std::collections::HashSet::new();
+            for c in &source.file.category {
+                if !here.insert(c.name.as_str()) {
+                    return Err(in_file(
+                        &source.origin,
+                        format!("category {} defined twice", c.name),
+                    ));
+                }
+                match categories.iter_mut().find(|x| x.name == c.name) {
+                    Some(x) => {
+                        if let Some(t) = &c.title {
+                            x.title = t.clone();
+                        }
+                        if let Some(b) = c.collapsed {
+                            x.collapsed = b;
+                        }
+                    }
+                    None => categories.push(Category {
+                        name: c.name.clone(),
+                        title: c.title.clone().unwrap_or_else(|| c.name.clone()),
+                        collapsed: c.collapsed.unwrap_or(false),
+                    }),
+                }
             }
         }
-        let mut seen = std::collections::HashSet::new();
-        for c in &categories {
-            if !seen.insert(c.name.clone()) {
-                return Err(format!("category {} defined twice", c.name));
-            }
-        }
+        let known: std::collections::HashSet<String> =
+            categories.iter().map(|c| c.name.clone()).collect();
         let check = |category: &Option<String>| -> Result<Option<String>, String> {
             match category {
-                Some(c) if !categories.is_empty() && !seen.contains(c) => {
+                Some(c) if !known.is_empty() && !known.contains(c) => {
                     Err(format!("unknown category {c}"))
                 }
                 other => Ok(other.clone()),
@@ -508,80 +804,157 @@ impl Definitions {
         };
 
         let mut messages = Vec::new();
-        for m in file.message {
-            let ctx = |e: String| format!("message {}: {e}", m.name);
-            check(&m.category).map_err(ctx)?;
-            let mut fields = Vec::new();
-            for f in m.fields {
-                let opts = FieldOpts {
-                    factor: f.factor,
-                    unit: f.unit,
-                    bit: f.bit,
-                    len: f.len,
-                    invalid: f.invalid,
-                    category: check(&f.category.or_else(|| m.category.clone())).map_err(ctx)?,
-                };
-                fields.push(Field::new(f.name, f.kind, f.at, f.part, opts).map_err(ctx)?);
+        let mut registers: Vec<RegisterSet> = Vec::new();
+        for source in sources {
+            let origin = source.origin;
+            for m in source.file.message {
+                let ctx = |e: String| in_file(&origin, format!("message {}: {e}", m.name));
+                check(&m.category).map_err(ctx)?;
+                let mut fields = Vec::new();
+                for f in m.fields {
+                    let opts = FieldOpts {
+                        factor: f.factor,
+                        unit: f.unit,
+                        bit: f.bit,
+                        len: f.len,
+                        invalid: f.invalid,
+                        category: check(&f.category.or_else(|| m.category.clone())).map_err(ctx)?,
+                        labels: f.values,
+                    };
+                    fields.push(Field::new(f.name, f.kind, f.at, f.part, opts).map_err(ctx)?);
+                }
+                messages.push(Message {
+                    prefix: parse_pattern(&m.data).map_err(ctx)?,
+                    name: m.name,
+                    src: m.src,
+                    dst: m.dst,
+                    pb: m.pb,
+                    sb: m.sb,
+                    len: m.len,
+                    device: m.device,
+                    bound: source.bound.clone(),
+                    fields,
+                });
             }
-            messages.push(Message {
-                prefix: parse_pattern(&m.data).map_err(ctx)?,
-                name: m.name,
-                src: m.src,
-                dst: m.dst,
-                pb: m.pb,
-                sb: m.sb,
-                len: m.len,
-                device: m.device,
-                fields,
-            });
-        }
 
-        let mut registers = Vec::new();
-        for r in file.registers {
-            let ctx = |e: String| format!("registers {}: {e}", r.name);
-            check(&r.category).map_err(ctx)?;
-            let default = Field::new(
-                "value".into(),
-                r.value.kind,
-                r.value.at,
-                Part::Response,
-                FieldOpts {
-                    category: check(&r.unknown_category).map_err(ctx)?,
-                    ..r.value.opts()
-                },
-            )
-            .map_err(ctx)?;
-            let mut entries = HashMap::new();
-            for e in r.entries {
-                let opts = FieldOpts {
-                    factor: e.factor.or(r.value.factor),
-                    unit: e.unit.or_else(|| r.value.unit.clone()),
-                    invalid: e.invalid.or(r.value.invalid),
-                    category: check(&e.category.or_else(|| r.category.clone())).map_err(ctx)?,
-                    ..FieldOpts::default()
+            for r in source.file.registers {
+                let ctx = |e: String| in_file(&origin, format!("registers {}: {e}", r.name));
+                check(&r.category).map_err(ctx)?;
+                let commands = match (r.pb, r.sb, r.commands.is_empty()) {
+                    (Some(pb), Some(sb), true) => vec![CommandDef {
+                        pb,
+                        sb,
+                        prefix: r.prefix.clone(),
+                        part: Part::Response,
+                    }],
+                    (None, None, false) if r.prefix.is_empty() => r.commands,
+                    _ => return Err(ctx("give either pb, sb (and prefix) or commands".into())),
                 };
-                let field = Field::new(
-                    e.name.clone(),
-                    e.kind.unwrap_or(r.value.kind),
-                    e.at.unwrap_or(r.value.at),
-                    Part::Response,
-                    opts,
-                )
-                .map_err(ctx)?;
-                if entries.insert((e.dst, e.key), (field, e.device)).is_some() {
-                    return Err(ctx(format!("duplicate key {:#06x} ({})", e.key, e.name)));
+                let unknown_category = check(&r.unknown_category).map_err(ctx)?;
+                let mut defs = Vec::new();
+                for e in &r.entries {
+                    let opts = FieldOpts {
+                        factor: e.factor.or(r.value.factor),
+                        unit: e.unit.clone().or_else(|| r.value.unit.clone()),
+                        invalid: e.invalid.or(r.value.invalid),
+                        bit: e.bit,
+                        category: check(&e.category.clone().or_else(|| r.category.clone()))
+                            .map_err(ctx)?,
+                        labels: e.values.clone(),
+                        ..FieldOpts::default()
+                    };
+                    let field = Field::new(
+                        e.name.clone(),
+                        e.kind.unwrap_or(r.value.kind),
+                        e.at.unwrap_or(r.value.at),
+                        Part::Response,
+                        opts,
+                    )
+                    .map_err(ctx)?;
+                    let addrs: Vec<Option<u8>> = match (e.dst, source.bound.as_slice()) {
+                        (dst, []) => vec![dst],
+                        (None, bound) => bound.iter().map(|a| Some(*a)).collect(),
+                        (Some(_), _) => {
+                            return Err(ctx(format!("{}: no dst in device files", e.name)));
+                        }
+                    };
+                    defs.push((e, field, addrs));
+                }
+                for cmd in commands {
+                    let prefix = parse_pattern(&cmd.prefix).map_err(ctx)?;
+                    // register sets of the same command are merged
+                    let i = match registers.iter().position(|s| {
+                        s.pb == cmd.pb
+                            && s.sb == cmd.sb
+                            && s.prefix == prefix
+                            && s.key == r.key
+                            && s.part == cmd.part
+                    }) {
+                        Some(i) => i,
+                        None => {
+                            let set = RegisterSet {
+                                name: r.name.clone(),
+                                pb: cmd.pb,
+                                sb: cmd.sb,
+                                prefix,
+                                key: r.key,
+                                part: cmd.part,
+                                unknown: None,
+                                default: Field::new(
+                                    "value".into(),
+                                    r.value.kind,
+                                    r.value.at,
+                                    Part::Response,
+                                    FieldOpts::default(),
+                                )
+                                .map_err(ctx)?,
+                                entries: HashMap::new(),
+                            };
+                            registers.push(set);
+                            registers.len() - 1
+                        }
+                    };
+                    let set = &mut registers[i];
+                    let base = set.base();
+                    let place = |mut field: Field| {
+                        field.part = cmd.part;
+                        field.at += base;
+                        field
+                    };
+                    if set.unknown.is_none() && r.unknown.is_some() {
+                        set.unknown = r.unknown.clone();
+                        set.default = place(
+                            Field::new(
+                                "value".into(),
+                                r.value.kind,
+                                r.value.at,
+                                Part::Response,
+                                FieldOpts {
+                                    category: unknown_category.clone(),
+                                    ..r.value.opts()
+                                },
+                            )
+                            .map_err(ctx)?,
+                        );
+                    }
+                    for (e, field, addrs) in &defs {
+                        let field = place(field.clone());
+                        for addr in addrs {
+                            let entry = set.entries.entry((*addr, e.key)).or_default();
+                            if entry.fields.iter().any(|f| f.name == field.name)
+                                || (!entry.fields.is_empty() && entry.device != e.device)
+                            {
+                                return Err(ctx(format!(
+                                    "duplicate key {:#06x} ({})",
+                                    e.key, e.name
+                                )));
+                            }
+                            entry.device = e.device.clone();
+                            entry.fields.push(field.clone());
+                        }
+                    }
                 }
             }
-            registers.push(RegisterSet {
-                prefix: parse_hex(&r.prefix).map_err(ctx)?,
-                name: r.name,
-                pb: r.pb,
-                sb: r.sb,
-                key: r.key,
-                unknown: r.unknown,
-                default,
-                entries,
-            });
         }
 
         Ok(Self {
@@ -629,25 +1002,33 @@ impl Definitions {
             let Some(key) = set.key(frame) else {
                 continue;
             };
+            let addr = if frame.dst == BROADCAST {
+                frame.src
+            } else {
+                frame.dst
+            };
             let entry = set
                 .entries
-                .get(&(Some(frame.dst), key))
+                .get(&(Some(addr), key))
                 .or_else(|| set.entries.get(&(None, key)));
-            let (field, device) = match (entry, &set.unknown) {
-                (Some((field, device)), _) => (field.clone(), device.clone()),
+            let (readings, device) = match (entry, &set.unknown) {
+                (Some(entry), _) => (
+                    entry.fields.iter().filter_map(|f| f.read(frame)).collect(),
+                    entry.device.clone(),
+                ),
                 (None, Some(pattern)) => {
                     let mut field = set.default.clone();
                     field.name = pattern
                         .replace("{key}", &key.to_string())
                         .replace("{hex}", &format!("{key:04x}"));
-                    (field, None)
+                    (field.read(frame).into_iter().collect(), None)
                 }
                 (None, None) => return None,
             };
             return Some(Decoded {
                 message: set.name.clone(),
                 device: device.unwrap_or_else(|| self.default_device(frame)),
-                readings: field.read(frame).into_iter().collect(),
+                readings,
             });
         }
         None

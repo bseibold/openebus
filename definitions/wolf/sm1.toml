@@ -1,0 +1,76 @@
+# Wolf SM1: solar module SM1
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): SolarStatistic/SolarertragW_kW (1), SolarStatistic/SolarertragW_kW_MW (18)
+
+[device]
+title = "Wolf SM1"
+description = "solar module SM1"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 132, name = "current_output", type = "u16", factor = 0.1, unit = "kW", category = "power", text = { en = "Current output", de = "Aktuelle Leistung" } },
+  { key = 404, name = "start_differential_solar_cylinder", type = "u16", factor = 0.1, unit = "K", category = "settings", text = { en = "Start differential, solar cylinder", de = "Einschaltdifferenz Solarspeicher" } },
+  { key = 405, name = "stop_differential_solar_cylinder", type = "u16", factor = 0.1, unit = "K", category = "settings", text = { en = "Stop differential, solar cylinder", de = "Ausschaltdifferenz Solarspeicher" } },
+  { key = 410, name = "software_revision", type = "u16", category = "device", text = { en = "Software revision", de = "Softwarerevision" } },
+  { key = 718, name = "solar_circuit_pump", type = "u16", category = "solar", text = { en = "Solar circuit pump", de = "Solarkreispumpe" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 757, name = "collector_cooling_function", type = "u16", category = "settings", text = { en = "Collector cooling function", de = "Kollektorkühlfunktion" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 758, name = "maximum_collector_temperature", type = "u16", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum collector temperature", de = "Maximale Kollektortemperatur" } },
+  { key = 759, name = "assignment_solar_cylinder", type = "u16", category = "settings", text = { en = "Assignment, solar cylinder", de = "Zuordnung Solarspeicher" } },
+  { key = 760, name = "flow_rate_760", factor = 0.1, unit = "l/min", category = "water_side", text = { en = "Flow rate", de = "Durchfluss" } },  # also: flow_rate
+  { key = 761, name = "hours_run_solar_circuit_pump", type = "u16", unit = "h", category = "energy", text = { en = "Hours run, solar circuit pump", de = "Betriebsstunden Solarkreispumpe" } },
+  { key = 763, name = "return_temperature_763", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Return temperature", de = "Rücklauftemperatur" } },  # also: return_temperature
+  { key = 837, name = "speed_control_solar_circuit_pump", type = "u16", category = "settings", text = { en = "Speed control, solar circuit pump", de = "Drehzahlregelung Solarkreispumpe" } },
+  { key = 968, name = "upper_pump_rate", type = "u16", unit = "%", category = "settings", text = { en = "Upper pump rate", de = "Obere Pumpenleistung" } },
+  { key = 969, name = "lower_pump_rate", type = "u16", unit = "%", category = "settings", text = { en = "Lower pump rate", de = "Untere Pumpenleistung" } },
+  { key = 974, name = "tube_collector_function", type = "u16", category = "settings", text = { en = "Tube collector function", de = "Röhrenkollektorfunktion" }, values = { "0" = "Inactive", "1" = "Via temperature increase", "2" = "Over time" } },
+  { key = 975, name = "frost_protection_function", type = "u16", category = "settings", text = { en = "Frost protection function", de = "Frostschutzfunktion" }, values = { "0" = "Inactive", "1" = "Active" } },
+  { key = 2423, name = "minimum_collector_temperature_24h", factor = 0.1, unit = "°C", category = "solar", text = { en = "Minimum collector temperature 24h", de = "Minimale Kollektortemperatur 24h" } },
+  { key = 2424, name = "minimum_collector_temperature_24h_2424", factor = 0.1, unit = "°C", category = "solar", text = { en = "Minimum collector temperature 24h", de = "Maximale Kollektortemperatur 24h" } },
+  { key = 2427, name = "minimum_dhw_temperature_solar_24h", factor = 0.1, unit = "°C", category = "solar", text = { en = "Minimum DHW temperature, solar 24h", de = "Minimale Warmwassertemperatur Solar 24h" } },
+  { key = 2428, name = "maximum_dhw_temperature_solar_24h", factor = 0.1, unit = "°C", category = "solar", text = { en = "Maximum DHW temperature, solar 24h", de = "Maximale Warmwassertemperatur Solar 24h" } },
+  { key = 2476, name = "medium_selection", type = "u16", category = "settings", text = { en = "Medium selection", de = "Auswahl Medium" }, values = { "0" = "Water", "1" = "Tyfocor L (Anro)", "2" = "Tyfocor LS (Anro LS)", "3" = "Propylene glycol", "4" = "Ethylene glycol" } },
+  { key = 2477, name = "glycol_content_in_water", type = "u16", unit = "%", category = "settings", text = { en = "Glycol content in water", de = "Anteil Glykol im Wasser" } },
+  { key = 2478, name = "heat_metering", type = "u16", category = "settings", text = { en = "Heat metering", de = "Wärmemengenerfassung" }, values = { "0" = "Deactivated", "1" = "With measured flow rate l/pulse", "2" = "With a specified flow rate", "3" = "Externally, on the solar side", "4" = "Externally, on the consumer side" } },
+  { key = 2479, name = "flow_rate", type = "u16", factor = 0.1, unit = "l/pulse", category = "settings", text = { en = "Flow rate", de = "Durchflussmenge" } },
+  { key = 2480, name = "flow_rate_2480", factor = 0.01, unit = "ml/pulse", category = "settings", text = { en = "Flow rate", de = "Durchflussmenge" } },
+  { key = 2508, name = "critical_collector_temperature", type = "u16", factor = 0.1, unit = "°C", category = "settings", text = { en = "Critical collector temperature", de = "Kritische Kollektortemperatur" } },
+  { key = 2516, name = "maximum_cylinder_temperature_solar_cylinder", type = "u16", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum cylinder temperature, solar cylinder", de = "Maximale Speichertemperatur Solarspeicher" } },
+  { key = 2601, name = "dhw_temperature_solar", factor = 0.1, unit = "°C", category = "solar", text = { en = "DHW temperature, solar", de = "Warmwassertemperatur Solar" } },
+  { key = 2602, name = "collector_temperature", factor = 0.1, unit = "°C", category = "solar", text = { en = "Collector temperature", de = "Kollektortemperatur" } },
+  { key = 2603, name = "return_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Return temperature", de = "Rücklauftemperatur" } },
+  { key = 2604, name = "flow_rate_2604", factor = 0.1, unit = "l/min", category = "water_side", text = { en = "Flow rate", de = "Durchfluss" } },
+  { key = 2606, name = "pwm_signal_solar_circuit_pump", type = "u16", unit = "%", category = "solar", text = { en = "PWM signal, solar circuit pump", de = "PWM-Signal Solarkreispumpe" } },
+  { key = 2607, name = "solar_circuit_flow_rate", factor = 0.1, unit = "l/min", category = "solar", text = { en = "Solar circuit flow rate", de = "Durchfluss Solarkreis" } },
+  { key = 2608, name = "return_temperature_2608", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Return temperature", de = "Rücklauftemperatur" } },
+  { key = 4910, name = "hysteresis_solar_cylinder", type = "u16", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis, solar cylinder", de = "Hysterese Solarspeicher" } },
+  { key = 4913, name = "solar_cylinder_emergency_shutdown", type = "u16", factor = 0.1, unit = "°C", category = "settings", text = { en = "Solar cylinder emergency shutdown", de = "Solarspeichernotabschaltung" } },
+  { key = 4917, name = "flow_rate_4917", unit = "kWh/pulse", category = "settings", text = { en = "Flow rate", de = "Durchflussmenge" }, values = { "-2" = "0,01", "-1" = "0,1", "0" = "1", "1" = "10" } },  # also: flow_rate
+  { key = 4918, name = "minimum_collector_limit", factor = 0.1, unit = "°C", category = "settings", text = { en = "Minimum collector limit", de = "Kollektorminimalbegrenzung" } },
+  { key = 4919, name = "function_check_flow_rate", type = "u16", category = "settings", text = { en = "Function check, flow rate", de = "Funktionskontrolle Volumenstrom" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 4920, name = "function_check_gravity_brake", type = "u16", factor = 0.1, unit = "°C", category = "settings", text = { en = "Function check, gravity brake", de = "Funktionskontrolle Schwerkraftbremse" } },
+  { key = 4929, name = "reverse_cooling_function", type = "u16", category = "settings", text = { en = "Reverse cooling function", de = "Rückkühlfunktion" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 20036, name = "solar_circuit_pump_cycle_block", type = "u16", unit = "s", category = "settings", text = { en = "Solar circuit pump cycle block", de = "Solarkreispumpentaktsperre" } },
+  { key = 20037, name = "hysteresis_tube_collector_function", type = "u16", factor = 0.1, unit = "K", category = "settings", text = { en = "Hysteresis, tube collector function", de = "Hysterese Röhrenkollektorfunktion" } },
+  { key = 20038, name = "maximum_control_deviation_solar", type = "u16", factor = 0.1, unit = "K", category = "settings", text = { en = "Maximum control deviation, solar", de = "Maximale Regelabweichung Solar" } },
+  { key = 20039, name = "day_counter_pump_starts_solar_circuit_pump", type = "u16", category = "energy", text = { en = "Day counter, pump starts, solar circuit pump", de = "Tageszähler Pumpenstarts Solarpumpe" } },
+  { key = 20040, name = "overall_counter_pump_starts_solar_circuit_pump", type = "u16", category = "energy", text = { en = "Overall counter, pump starts, solar circuit pump", de = "Gesamtzähler Pumpenstarts Solarpumpe" } },
+  { key = 20041, name = "overall_counter_pump_starts_solar_circuit_pump_thousands", type = "u16", category = "energy", text = { en = "Overall counter, pump starts, solar circuit pump, thousands", de = "Gesamtzähler Pumpenstarts Solarpumpe Tausender" } },
+  { key = 20042, name = "status_solar_cylinder", type = "u16", category = "solar", text = { en = "Status, solar cylinder", de = "Status Solarspeicher" }, values = { "0" = "No activity", "1" = "Solar heating active", "6" = "Solar circuit pump cycle block active", "8" = "Tube collector function active", "9" = "Frost protection function active", "10" = "Collector cooling function active", "11" = "Reverse cooling function active", "12" = "FC 65 suppression" } },
+  { key = 20051, name = "correction_factor_flow_rate", factor = 0.1, unit = "l/min", category = "settings", text = { en = "Correction factor, flow rate", de = "Korrekturwert Volumenstrom" } },
+  { key = 65019, name = "bus_feed", type = "u16", category = "operation", text = { en = "BUS feed", de = "Busspeisung" }, values = { "0" = "OFF", "1" = "ON", "2" = "Auto" } },
+]

@@ -1,0 +1,54 @@
+# Display categories used by the library files, in display order.
+# An installation file can change titles and `collapsed`, or add categories.
+
+[[category]]
+name = "outside"
+title = "Outside"
+[[category]]
+name = "water_side"
+title = "Heat generator water side"
+[[category]]
+name = "heating_circuit"
+title = "Heating circuits"
+[[category]]
+name = "hot_water"
+title = "Hot water"
+[[category]]
+name = "solar"
+title = "Solar"
+[[category]]
+name = "ventilation"
+title = "Ventilation"
+[[category]]
+name = "operation"
+title = "Operation"
+[[category]]
+name = "burner"
+title = "Burner"
+[[category]]
+name = "power"
+title = "Power"
+[[category]]
+name = "refrigerant"
+title = "Refrigerant circuit"
+[[category]]
+name = "energy"
+title = "Energy and counters"
+[[category]]
+name = "settings"
+title = "Settings"
+[[category]]
+name = "device"
+title = "Device info"
+[[category]]
+name = "secondary"
+title = "Rarely needed (counter high words, values needing extra hardware)"
+collapsed = true
+[[category]]
+name = "duplicates"
+title = "Duplicates (same quantity from other messages)"
+collapsed = true
+[[category]]
+name = "unknown"
+title = "Unknown"
+collapsed = true

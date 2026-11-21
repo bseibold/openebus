@@ -1,0 +1,61 @@
+# Wolf MK BM-2: mixer circuit of the control module BM-2
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): Timeprog03F1/TIMEPROG_03F1 (168), UnicodeTextConverter/UnicodeWithSpecialNull (1)
+
+[device]
+title = "Wolf MK BM-2"
+description = "mixer circuit of the control module BM-2"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 274, name = "afb_program_selection", type = "u16", category = "heating_circuit", text = { en = "AFB program selection", de = "Programmwahl AFB" }, values = { "0" = "Standby", "1" = "Automatic mode", "2" = "Heating mode", "3" = "Economy mode" } },
+  { key = 278, name = "winter_summer_changeover", factor = 0.1, unit = "°C", category = "settings", text = { en = "Winter/summer changeover", de = "Winter/Sommer Umschaltung" } },
+  { key = 279, name = "eco_abs", factor = 0.1, unit = "°C", category = "settings", text = { en = "ECO/ABS", de = "ECO/ABS" } },
+  { key = 651, name = "room_influence", type = "u16", category = "settings", text = { en = "Room influence", de = "Raumeinfluss" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 5266, name = "controller_type", type = "u16", category = "heating_circuit", text = { en = "controller type", de = "Reglertyp" }, values = { "0" = "Notbetrieb", "1" = "Witterungsgeführt", "2" = "Pure room controller", "3" = "Witterungsgeführt mit Raumeinfluss", "4" = "Erweiterter Raumeinfuss" } },
+  { key = 9005, name = "circuit_type", type = "u16", category = "settings", text = { en = "Circuit type", de = "Kreisart" }, values = { "0" = "Heating circuit", "1" = "Heating circuit + cooling circuit", "2" = "Cooling circuit" } },
+  { key = 9007, name = "room_influence_cooling", type = "u16", category = "settings", text = { en = "Room influence, cooling", de = "Raumeinfluss Kühlen" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 9024, name = "current_circuit_type_combined_with_heating_appliance", type = "u16", category = "heating_circuit", text = { en = "Current circuit type combined with heating appliance", de = "aktuelle Kreisart in Kombination mit Heizgerät" }, values = { "0" = "Heating circuit", "1" = "Heating circuit + cooling circuit", "2" = "Cooling circuit" } },
+  { key = 9025, name = "prog_select_9025", type = "u16", category = "settings", text = { en = "Prog. select.", de = "Programmwahl" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Auto heating", "3" = "Auto cooling", "4" = "Permanent", "5" = "Permanent cooling", "6" = "Economy" } },
+  { key = 9026, name = "prog_select_9026", type = "u16", category = "settings", text = { en = "Prog. select.", de = "Programmwahl" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Permanent cooling" } },
+  { key = 9028, name = "global_cooling_curve", type = "u16", category = "heating_circuit", text = { en = "Global cooling curve", de = "Kühlkurve global" }, values = { "0" = "No", "1" = "Yes" } },
+  { key = 10100, name = "prog_select", type = "u16", category = "settings", text = { en = "Prog. select.", de = "Programmwahl" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Permanent", "3" = "Economy" } },
+  { key = 10107, name = "heating_curve_low_end_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Heating curve low end temperature", de = "Sockeltemperatur Heizkurve" } },
+  { key = 10108, name = "flow_temperature_for_heating_curve", factor = 0.1, unit = "°C", category = "settings", text = { en = "Flow temperature for heating curve", de = "Vorlauftemperatur Heizkurve" } },
+  { key = 10109, name = "day_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Day temperature", de = "Tagtemperatur" } },
+  { key = 10110, name = "heating_curve_starting_point", factor = 0.1, unit = "°C", category = "settings", text = { en = "Heating curve starting point", de = "Startpunkt Heizkurve" } },
+  { key = 10111, name = "standard_outside_temperature_for_heating_curve", factor = 0.1, unit = "°C", category = "settings", text = { en = "Standard outside temperature for heating curve", de = "Normaußentemperatur Heizkurve" } },
+  { key = 10113, name = "economy_factor", factor = 0.1, category = "settings", text = { en = "Economy factor", de = "Sparfaktor" } },
+  { key = 10119, name = "flow_temperature", factor = 0.1, unit = "°C", category = "heating_circuit", text = { en = "Flow temperature", de = "Vorlauftemperatur" } },
+  { key = 10142, name = "afb_set_value_correction", factor = 0.1, category = "heating_circuit", text = { en = "AFB set value correction", de = "Sollwertkorrektur AFB" } },
+  { key = 10155, name = "mixer_circuit_demand", type = "u16", category = "heating_circuit", text = { en = "Mixer circuit demand", de = "Anforderung Mischerkreis" }, values = { "0" = "Initialisation", "1" = "Deactivated", "2" = "Screed drying", "3" = "Emissions test", "4" = "Telephone remote switch", "5" = "Party mode", "6" = "Holiday mode", "7" = "Automatic on", "8" = "Automatic off", "9" = "Permanent mode", "10" = "Economy mode", "11" = "Standby", "12" = "External deactivation", "13" = "SmartHome", "14" = "Automatic cooling on", "15" = "Automatic cooling off", "16" = "Permanent cooling" } },
+  { key = 10156, name = "mixer_circuit_status", type = "u16", category = "heating_circuit", text = { en = "Mixer circuit status", de = "Mischerkreis Status" }, values = { "0" = "OFF", "1" = "Heating mode", "2" = "Setback mode", "3" = "Eco", "4" = "Setback stop", "5" = "OT shutdown", "6" = "RT shutdown", "7" = "OT frost protection", "8" = "RT frost protection", "9" = "SmartHome", "10" = "DHW priority", "11" = "Cooling mode", "12" = "DPM triggered", "13" = "Prioritize heating over cooling" } },
+  { key = 10159, name = "time_program", type = "u16", category = "settings", text = { en = "Time program", de = "Zeitprogramm" }, values = { "1" = "1", "2" = "2", "3" = "3" } },
+  { key = 10164, name = "room_temperature", factor = 0.1, unit = "°C", category = "heating_circuit", text = { en = "Room temperature", de = "Raumtemperatur" } },
+  { key = 10165, name = "set_value_correction", factor = 0.1, category = "settings", text = { en = "Set value correction", de = "Sollwertkorrektur" } },
+  { key = 10179, name = "average_outside_temperature", factor = 0.1, unit = "°C", category = "outside", text = { en = "Average outside temperature", de = "Gemittelte Außentemperatur" } },
+  { key = 10822, name = "cooling_time_program", type = "u16", category = "settings", text = { en = "Cooling time program", de = "Zeitprogramm Kühlen" }, values = { "1" = "1", "2" = "2", "3" = "3" } },
+  { key = 10823, name = "cooling_curve_flow_end_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Cooling curve flow end temperature", de = "Endtemperatur VL Kühlkurve" } },
+  { key = 10824, name = "cooling_curve_flow_start_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Cooling curve flow start temperature", de = "Starttemperatur VL Kühlkurve" } },
+  { key = 10825, name = "cooling_curve_end_point", factor = 0.1, unit = "°C", category = "settings", text = { en = "Cooling curve end point", de = "Endpunkt Kühlkurve" } },
+  { key = 10826, name = "cooling_curve_starting_point", factor = 0.1, unit = "°C", category = "settings", text = { en = "Cooling curve starting point", de = "Startpunkt Kühlkurve" } },
+  { key = 10831, name = "day_temperature_cooling", factor = 0.1, unit = "°C", category = "settings", text = { en = "Day temperature, cooling", de = "Tagtemperatur Kühlen" } },
+  { key = 10905, name = "smarthome_set_flow_temperature", factor = 0.1, unit = "°C", category = "heating_circuit", text = { en = "SmartHome set flow temperature", de = "Vorlaufsolltemperatur SmartHome" } },
+  { key = 10906, name = "smarthome_set_value_correction", factor = 0.1, category = "heating_circuit", text = { en = "SmartHome set value correction", de = "Sollwertkorrektur SmartHome" } },
+  { key = 10907, name = "smarthome_program_selection", type = "u16", category = "heating_circuit", text = { en = "SmartHome program selection", de = "Programmwahl SmartHome" }, values = { "0" = "Standby", "1" = "Automatic mode", "2" = "Heating mode", "3" = "Economy mode" } },
+]

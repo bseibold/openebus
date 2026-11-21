@@ -1,0 +1,35 @@
+# Wolf DFB: heat generator
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): Timespan/TIMESPAN_DD_HH_MM (4)
+
+[device]
+title = "Wolf DFB"
+description = "heat generator"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 5266, name = "controller_type", type = "u16", category = "operation", text = { en = "controller type", de = "Reglertyp" }, values = { "0" = "Notbetrieb", "1" = "Witterungsgeführt", "2" = "Pure room controller", "3" = "Witterungsgeführt mit Raumeinfluss", "4" = "Erweiterter Raumeinfuss" } },
+  { key = 9024, name = "current_circuit_type", type = "u16", category = "operation", text = { en = "Current circuit type", de = "aktuelle Kreisart" }, values = { "0" = "Heating circuit", "1" = "Heating circuit + cooling circuit", "2" = "Cooling circuit" } },
+  { key = 9029, name = "dfb0", type = "u16", category = "operation", text = { en = "DFB0", de = "DFB0" } },
+  { key = 9030, name = "program_selection_remote_control", type = "u16", category = "settings", text = { en = "Program selection, remote control", de = "Programmwahl Fernbedienung" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Summer" } },
+  { key = 10109, name = "day_temperature_heating_remote_control", factor = 0.1, unit = "°C", category = "settings", text = { en = "Day temperature, heating, remote control", de = "Tagtemperatur Heizen Fernbedienung" } },
+  { key = 10164, name = "room_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Room temperature", de = "Raumtemperatur" } },  # also: room_temperature_remote_control, room_temperature_remote_control_0, room_temperature_remote_control
+  { key = 10165, name = "set_value_correction_remote_control", factor = 0.1, category = "settings", text = { en = "Set value correction, remote control", de = "Sollwertkorrektur Fernbedienung" } },
+  { key = 10179, name = "average_outside_temperature", factor = 0.1, unit = "°C", category = "outside", text = { en = "Average outside temperature", de = "Gemittelte Außentemperatur" } },
+  { key = 10831, name = "day_temperature_cooling_remote_control", factor = 0.1, unit = "°C", category = "settings", text = { en = "Day temperature, cooling, remote control", de = "Tagtemperatur Kühlen Fernbedienung" } },
+]

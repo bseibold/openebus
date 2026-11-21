@@ -1,0 +1,53 @@
+# Wolf BM: control module BM
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+# Not imported (types not supported yet): DateTime/Date_DD_MM_YY (1), DateTime/TIME_hh_mm_ss (1), Timeprog/TIMEPROG (22)
+
+[device]
+title = "Wolf BM"
+description = "control module BM"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 12, name = "outside_temperature", factor = 0.1, unit = "°C", category = "outside", text = { en = "Outside temperature", de = "Außentemperatur" } },
+  { key = 19, name = "adjusted_dhw_set_temperature_on_bm0", factor = 0.1, unit = "°C", category = "settings", text = { en = "Adjusted DHW set temperature on BM0", de = "Eingestellte Warmwassersolltemperatur am BM0" } },  # also: adjusted_dhw_set_temperature_on_bm1, adjusted_dhw_set_temperature_on_bm2, adjusted_dhw_set_temperature_on_bm3, adjusted_dhw_set_temperature_on_bm4, adjusted_dhw_set_temperature_on_bm5, adjusted_dhw_set_temperature_on_bm6, adjusted_dhw_set_temperature_on_bm7, adjusted_dhw_set_temperature
+  { key = 35, name = "dhw_parallel_mode", type = "u16", category = "settings", text = { en = "DHW parallel mode", de = "Warmwasser-Parallelbetrieb" }, values = { "0" = "DHW priority control", "1" = "DHW parallel mode" } },
+  { key = 257, name = "pasteurisation_function", type = "u16", category = "settings", text = { en = "Pasteurisation function", de = "Antilegionellenfunktion" }, values = { "0" = "OFF", "1" = "Monday", "2" = "Tuesday", "3" = "Wednesday", "4" = "Thursday", "5" = "Friday", "6" = "Saturday", "7" = "Sunday", "8" = "Daily" } },
+  { key = 259, name = "heat_up_optimisation", type = "u16", category = "settings", text = { en = "Heat-up optimisation", de = "Aufheizoptimierung" }, values = { "0" = "OFF", "1" = "Outside temperature-dependent", "2" = "Room temperature-dependent" } },
+  { key = 265, name = "room_sensor_matching", factor = 0.1, unit = "K", category = "settings", text = { en = "Room sensor matching", de = "Anpassung Raumfühler" } },
+  { key = 271, name = "room_influence_factor", type = "u16", unit = "K/K", category = "settings", text = { en = "Room influence factor", de = "Raumeinflussfaktor" } },
+  { key = 272, name = "maximum_heat_up_time", type = "u16", unit = "min", category = "settings", text = { en = "Maximum heat-up time", de = "Maximale Aufheizzeit" } },
+  { key = 274, name = "operating_mode", type = "u16", category = "settings", text = { en = "Operating mode", de = "Betriebsart" }, values = { "0" = "Flue gas test", "1" = "Standby mode", "2" = "Automatic mode", "3" = "Heating mode", "4" = "Setback mode", "5" = "Summer mode" } },
+  { key = 275, name = "language", type = "u16", category = "settings", text = { en = "Language", de = "Sprache" }, values = { "0" = "German", "1" = "English", "2" = "French", "3" = "Dutch", "4" = "Spanish", "5" = "Portuguese", "6" = "Italian", "7" = "Czech", "8" = "Polish", "9" = "Slovakian", "10" = "Hungarian", "11" = "Russian", "12" = "Greek", "13" = "Turkish", "14" = "Bulgarian", "15" = "Croatian", "16" = "Latvian", "17" = "Lithuanian", "18" = "Romanian", "19" = "Swedish", "20" = "Serbian", "21" = "Slovenian", "22" = "Danish", "23" = "Estonian" } },
+  { key = 276, name = "time_program_for_dhw_from_bm0", type = "u16", category = "settings", text = { en = "Time program for DHW from BM0", de = "Zeitprogramm Warmwasser von BM0" }, values = { "0" = "1", "1" = "2", "2" = "3" } },  # also: time_program_for_dhw_from_bm1, time_program_for_dhw_from_bm2, time_program_for_dhw_from_bm3, time_program_for_dhw_from_bm4, time_program_for_dhw_from_bm5, time_program_for_dhw_from_bm6, time_program_for_dhw_from_bm7, dhw_time_program, dhw_circulation_time_program
+  { key = 388, name = "outside_sensor_averaging_time", type = "u16", factor = 0.25, unit = "h", category = "settings", text = { en = "Outside sensor averaging time", de = "Außenfühler gemittelt Berechnungszeitraum" } },
+  { key = 392, name = "winter_summertime_changeover", type = "u16", category = "settings", text = { en = "Winter/summertime changeover", de = "Winter-/Sommerzeitumstellung" }, values = { "0" = "OFF", "1" = "Auto" } },
+  { key = 408, name = "minimum_dhw_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Minimum DHW temperature", de = "Warmwasserminimaltemperatur" } },
+  { key = 615, name = "key_lock", type = "u16", category = "operation", text = { en = "Key lock", de = "Tastensperre" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 617, name = "external_sensor", type = "u16", category = "settings", text = { en = "External sensor", de = "Externer Fühler" }, values = { "0" = "Ext. room sensor", "1" = "Ext. outside sensor" } },
+  { key = 618, name = "maintenance_message", type = "u16", unit = "Weeks", category = "settings", text = { en = "Maintenance message", de = "Wartungsmeldung" } },
+  { key = 701, name = "room_temperature_dependent_summer_winter_changeover", type = "u16", category = "settings", text = { en = "Room temperature-dependent summer/winter changeover", de = "Raumtemperaturabhängige Winter-/Sommerumschaltung" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 702, name = "setback_stop", factor = 0.1, unit = "°C", category = "settings", text = { en = "Setback stop", de = "Absenkstopp" } },
+  { key = 703, name = "outside_temperature_max", factor = 0.1, unit = "°C", category = "outside", text = { en = "Outside temperature max", de = "Außentemperatur max" } },
+  { key = 704, name = "outside_temperature_min", factor = 0.1, unit = "°C", category = "outside", text = { en = "Outside temperature min", de = "Außentemperatur min" } },
+  { key = 708, name = "1x_domestic_hot_water_at_bm0", type = "u16", unit = "min", category = "settings", text = { en = "1x domestic hot water at BM0", de = "1x Warmwasser am BM0" } },  # also: 1x_domestic_hot_water_at_bm1, 1x_domestic_hot_water_at_bm2, 1x_domestic_hot_water_at_bm3, 1x_domestic_hot_water_at_bm4, 1x_domestic_hot_water_at_bm5, 1x_domestic_hot_water_at_bm6, 1x_domestic_hot_water_at_bm7, 1x_dhw
+  { key = 755, name = "module_identification", type = "u16", category = "operation", text = { en = "Module identification", de = "Modulidentifikation" } },
+  { key = 1443, name = "outside_temperature_correction", factor = 0.1, unit = "K", category = "settings", text = { en = "Outside temperature correction", de = "Korrektur Außentemperatur" } },
+  { key = 2567, name = "status", type = "u16", category = "operation", text = { en = "Status", de = "Status" }, values = { "1" = "Standby", "2" = "Flue", "4" = "Water tap", "8" = "Moon", "16" = "Sun" } },
+  { key = 2572, name = "average_outside_temperature", factor = 0.1, unit = "°C", category = "outside", text = { en = "Average outside temperature", de = "Außentemperatur gemittelt" } },
+  { key = 65017, name = "set_value_correction", factor = 0.1, category = "settings", text = { en = "Set value correction", de = "Sollwertkorrektur" } },
+]

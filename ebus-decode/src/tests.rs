@@ -344,7 +344,287 @@ fn load_errors() {
     assert!(err("[devices]\nxy = \"a\"").contains("not a hex address"));
     assert!(err("[[message]]\nname = \"x\"\npb = 256\nsb = 2").contains("256"));
     assert!(
-        err("[[registers]]\nname = \"r\"\npb = 1\nsb = 2\nkey = \"u8\"\nentries = [{ key = 1, name = \"a\" }, { key = 1, name = \"b\" }]")
+        err("[[registers]]\nname = \"r\"\npb = 1\nsb = 2\nkey = \"u8\"\nentries = [{ key = 1, name = \"a\" }, { key = 1, name = \"a\" }]")
             .contains("duplicate")
+    );
+}
+
+#[test]
+fn register_bits() {
+    let defs = Definitions::from_toml(
+        r#"
+[[registers]]
+name = "params"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+entries = [
+  { key = 12409, name = "outputs", type = "u16" },
+  { key = 12409, name = "pump", type = "bit", bit = 1 },
+  { key = 12409, name = "valve", type = "bit", bit = 3 },
+  { key = 12409, name = "phase_1", type = "bit", at = 1, bit = 2 },
+]
+"#,
+    )
+    .unwrap();
+    // 0x040a: bits 1, 3 and 10
+    let d = decode(&defs, "3008502203cc7930 / 020a04").unwrap();
+    assert_eq!(
+        values(&d),
+        [
+            ("outputs", n(1034.0)),
+            ("pump", n(1.0)),
+            ("valve", n(1.0)),
+            ("phase_1", n(1.0))
+        ]
+    );
+    let d = decode(&defs, "3008502203cc7930 / 020000").unwrap();
+    assert_eq!(values(&d)[2], ("valve", n(0.0)));
+
+    let err = |toml: &str| Definitions::from_toml(toml).unwrap_err().0;
+    assert!(
+        err("[[registers]]\nname = \"r\"\npb = 1\nsb = 2\nkey = \"u8\"\nentries = [{ key = 1, name = \"a\", type = \"bit\" }]")
+            .contains("bit = 0..7")
+    );
+}
+
+#[test]
+fn value_labels() {
+    let defs = Definitions::from_toml(
+        r#"
+[[registers]]
+name = "params"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+entries = [{ key = 12391, name = "mode", values = { 10 = "heating", 15 = "standby", -1 = "none" } }]
+"#,
+    )
+    .unwrap();
+    let d = decode(&defs, "3008502203cc6730 / 020a00").unwrap();
+    assert_eq!(d.readings[0].label.as_deref(), Some("heating"));
+    let d = decode(&defs, "3008502203cc6730 / 02ffff").unwrap();
+    assert_eq!(d.readings[0].label.as_deref(), Some("none"));
+    let d = decode(&defs, "3008502203cc6730 / 020b00").unwrap();
+    assert_eq!(d.readings[0].label, None);
+    assert!(
+        Definitions::from_toml("[[message]]\nname = \"x\"\npb = 1\nsb = 2\nfields = [{ name = \"h\", at = 0, type = \"hex\", len = 1, values = { 1 = \"a\" } }]")
+            .unwrap_err()
+            .0
+            .contains("numeric")
+    );
+}
+
+const LIB_CATEGORIES: &str = r#"
+[[category]]
+name = "temps"
+title = "Temperatures"
+[[category]]
+name = "unknown"
+collapsed = true
+"#;
+
+const LIB_HEATER: &str = r#"
+[device]
+title = "Heater"
+
+[[message]]
+name = "status"
+pb = 0x50
+sb = 0x23
+fields = [{ name = "state", at = 0, type = "u8" }]
+
+[[registers]]
+name = "params"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+category = "temps"
+entries = [{ key = 12, name = "outside", factor = 0.1 }]
+"#;
+
+const LIB_MIXER: &str = r#"
+[[registers]]
+name = "mixer_params"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+category = "temps"
+entries = [{ key = 12, name = "mixer_temp", factor = 0.1 }]
+"#;
+
+fn library(name: &str) -> Result<String, String> {
+    match name {
+        "categories" => Ok(LIB_CATEGORIES.into()),
+        "acme/heater" => Ok(LIB_HEATER.into()),
+        "acme/mixer" => Ok(LIB_MIXER.into()),
+        _ => Err(format!("{name}: not found")),
+    }
+}
+
+#[test]
+fn device_library() {
+    let defs = Definitions::from_toml_with_library(
+        r#"
+library = "lib"
+include = ["categories"]
+
+[devices]
+08 = { name = "boiler", type = "acme/heater" }
+03 = { name = "boiler", type = "acme/heater" }
+51 = { name = "circuit", type = "acme/mixer" }
+30 = "controller"
+
+[[category]]
+name = "unknown"
+title = "Not known"
+[[category]]
+name = "local"
+
+[[registers]]
+name = "register_5022"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+unknown = "reg_{key}"
+unknown_category = "unknown"
+"#,
+        library,
+    )
+    .unwrap();
+    let cats: Vec<_> = defs
+        .categories()
+        .iter()
+        .map(|c| (c.name.as_str(), c.title.as_str(), c.collapsed))
+        .collect();
+    assert_eq!(
+        cats,
+        [
+            ("temps", "Temperatures", false),
+            ("unknown", "Not known", true),
+            ("local", "local", false)
+        ]
+    );
+
+    // the same register is a different value on each device
+    let d = decode(&defs, "3008502203cc0c00 / 025300").unwrap();
+    assert_eq!(
+        (d.message.as_str(), d.device.as_str()),
+        ("register_5022", "boiler")
+    );
+    assert_eq!(values(&d), [("outside", n(8.3))]);
+    let d = decode(&defs, "3051502203cc0c00 / 025300").unwrap();
+    assert_eq!(
+        (d.device.as_str(), values(&d)),
+        ("circuit", vec![("mixer_temp", n(8.3))])
+    );
+    // unbound address: unknown pattern of the installation file
+    let d = decode(&defs, "3052502203cc0c00 / 025300").unwrap();
+    assert_eq!(values(&d), [("reg_12", n(83.0))]);
+    assert_eq!(d.readings[0].category.as_deref(), Some("unknown"));
+
+    // device messages: to the device, or broadcast from it
+    assert!(decode(&defs, "300850230100 / 0105").is_some());
+    let d = decode(&defs, "03fe50230107").unwrap();
+    assert_eq!(
+        (d.device.as_str(), values(&d)),
+        ("boiler", vec![("state", n(7.0))])
+    );
+    assert_eq!(decode(&defs, "30fe50230107"), None);
+    assert_eq!(decode(&defs, "305150230100 / 0105"), None);
+
+    let err = |root: &str| {
+        Definitions::from_toml_with_library(root, library)
+            .unwrap_err()
+            .0
+    };
+    assert!(err("[devices]\n08 = { name = \"a\", type = \"acme/none\" }").contains("not found"));
+    assert!(err("include = [\"categories\"]\n[[message]]\nname = \"x\"\npb = 1\nsb = 2\ncategory = \"nope\"").contains("unknown category nope"));
+    assert!(
+        Definitions::from_toml("include = [\"categories\"]")
+            .unwrap_err()
+            .0
+            .contains("no library")
+    );
+}
+
+#[test]
+fn no_dst_in_device_files() {
+    let err = Definitions::from_toml_with_library(
+        "[devices]\n08 = { name = \"a\", type = \"x\" }",
+        |_| Ok("[[registers]]\nname = \"r\"\npb = 1\nsb = 2\nkey = \"u8\"\nentries = [{ dst = 8, key = 1, name = \"a\" }]".into()),
+    )
+    .unwrap_err()
+    .0;
+    assert!(
+        err.contains("x: registers r") && err.contains("no dst"),
+        "{err}"
+    );
+}
+
+#[test]
+fn register_writes_and_broadcasts() {
+    let lib = r#"
+[[registers]]
+name = "register"
+key = "u16"
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "cc" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+entries = [
+  { key = 10830, name = "status", type = "u16" },
+  { key = 10830, name = "cooling", type = "bit", bit = 3 },
+  { key = 10161, name = "minute", type = "u8" },
+  { key = 10161, name = "hour", type = "u8", at = 1 },
+]
+"#;
+    let defs = Definitions::from_toml_with_library(
+        r#"
+library = "lib"
+[devices]
+30 = { name = "controller", type = "wolf/bm-2" }
+35 = { name = "controller", type = "wolf/bm-2" }
+
+[[registers]]
+name = "register"
+key = "u16"
+unknown = "reg_{key}"
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "cc" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+"#,
+        |_| Ok(lib.into()),
+    )
+    .unwrap();
+    // broadcast from the controller: matched by sender, value after the key
+    let d = decode(&defs, "30fe502305fc4e2a4800").unwrap();
+    assert_eq!(d.device, "controller");
+    assert_eq!(values(&d), [("status", n(72.0)), ("cooling", n(1.0))]);
+    // read from its slave address: value in the response
+    let d = decode(&defs, "3135502203ccb127 / 021f17").unwrap();
+    assert_eq!(values(&d), [("minute", n(31.0)), ("hour", n(23.0))]);
+    // write to its master address
+    let d = decode(&defs, "313050230500b1271f17").unwrap();
+    assert_eq!(values(&d), [("minute", n(31.0)), ("hour", n(23.0))]);
+    // unknown register of a broadcast
+    let d = decode(&defs, "f1fe502305107e010200").unwrap();
+    assert_eq!(
+        (d.device.as_str(), values(&d)),
+        ("addr_f1", vec![("reg_382", n(2.0))])
+    );
+    // a read without response is not a write
+    assert_eq!(decode(&defs, "3008502203cc0c00"), None);
+    assert!(
+        Definitions::from_toml("[[registers]]\nname = \"r\"\nkey = \"u8\"")
+            .unwrap_err()
+            .0
+            .contains("either pb")
     );
 }

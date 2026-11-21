@@ -1,0 +1,97 @@
+# Wolf CGB-2-75100: gas condensing boiler CGB-2, 75-100 kW
+#
+# Imported from Wolf's Smartset/ISM7 parameter data as published by the
+# unofficial ism7mqtt project (https://github.com/zivillian/ism7mqtt,
+# GPL-3.0; files parameter.xml, converter.xml, device.xml, dictionary.xml).
+# register = telegram number of the 50 22 reads; names derived from the
+# English texts, `text` holds the English and German originals. Not
+# verified on a real bus unless a comment says so.
+
+[device]
+title = "Wolf CGB-2-75100"
+description = "gas condensing boiler CGB-2, 75-100 kW"
+
+[[registers]]
+name = "register"
+key = "u16"
+# reads: 50 22 <crc> <register>, value in the response; writes and
+# broadcasts: 50 23 <crc> <register> <value>. <crc>: see README.md
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+entries = [
+  { key = 2, name = "set_boiler_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Set boiler temperature", de = "Kesselsolltemperatur" } },
+  { key = 3, name = "set_dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "Set DHW temperature", de = "Warmwassersolltemperatur" } },
+  { key = 12, name = "outside_temperature", factor = 0.1, unit = "°C", category = "outside", text = { en = "Outside temperature", de = "Außentemperatur" } },
+  { key = 13, name = "boiler_water_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Boiler water temperature", de = "Kesseltemperatur" } },
+  { key = 14, name = "dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "DHW temperature", de = "Warmwassertemperatur" } },
+  { key = 22, name = "return_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Return temperature", de = "Rücklauftemperatur" } },
+  { key = 31, name = "minimum_boiler_temperature_tk_min", factor = 0.1, unit = "°C", category = "settings", text = { en = "Minimum boiler temperature TK-min", de = "Kesselminimaltemperatur TK-min" } },
+  { key = 33, name = "burner_hysteresis_runtime", type = "u16", unit = "min", category = "settings", text = { en = "Burner hysteresis runtime", de = "Laufzeit Brennerhysterese" } },
+  { key = 34, name = "burner_switching_differential", factor = 0.1, unit = "°C", category = "settings", text = { en = "Burner switching differential", de = "Schaltdifferenz Brenner" } },
+  { key = 39, name = "maximum_boiler_temperature_tk_max", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum boiler temperature TK-max", de = "Kesselmaximaltemperatur TK-max" } },
+  { key = 45, name = "boiler_excess_temperature_during_buffer_cylinder_charging", factor = 0.1, unit = "°C", category = "settings", text = { en = "Boiler excess temperature during buffer cylinder charging", de = "Kesselübertemperatur bei Speicherladung" } },
+  { key = 319, name = "upper_burner_output_heating", type = "u16", unit = "%", category = "settings", text = { en = "Upper burner output, heating", de = "Obere Brennerleistung Heizung" } },
+  { key = 320, name = "cylinder_hysteresis", factor = 0.1, unit = "°C", category = "settings", text = { en = "Cylinder hysteresis", de = "Speicherhysterese" } },
+  { key = 322, name = "run_on_time_boiler_circuit_pumps", type = "u16", unit = "min", category = "settings", text = { en = "Run-on time, boiler circuit pumps", de = "Nachlaufzeit Kesselkreispumpen" } },
+  { key = 323, name = "burner_cycle_block_heating_mode", type = "u16", unit = "min", category = "settings", text = { en = "Burner cycle block, heating mode", de = "Brennertaktsperre Heizbetrieb" } },
+  { key = 328, name = "type", type = "u16", category = "operation", text = { en = "Type", de = "Typ" }, values = { "54" = "CGB-2-75/100" } },
+  { key = 339, name = "soft_start_time", type = "u16", unit = "min", category = "settings", text = { en = "Soft start time", de = "Zeit Softstart" } },
+  { key = 341, name = "hc_pump_rate_minimum", type = "u16", unit = "%", category = "settings", text = { en = "HC pump rate, minimum", de = "Pumpenleistung HK minimal" } },
+  { key = 342, name = "hc_pump_rate_maximum", type = "u16", unit = "%", category = "settings", text = { en = "HC pump rate, maximum", de = "Pumpenleistung HK maximal" } },
+  { key = 345, name = "upper_burner_output_dhw", type = "u16", unit = "%", category = "settings", text = { en = "Upper burner output, DHW", de = "Obere Brennerleistung Warmwasser" } },
+  { key = 346, name = "lower_burner_output", type = "u16", unit = "%", category = "settings", text = { en = "Lower burner output", de = "Untere Brennerleistung" } },
+  { key = 367, name = "modulation_level", type = "u16", unit = "%", category = "power", text = { en = "Modulation level", de = "Modulationsgrad" } },
+  { key = 370, name = "burner", type = "bit", bit = 3, category = "burner", text = { en = "Burner", de = "Brenner" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 371, name = "heating_circuit_pump", type = "bit", bit = 4, category = "operation", text = { en = "Heating circuit pump", de = "Heizkreispumpe" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 371, name = "output_a1", type = "bit", bit = 6, category = "operation", text = { en = "Output A1", de = "Ausgang A1" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 371, name = "cylinder_charging_pump", type = "bit", bit = 7, category = "hot_water", text = { en = "Cylinder charging pump", de = "Speicherladepumpe" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 371, name = "output_a3", type = "bit", at = 1, bit = 0, category = "operation", text = { en = "Output A3", de = "Ausgang A3" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 371, name = "output_a4", type = "bit", at = 1, bit = 1, category = "operation", text = { en = "Output A4", de = "Ausgang A4" }, values = { "0" = "OFF", "1" = "ON" } },
+  { key = 376, name = "ebus_address", type = "u16", category = "device", text = { en = "eBUS address", de = "eBus-Adresse" } },
+  { key = 383, name = "run_on_time_cylinder_charging_pump", type = "u16", unit = "min", category = "settings", text = { en = "Run-on time, cylinder charging pump", de = "Nachlaufzeit Speicherladepumpe" } },
+  { key = 384, name = "max_cylinder_charging_time", type = "u16", unit = "min", category = "settings", text = { en = "Max. cylinder charging time", de = "Max. Speicherladezeit" } },
+  { key = 410, name = "firmware", factor = 0.01, category = "device", text = { en = "Firmware", de = "Firmware" } },
+  { key = 550, name = "number_of_burner_starts", type = "u16", category = "energy", text = { en = "Number of burner starts (low word)", de = "Anzahl Brennerstarts (Low-Word)" } },
+  { key = 551, name = "number_of_burner_starts_high", type = "u16", category = "secondary", text = { en = "Number of burner starts (high word)", de = "Anzahl Brennerstarts (High-Word)" } },
+  { key = 552, name = "hours_with_mains_power_on", type = "u16", unit = "h", category = "energy", text = { en = "Hours with mains power on (low word)", de = "Netzbetriebsstunden (Low-Word)" } },
+  { key = 553, name = "hours_with_mains_power_on_high", type = "u16", category = "secondary", text = { en = "Hours with mains power on (high word)", de = "Netzbetriebsstunden (High-Word)" } },
+  { key = 554, name = "burner_hours_run", type = "u16", unit = "h", category = "energy", text = { en = "Burner hours run", de = "Brennerbetriebsstunden" } },
+  { key = 633, name = "high_limit_safety_cut_out", type = "u16", category = "operation", text = { en = "High limit safety cut-out", de = "Sicherheitstemperaturbegrenzer" }, values = { "0" = "OK", "1" = "Triggered" } },
+  { key = 644, name = "maximum_boiler_water_temperature_heating_tv_max", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum boiler water temperature HZ TV-max", de = "Kesselmaximaltemperatur HZ TV-max" } },
+  { key = 1486, name = "set_spread_dt_pump_control", factor = 0.1, unit = "°C", category = "settings", text = { en = "Set spread, dT pump control", de = "Soll-Spreizung dT Pumpenregelung" } },
+  { key = 2651, name = "function_of_input_e1", type = "u16", category = "operation", text = { en = "Function of input E1", de = "Funktion Eingang E1" }, values = { "0" = "No function", "1" = "Room thermostat", "2" = "DHW lock/enable", "3" = "Heating and DHW lock/enable", "4" = "Zirkomat (DHW circulation remote control)", "5" = "Operation without burner (burner blocking)", "6" = "Flue gas/supply air damper", "7" = "Operation without heating (burner/pump disabled)", "8" = "External fault signal with fault disconnection", "9" = "External fault signal without fault disconnection" } },
+  { key = 2751, name = "function_of_output_a1", type = "u16", category = "operation", text = { en = "Function of output A1", de = "Funktion Ausgang A1" }, values = { "0" = "No function", "1" = "DHW circulation pump 100 %", "2" = "DHW circulation pump 50 %", "3" = "DHW circulation pump 20 %", "4" = "Flame", "5" = "Flue gas damper", "6" = "Zirkomat", "7" = "Fault message", "8" = "External ventilation", "9" = "Fuel valve", "10" = "Heating circuit pump" } },
+  { key = 10006, name = "input_e1", type = "u16", category = "operation", text = { en = "Input E1", de = "Eingang E1" }, values = { "2000" = "Closed", "65088" = "Open" } },
+  { key = 10007, name = "header_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Header temperature", de = "Sammlertemperatur" } },
+  { key = 10008, name = "0_10_v_bms", factor = 0.1, unit = "V", category = "operation", text = { en = "0 - 10 V BMS", de = "0 - 10 V GLT" } },
+  { key = 10010, name = "system_pressure", factor = 0.01, unit = "bar", category = "water_side", text = { en = "System pressure", de = "Anlagendruck" } },
+  { key = 10013, name = "flue_gas_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Flue gas temperature", de = "Abgastemperatur" } },
+  { key = 10014, name = "feed_pump_speed_dhw", type = "u16", unit = "%", category = "settings", text = { en = "ZHP speed DHW", de = "Drehzahl ZHP WW" } },
+  { key = 10017, name = "dhw_control", type = "u16", category = "settings", text = { en = "WW control", de = "WW Regelung" }, values = { "0" = "boiler sensor", "1" = "collector sensor" } },
+  { key = 10028, name = "excess_boiler_temperature_header", factor = 0.1, unit = "°C", category = "settings", text = { en = "Excess boiler temperature, header", de = "Kesselübertemperatur Sammler" } },
+  { key = 10030, name = "hysteresis_header", factor = 0.1, unit = "°C", category = "settings", text = { en = "Hysteresis, header", de = "Hysterese Sammler" } },
+  { key = 10041, name = "pump_control_type", type = "u16", category = "settings", text = { en = "Pump control type", de = "Typ Pumpenregelung" }, values = { "0" = "Constant", "1" = "Linear", "2" = "dT" } },
+  { key = 10063, name = "actual_io_value", type = "u16", category = "operation", text = { en = "Actual IO value", de = "IO-Istwert" } },
+  { key = 10067, name = "operating_mode", type = "u16", category = "operation", text = { en = "Operating mode", de = "Betriebsart" }, values = { "0" = "Test", "1" = "Start", "2" = "Heating circuit frost", "3" = "DHW frost", "4" = "Emissions test", "5" = "Combi mode", "6" = "Parallel mode", "7" = "DHW", "8" = "DHW run-on", "9" = "Minimum combi time", "10" = "Heating mode", "11" = "Heating circuit pump run-on", "12" = "Frost protection", "13" = "Standby", "14" = "Cascade operation", "15" = "BMS mode", "16" = "Calibration", "17" = "Heating mode calibration", "18" = "DHW calibration", "19" = "Combi mode calibration", "20" = "DHW quick start", "21" = "External deactivation", "22" = "Flow rate, low" } },
+  { key = 10068, name = "burner_status", type = "u16", category = "burner", text = { en = "Burner status", de = "Brennerstatus" }, values = { "0" = "OFF", "1" = "NC contact", "2" = "Pre-flush", "3" = "Ignite", "4" = "Stabilisation", "5" = "ON", "6" = "Valve test", "7" = "Post-flush", "8" = "Soft start", "9" = "Anti-cycle", "10" = "Operation without burner", "11" = "Flue gas damper", "12" = "Fault", "13" = "Gradient monitoring", "14" = "Gas pressure", "15" = "dT too wide", "16" = "Spread KF" } },
+  { key = 10071, name = "heating_circuit_pump_speed", type = "u16", unit = "%", category = "power", text = { en = "Heating circuit pump speed", de = "Drehzahl Heizkreispumpe" } },
+  { key = 10076, name = "system_configuration", type = "u16", category = "settings", text = { en = "System configuration", de = "Anlagenkonfiguration" }, values = { "0" = "1", "1" = "2", "2" = "11", "3" = "51", "4" = "52", "5" = "60", "6" = "12" } },
+  { key = 10078, name = "number_of_mains_power_starts", type = "u16", category = "energy", text = { en = "Number of mains power starts", de = "Anzahl Netz-Starts" } },
+  { key = 10802, name = "function_input_e3", type = "u16", category = "operation", text = { en = "Function Input E3", de = "Funktion Eingang E3" }, values = { "0" = "No function", "1" = "Room thermostat", "2" = "DHW lock/enable", "3" = "Heating and DHW lock/enable", "4" = "Zirkomat (DHW circulation remote control)", "5" = "Operation without burner (burner blocking)", "6" = "Flue gas/supply air damper", "7" = "Operation without heating (burner/pump disabled)", "8" = "External fault signal with fault disconnection", "9" = "External fault signal without fault disconnection" } },
+  { key = 10803, name = "function_input_e4", type = "u16", category = "operation", text = { en = "Function Input E4", de = "Funktion Eingang E4" }, values = { "0" = "No function", "1" = "Room thermostat", "2" = "DHW lock/enable", "3" = "Heating and DHW lock/enable", "4" = "Zirkomat (DHW circulation remote control)", "5" = "Operation without burner (burner blocking)", "6" = "Flue gas/supply air damper", "7" = "Operation without heating (burner/pump disabled)", "8" = "External fault signal with fault disconnection", "9" = "External fault signal without fault disconnection" } },
+  { key = 10804, name = "function_output_a3", type = "u16", category = "operation", text = { en = "Function Output A3", de = "Funktion Ausgang A3" }, values = { "0" = "No function", "1" = "DHW circulation pump 100 %", "2" = "DHW circulation pump 50 %", "3" = "DHW circulation pump 20 %", "4" = "Flame", "5" = "Flue gas damper", "6" = "Zirkomat", "7" = "Fault message", "8" = "External ventilation", "9" = "Fuel valve", "10" = "Heating circuit pump" } },
+  { key = 10805, name = "function_of_output_a4", type = "u16", category = "operation", text = { en = "Function of output A4", de = "Funktion Ausgang A4" }, values = { "0" = "No function", "1" = "DHW circulation pump 100 %", "2" = "DHW circulation pump 50 %", "3" = "DHW circulation pump 20 %", "4" = "Flame", "5" = "Flue gas damper", "6" = "Zirkomat", "7" = "Fault message", "8" = "External ventilation", "9" = "Fuel valve", "10" = "Heating circuit pump" } },
+  { key = 10806, name = "input_e3", type = "u16", category = "operation", text = { en = "Input E3", de = "Eingang E3" }, values = { "2000" = "Closed", "64936" = "Open" } },
+  { key = 10807, name = "input_e4", type = "u16", category = "operation", text = { en = "Input E4", de = "Eingang E4" }, values = { "2000" = "Closed", "64936" = "Open" } },
+  { key = 10808, name = "minimum_switching_hysteresis_burner", factor = 0.1, unit = "°C", category = "settings", text = { en = "Minimum switching hysteresis burner", de = "Minimale Schalthysterese Brenner" } },
+  { key = 10833, name = "status_io_module", type = "u16", category = "operation", text = { en = "Status IO module", de = "Status EA-Modul" }, values = { "0" = "Not available", "1" = "Available" } },
+  { key = 10876, name = "hc_flow_rate", factor = 0.1, unit = "l/min", category = "water_side", text = { en = "HC flow rate", de = "Heizkreisdurchfluss" } },
+  { key = 10877, name = "manufacturing_week", type = "u16", category = "device", text = { en = "manufacturing week", de = "Herstellwoche" } },
+  { key = 10878, name = "year_of_manufacture", type = "u16", category = "device", text = { en = "year of manufacture", de = "Herstelljahr" } },
+  { key = 10879, name = "serial_number_high", type = "u16", category = "secondary", text = { en = "Serial number (high word)", de = "Seriennummer (High-Word)" } },
+  { key = 10880, name = "serial_number", type = "u16", category = "device", text = { en = "Serial number (low word)", de = "Seriennummer (Low-Word)" } },
+  { key = 65019, name = "ebus_feed", type = "u16", category = "settings", text = { en = "eBUS feed", de = "eBus Einspeisung" }, values = { "0" = "Auto", "1" = "OFF", "2" = "ON" } },
+]
