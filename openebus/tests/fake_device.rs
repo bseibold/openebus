@@ -146,3 +146,71 @@ async fn connect_fails_without_device() {
     drop(listener);
     assert!(Client::connect(&url).await.is_err());
 }
+
+#[tokio::test]
+async fn client_as_adapter() {
+    use openebus::Adapter;
+
+    let client = Client::connect(&fake_device().await).await.unwrap();
+    let mut adapter: Box<dyn Adapter> = Box::new(client);
+    assert_eq!(adapter.describe(), "openebus fake (firmware test)");
+
+    // sending is disabled on the fake device
+    let request = Request::new(0x08, 0x07, 0x04, &[]).unwrap();
+    assert!(matches!(
+        adapter.send(request).await,
+        Err(Error::Device(ErrorCode::TxDisabled))
+    ));
+    drop(adapter);
+}
+
+#[tokio::test]
+async fn adapter_reports_telegrams_and_end() {
+    use openebus::Adapter;
+
+    // a device that reports one telegram and then closes the connection
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let send = |msg: FromDevice| Message::text(serde_json::to_string(&msg).unwrap());
+        let config = Config {
+            address: Byte(0xff),
+            tx_enabled: false,
+            lockout: 3,
+            retries: 3,
+        };
+        for msg in [
+            FromDevice::Hello {
+                protocol: PROTOCOL_VERSION,
+                firmware: "test".into(),
+                board: "fake".into(),
+                config,
+            },
+            FromDevice::Telegram(TelegramMsg {
+                ts: 1,
+                src: Byte(0x30),
+                dst: Byte(0xfe),
+                pb: Byte(0x07),
+                sb: Byte(0x00),
+                data: Hex(vec![0x01]),
+                response: None,
+            }),
+        ] {
+            ws.send(send(msg)).await.unwrap();
+        }
+        ws.close(None).await.unwrap();
+    });
+
+    let before = std::time::SystemTime::now();
+    let mut client = Client::connect(&url).await.unwrap();
+    match client.next_event().await.unwrap() {
+        Event::Telegram(t) => {
+            assert_eq!(t.to_string(), "30fe07000101");
+            assert!(t.time >= before);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(client.next_event().await, Err(Error::Closed)));
+}

@@ -1,0 +1,12 @@
+[package]
+name        = "ebus-decode"
+description = "Decoding of eBUS telegram data: data types and message definitions (TOML)"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+[dependencies]
+ebus-protocol = { path = "../ebus-protocol" }
+serde = { version = "1", features = ["derive"] }
+toml  = "1"

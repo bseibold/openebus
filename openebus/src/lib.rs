@@ -19,14 +19,17 @@
 //! # }
 //! ```
 
+mod adapter;
+
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::{SinkExt, StreamExt};
 use openebus_api::{FromDevice, PROTOCOL_VERSION, ResultMsg, TelegramMsg, ToDevice};
+
+pub use adapter::{Adapter, BoxFuture, Event, RawDecoder, Telegram};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -55,6 +58,13 @@ pub enum Error {
     Device(ErrorCode),
     #[error("invalid request: {0}")]
     Request(#[from] RequestError),
+    #[error("not supported by this adapter")]
+    Unsupported,
+    #[error("I/O: {0}")]
+    Io(#[from] std::io::Error),
+    /// Errors of other [`Adapter`] implementations.
+    #[error("{0}")]
+    Other(String),
 }
 
 /// About the connected device.
@@ -63,71 +73,6 @@ pub struct DeviceInfo {
     pub protocol: u32,
     pub firmware: String,
     pub board: String,
-}
-
-/// A telegram seen on the bus.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Telegram {
-    /// Milliseconds since device start.
-    pub ts: u64,
-    pub src: u8,
-    pub dst: u8,
-    pub pb: u8,
-    pub sb: u8,
-    pub data: Vec<u8>,
-    /// Slave response (master-slave telegrams only).
-    pub response: Option<Vec<u8>>,
-}
-
-impl From<TelegramMsg> for Telegram {
-    fn from(t: TelegramMsg) -> Self {
-        Self {
-            ts: t.ts,
-            src: t.src.0,
-            dst: t.dst.0,
-            pb: t.pb.0,
-            sb: t.sb.0,
-            data: t.data.0,
-            response: t.response.map(|r| r.0),
-        }
-    }
-}
-
-/// Hex format `QQZZPBSBNNDD.. / NNDD..`.
-impl fmt::Display for Telegram {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hex = |f: &mut fmt::Formatter<'_>, bytes: &[u8]| {
-            bytes.iter().try_for_each(|b| write!(f, "{b:02x}"))
-        };
-        hex(
-            f,
-            &[self.src, self.dst, self.pb, self.sb, self.data.len() as u8],
-        )?;
-        hex(f, &self.data)?;
-        if let Some(response) = &self.response {
-            write!(f, " / ")?;
-            hex(f, &[response.len() as u8])?;
-            hex(f, response)?;
-        }
-        Ok(())
-    }
-}
-
-/// Everything the device reports besides replies.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    Telegram(Telegram),
-    /// Bytes on the bus that did not form a valid telegram.
-    BusError {
-        ts: u64,
-        error: String,
-    },
-    /// Bus signal present or lost.
-    Signal(bool),
-    /// Settings changed (by any client).
-    Config(Config),
-    /// The connection to the device ended.
-    Disconnected,
 }
 
 type Pending = Arc<Mutex<HashMap<u32, oneshot::Sender<ResultMsg>>>>;
@@ -142,6 +87,9 @@ pub struct Client {
     replies: broadcast::Sender<Result<Config, ErrorCode>>,
     next_id: AtomicU32,
     initial_config: Config,
+    /// Events for the [`Adapter`] implementation, subscribed before the
+    /// reader started so that none is missed.
+    adapter_events: broadcast::Receiver<Event>,
 }
 
 impl Client {
@@ -174,7 +122,7 @@ impl Client {
         }
 
         let pending: Pending = Arc::default();
-        let (events, _) = broadcast::channel(256);
+        let (events, adapter_events) = broadcast::channel(1024);
         let (replies, _) = broadcast::channel(16);
         let (outgoing, mut outgoing_rx) = mpsc::channel::<ToDevice>(16);
 
@@ -221,6 +169,7 @@ impl Client {
             replies,
             next_id: AtomicU32::new(1),
             initial_config: config,
+            adapter_events,
         })
     }
 
@@ -287,7 +236,7 @@ impl Client {
         }
     }
 
-    /// All events from now on. A receiver that falls behind by more than 256
+    /// All events from now on. A receiver that falls behind by more than 1024
     /// events loses the oldest ones (`RecvError::Lagged`).
     pub fn events(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
@@ -311,6 +260,48 @@ impl Client {
             }
         });
         rx
+    }
+}
+
+/// Converts a reported telegram. The device's timestamp counts from its
+/// start, so the host's clock at reception is used instead.
+fn telegram(t: TelegramMsg, time: SystemTime) -> Telegram {
+    Telegram {
+        time,
+        src: t.src.0,
+        dst: t.dst.0,
+        pb: t.pb.0,
+        sb: t.sb.0,
+        data: t.data.0,
+        response: t.response.map(|r| r.0),
+    }
+}
+
+impl Adapter for Client {
+    fn describe(&self) -> String {
+        format!(
+            "openebus {} (firmware {})",
+            self.info.board, self.info.firmware
+        )
+    }
+
+    fn next_event(&mut self) -> BoxFuture<'_, Result<Event, Error>> {
+        Box::pin(async move {
+            match self.adapter_events.recv().await {
+                Ok(Event::Disconnected) | Err(broadcast::error::RecvError::Closed) => {
+                    Err(Error::Closed)
+                }
+                Ok(event) => Ok(event),
+                Err(broadcast::error::RecvError::Lagged(n)) => Ok(Event::BusError {
+                    time: SystemTime::now(),
+                    error: format!("{n} events lost (receiver too slow)"),
+                }),
+            }
+        })
+    }
+
+    fn send(&mut self, request: Request) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(Client::send(self, request))
     }
 }
 
@@ -340,10 +331,13 @@ impl Reader {
                 let _ = self.replies.send(Err(error));
             }
             FromDevice::Telegram(t) => {
-                let _ = self.events.send(Event::Telegram(t.into()));
+                let _ = self
+                    .events
+                    .send(Event::Telegram(telegram(t, SystemTime::now())));
             }
-            FromDevice::BusError { ts, error } => {
-                let _ = self.events.send(Event::BusError { ts, error });
+            FromDevice::BusError { error, .. } => {
+                let time = SystemTime::now();
+                let _ = self.events.send(Event::BusError { time, error });
             }
             FromDevice::Status { signal } => {
                 let _ = self.events.send(Event::Signal(signal));

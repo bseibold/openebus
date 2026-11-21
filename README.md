@@ -18,7 +18,8 @@ Open-source eBUS stack in Rust: firmware for ESP32-based eBUS adapters
 | `ebus-protocol/` | eBUS layer 2: symbols, CRC-8, escaping, decoding, encoding, and the master state machine (sans-IO). `no_std`, no dependencies, no hardware. | anywhere: tested on the host |
 | `openebus-api/` | Messages of the WebSocket protocol (serde, `no_std` + alloc), shared by firmware and host. | both |
 | `openebus-device/` | Hardware-independent firmware logic (`no_std` + alloc): bus driver state machine, arbitration timing decision, API message handling, HTTP parsing and routing, OTA upload, settings, status page. | the adapter; tested on the host |
-| `openebus/` | Host library: async client (tokio). | host |
+| `ebus-decode/` | Decoding of telegram data: eBUS data types and message definitions in TOML (messages, register sets), into named values per device. | host |
+| `openebus/` | Host library: the `Adapter` interface (bus events, sending) that other adapter implementations can provide, `RawDecoder` for adapters that deliver raw bus bytes, and the async WebSocket client (tokio) as its implementation for openebus devices. | host |
 | `openebus-cli/` | Command line tool `openebus` (monitor / send / config). | host |
 | `firmware/` | Embassy application (esp-hal, esp-rtos): interrupts, UART/GPIO, network and flash glue around `openebus-device`; board support in `src/board/`. | the adapter |
 | `firmware/patches/esp-hal-wifimanager/` | Patched copy of [esp-hal-wifimanager](https://github.com/filipton/esp-hal-wifimanager) 0.6.7 (see below). | |

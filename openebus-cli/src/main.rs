@@ -71,6 +71,22 @@ fn hex_byte(s: &str) -> Result<u8> {
     }
 }
 
+/// Time of day (UTC) with milliseconds.
+fn clock(time: std::time::SystemTime) -> String {
+    let ms = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let s = ms / 1000;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        s / 3600 % 24,
+        s / 60 % 60,
+        s % 60,
+        ms % 1000
+    )
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -90,8 +106,10 @@ async fn main() -> Result<()> {
             let mut events = client.events();
             loop {
                 match events.recv().await {
-                    Ok(Event::Telegram(t)) => println!("{:>10} {t}", t.ts),
-                    Ok(Event::BusError { ts, error }) => println!("{ts:>10} error: {error}"),
+                    Ok(Event::Telegram(t)) => println!("{} {t}", clock(t.time)),
+                    Ok(Event::BusError { time, error }) => {
+                        println!("{} error: {error}", clock(time))
+                    }
                     Ok(Event::Signal(signal)) => {
                         println!("signal {}", if signal { "present" } else { "lost" })
                     }
