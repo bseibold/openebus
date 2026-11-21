@@ -167,3 +167,14 @@ adapter itself also appear as `telegram` messages.
   Open questions: whether the RX edge interrupt fires (arbitration may need pin stimulus via `--cosim-tcp`),
   and whether the WebSocket API is reachable over the emulated WiFi AP. Timing can't be checked this way,
   since the emulator isn't cycle-accurate.
+
+## License
+
+All of openebus (software, firmware, hardware designs and device
+definitions) is licensed under the GNU General Public License version 3
+(GPL-3.0-only), see `LICENSE`.
+
+The Wolf device definitions in `definitions/wolf/` are derived from the
+parameter data published by the ism7mqtt project
+(https://github.com/zivillian/ism7mqtt, GPL-3.0), an unofficial client for
+Wolf's ISM7 gateway; see `definitions/README.md`.
