@@ -36,6 +36,12 @@
 //! ]
 //! ```
 //!
+//! Values can be grouped into categories for display: `[[category]]` lists
+//! them in display order (`name`, `title`, `collapsed`), and `category` on a
+//! field, a message (default for its fields), a register entry or a register
+//! set (default for its entries; `unknown_category` for keys without entry)
+//! assigns them. When categories are listed, only those may be used.
+//!
 //! Offsets (`at`) count data bytes, i.e. after the length byte `NN`.
 //! Messages are tried in file order before register sets; the first match
 //! wins. Values belong to a device: the message's `device` if given,
@@ -76,6 +82,22 @@ pub struct Reading {
     pub name: String,
     pub value: Value,
     pub unit: Option<String>,
+    /// Display category (see [`Definitions::categories`]).
+    pub category: Option<String>,
+}
+
+/// A display category of values.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Category {
+    /// Identifier used by `category = "..."`.
+    pub name: String,
+    /// Display title; default: the name.
+    #[serde(default)]
+    pub title: String,
+    /// Shown collapsed by default (e.g. unknown values).
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 /// The values of one telegram.
@@ -110,6 +132,8 @@ struct FileDef {
     #[serde(default)]
     devices: BTreeMap<String, String>,
     #[serde(default)]
+    category: Vec<Category>,
+    #[serde(default)]
     message: Vec<MessageDef>,
     #[serde(default)]
     registers: Vec<RegisterSetDef>,
@@ -129,6 +153,8 @@ struct MessageDef {
     /// Exact number of request data bytes.
     len: Option<usize>,
     device: Option<String>,
+    /// Default category of the fields.
+    category: Option<String>,
     #[serde(default)]
     fields: Vec<FieldDef>,
 }
@@ -156,6 +182,7 @@ struct FieldDef {
     len: Option<usize>,
     /// Raw value meaning "no value".
     invalid: Option<u32>,
+    category: Option<String>,
 }
 
 /// Options shared by message fields and register values.
@@ -166,6 +193,7 @@ struct FieldOpts {
     bit: Option<u8>,
     len: Option<usize>,
     invalid: Option<u32>,
+    category: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -180,6 +208,10 @@ struct RegisterSetDef {
     #[serde(default)]
     value: ValueDef,
     unknown: Option<String>,
+    /// Default category of the entries.
+    category: Option<String>,
+    /// Category of keys without entry.
+    unknown_category: Option<String>,
     #[serde(default)]
     entries: Vec<RegisterDef>,
 }
@@ -243,6 +275,7 @@ struct RegisterDef {
     factor: Option<f64>,
     unit: Option<String>,
     invalid: Option<u32>,
+    category: Option<String>,
 }
 
 // ---------------------------------------------------------------- compiled form
@@ -258,6 +291,7 @@ struct Field {
     bit: u8,
     len: usize,
     invalid: Option<u32>,
+    category: Option<String>,
 }
 
 impl Field {
@@ -298,6 +332,7 @@ impl Field {
             bit,
             len,
             invalid: opts.invalid,
+            category: opts.category,
         })
     }
 
@@ -320,6 +355,7 @@ impl Field {
             name: self.name.clone(),
             value,
             unit: self.unit.clone(),
+            category: self.category.clone(),
         })
     }
 }
@@ -391,6 +427,7 @@ impl RegisterSet {
 #[derive(Debug, Clone, Default)]
 pub struct Definitions {
     devices: HashMap<u8, String>,
+    categories: Vec<Category>,
     messages: Vec<Message>,
     registers: Vec<RegisterSet>,
 }
@@ -449,9 +486,31 @@ impl Definitions {
             devices.insert(parse_address(&addr)?, name);
         }
 
+        let mut categories = file.category;
+        for c in &mut categories {
+            if c.title.is_empty() {
+                c.title = c.name.clone();
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for c in &categories {
+            if !seen.insert(c.name.clone()) {
+                return Err(format!("category {} defined twice", c.name));
+            }
+        }
+        let check = |category: &Option<String>| -> Result<Option<String>, String> {
+            match category {
+                Some(c) if !categories.is_empty() && !seen.contains(c) => {
+                    Err(format!("unknown category {c}"))
+                }
+                other => Ok(other.clone()),
+            }
+        };
+
         let mut messages = Vec::new();
         for m in file.message {
             let ctx = |e: String| format!("message {}: {e}", m.name);
+            check(&m.category).map_err(ctx)?;
             let mut fields = Vec::new();
             for f in m.fields {
                 let opts = FieldOpts {
@@ -460,6 +519,7 @@ impl Definitions {
                     bit: f.bit,
                     len: f.len,
                     invalid: f.invalid,
+                    category: check(&f.category.or_else(|| m.category.clone())).map_err(ctx)?,
                 };
                 fields.push(Field::new(f.name, f.kind, f.at, f.part, opts).map_err(ctx)?);
             }
@@ -479,12 +539,16 @@ impl Definitions {
         let mut registers = Vec::new();
         for r in file.registers {
             let ctx = |e: String| format!("registers {}: {e}", r.name);
+            check(&r.category).map_err(ctx)?;
             let default = Field::new(
                 "value".into(),
                 r.value.kind,
                 r.value.at,
                 Part::Response,
-                r.value.opts(),
+                FieldOpts {
+                    category: check(&r.unknown_category).map_err(ctx)?,
+                    ..r.value.opts()
+                },
             )
             .map_err(ctx)?;
             let mut entries = HashMap::new();
@@ -493,6 +557,7 @@ impl Definitions {
                     factor: e.factor.or(r.value.factor),
                     unit: e.unit.or_else(|| r.value.unit.clone()),
                     invalid: e.invalid.or(r.value.invalid),
+                    category: check(&e.category.or_else(|| r.category.clone())).map_err(ctx)?,
                     ..FieldOpts::default()
                 };
                 let field = Field::new(
@@ -521,9 +586,15 @@ impl Definitions {
 
         Ok(Self {
             devices,
+            categories,
             messages,
             registers,
         })
+    }
+
+    /// The display categories, in display order.
+    pub fn categories(&self) -> &[Category] {
+        &self.categories
     }
 
     /// Name of the device at `address`.

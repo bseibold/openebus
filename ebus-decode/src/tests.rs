@@ -241,6 +241,87 @@ fields = [
 }
 
 #[test]
+fn categories() {
+    let defs = Definitions::from_toml(
+        r#"
+[[category]]
+name = "temps"
+title = "Temperatures"
+[[category]]
+name = "unknown"
+collapsed = true
+
+[[message]]
+name = "status"
+pb = 0x05
+sb = 0x03
+data = "01"
+category = "temps"
+fields = [
+  { name = "boiler", at = 4, type = "data1c" },
+  { name = "flags", at = 2, type = "u8", category = "unknown" },
+]
+
+[[registers]]
+name = "params"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+category = "temps"
+unknown = "reg_{key}"
+unknown_category = "unknown"
+entries = [
+  { key = 0x000c, name = "outside", factor = 0.1 },
+  { key = 0x000d, name = "other" , category = "unknown" },
+]
+"#,
+    )
+    .unwrap();
+    let names: Vec<_> = defs
+        .categories()
+        .iter()
+        .map(|c| (c.name.as_str(), c.title.as_str(), c.collapsed))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("temps", "Temperatures", false),
+            ("unknown", "unknown", true)
+        ]
+    );
+    let cats = |d: Decoded| -> Vec<(String, Option<String>)> {
+        d.readings
+            .into_iter()
+            .map(|r| (r.name, r.category))
+            .collect()
+    };
+    let d = decode(&defs, "03fe050308018148ff461e2b08").unwrap();
+    assert_eq!(
+        cats(d),
+        [
+            ("boiler".into(), Some("temps".into())),
+            ("flags".into(), Some("unknown".into()))
+        ]
+    );
+    let d = decode(&defs, "3008502203cc0c00 / 025300").unwrap();
+    assert_eq!(cats(d), [("outside".into(), Some("temps".into()))]);
+    let d = decode(&defs, "3008502203cc0d00 / 025300").unwrap();
+    assert_eq!(cats(d), [("other".into(), Some("unknown".into()))]);
+    let d = decode(&defs, "3008502203cc0e00 / 025300").unwrap();
+    assert_eq!(cats(d), [("reg_14".into(), Some("unknown".into()))]);
+
+    let err = |toml: &str| Definitions::from_toml(toml).unwrap_err().0;
+    assert!(err("[[category]]\nname = \"a\"\n[[message]]\nname = \"x\"\npb = 1\nsb = 2\ncategory = \"b\"").contains("unknown category b"));
+    assert!(err("[[category]]\nname = \"a\"\n[[category]]\nname = \"a\"").contains("twice"));
+    // without a category list, any name is fine
+    assert!(
+        Definitions::from_toml("[[message]]\nname = \"x\"\npb = 1\nsb = 2\ncategory = \"b\"")
+            .is_ok()
+    );
+}
+
+#[test]
 fn load_errors() {
     let err = |toml: &str| Definitions::from_toml(toml).unwrap_err().0;
     assert!(err("[[message]]\nname = \"x\"\npb = 1\nsb = 2\ntypo = 3").contains("typo"));
