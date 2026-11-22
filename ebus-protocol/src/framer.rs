@@ -14,6 +14,8 @@ pub const MAX_FRAME_LEN: usize = 192;
 pub struct Framer {
     buf: [u8; MAX_FRAME_LEN],
     len: usize,
+    /// Length of the last completed frame (still in `buf` until the next byte).
+    last_len: usize,
     synced: bool,
     overflow: bool,
 }
@@ -29,6 +31,7 @@ impl Framer {
         Self {
             buf: [0; MAX_FRAME_LEN],
             len: 0,
+            last_len: 0,
             synced: false,
             overflow: false,
         }
@@ -53,6 +56,7 @@ impl Framer {
 
         let was_synced = core::mem::replace(&mut self.synced, true);
         let (len, overflow) = (self.len, self.overflow);
+        self.last_len = len;
         self.len = 0;
         self.overflow = false;
         if !was_synced || len == 0 {
@@ -62,6 +66,12 @@ impl Framer {
             return Some(Err(DecodeError::FrameTooLong));
         }
         Some(decode_frame(&self.buf[..len]))
+    }
+
+    /// The raw bytes of the frame [`Framer::push`] just completed (valid until
+    /// the next byte is pushed), e.g. to show what an invalid frame was.
+    pub fn last_frame(&self) -> &[u8] {
+        &self.buf[..self.last_len.min(MAX_FRAME_LEN)]
     }
 
     /// Forgets any partial frame, e.g. after a receive error.

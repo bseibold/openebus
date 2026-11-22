@@ -9,7 +9,7 @@ use alloc::string::ToString;
 
 use ebus_protocol::symbols::SYN;
 use ebus_protocol::{Action, DecodeError, Framer, Master, MasterConfig, SubmitError};
-use openebus_api::{Config, ErrorCode, FromDevice, ResultMsg, TelegramMsg};
+use openebus_api::{Config, ErrorCode, FromDevice, Hex, ResultMsg, TelegramMsg};
 
 use crate::api::SendRequest;
 
@@ -355,12 +355,14 @@ impl Driver {
             }
             Some(Err(err)) => {
                 self.stats.failed += 1;
-                log::warn!("{err}");
+                let raw = self.framer.last_frame().to_vec();
+                log::warn!("{err}: {}", Hex(raw.clone()));
                 self.publish(
                     None,
                     FromDevice::BusError {
                         ts,
                         error: err.to_string(),
+                        raw: Some(Hex(raw)),
                     },
                 );
             }

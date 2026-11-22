@@ -59,7 +59,10 @@ describe("monitor", () => {
       42,
     );
     expect(t).toMatchObject({ kind: "telegram", src: "30", dst: "ff", unanswered: true, response: null, time: 42 });
-    expect(entryOf({ type: "bus_error", ts: 1, error: "truncated telegram" }, 1)).toMatchObject({ kind: "error" });
+    expect(entryOf({ type: "bus_error", ts: 1, error: "truncated telegram", raw: "30ff" }, 1)).toMatchObject({
+      kind: "error",
+      raw: "30ff",
+    });
     expect(entryOf({ type: "hello" }, 1)).toBeNull();
     expect(matches(t!, { address: "FF", command: "" })).toBe(true);
     expect(matches(t!, { address: "08", command: "" })).toBe(false);

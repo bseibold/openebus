@@ -53,6 +53,13 @@ impl<'de> Deserialize<'de> for Byte {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Hex(pub Vec<u8>);
 
+/// Lowercase hex, as in the JSON messages.
+impl fmt::Display for Hex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
 impl Serialize for Hex {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut out = String::with_capacity(self.0.len() * 2);
@@ -214,6 +221,9 @@ pub enum FromDevice {
         /// Milliseconds since device start.
         ts: u64,
         error: String,
+        /// The raw bytes between the two `SYN`s.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raw: Option<Hex>,
     },
     /// Outcome of a [`ToDevice::Send`].
     Result(ResultMsg),

@@ -375,8 +375,12 @@ impl Reader {
                     .events
                     .send(Event::Telegram(telegram(t, SystemTime::now())));
             }
-            FromDevice::BusError { error, .. } => {
+            FromDevice::BusError { error, raw, .. } => {
                 let time = SystemTime::now();
+                let error = match raw {
+                    Some(raw) => format!("{error}: {raw}"),
+                    None => error,
+                };
                 let _ = self.events.send(Event::BusError { time, error });
             }
             FromDevice::Status { signal } => {

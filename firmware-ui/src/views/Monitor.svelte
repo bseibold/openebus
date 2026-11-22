@@ -64,7 +64,8 @@
             </td>
             <td>{#if e.unanswered}<span class="muted" title={t("status.unanswered_hint")}>{t("monitor.unanswered")}</span>{/if}</td>
           {:else}
-            <td colspan="3"></td>
+            <td colspan="2"></td>
+            <td class="mono">{e.raw ? spacedHex(e.raw) : ""}</td>
             <td><span class="bad-text">{t("monitor.error")}: {e.error}</span></td>
           {/if}
         </tr>

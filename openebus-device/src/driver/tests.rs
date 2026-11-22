@@ -172,7 +172,10 @@ fn bus_errors_are_published_but_not_arbitration_only() {
     bus.bus(&[SYN, 0x31, SYN, 0x31, 0x08, 0xb5, SYN]);
     let published = bus.take_published();
     assert_eq!(published.len(), 1);
-    assert!(matches!(&published[0], (None, FromDevice::BusError { .. })));
+    assert!(matches!(
+        &published[0],
+        (None, FromDevice::BusError { raw: Some(raw), .. }) if raw.0 == [0x31, 0x08, 0xb5]
+    ));
     assert_eq!(bus.d.stats().failed, 1);
 }
 
