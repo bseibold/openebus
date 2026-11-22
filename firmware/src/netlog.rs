@@ -39,7 +39,8 @@ impl Log for Logger {
             return;
         }
         let secs = Instant::now().as_millis() as f32 / 1000.0;
-        esp_println::println!("{secs:9.3} {:<5} {}", record.level(), record.args());
+        // CR LF: serial terminals (picocom, screen, PuTTY) expect it
+        esp_println::print!("{secs:9.3} {:<5} {}\r\n", record.level(), record.args());
         if CLIENT_CONNECTED.load(Ordering::Relaxed) {
             let line = format!("{secs:9.3} {:<5} {}\r\n", record.level(), record.args());
             if LINES.try_send(line).is_err() {
