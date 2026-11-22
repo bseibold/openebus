@@ -21,6 +21,8 @@ struct Bus {
     armed: Option<u8>,
     tx_attached: bool,
     attach_count: usize,
+    tx_confirmed: bool,
+    tx_failed: bool,
     led_tx: Vec<bool>,
     sent: Vec<u8>,
     published: Vec<(Option<u32>, FromDevice)>,
@@ -34,6 +36,8 @@ impl Bus {
             armed: None,
             tx_attached: false,
             attach_count: 0,
+            tx_confirmed: false,
+            tx_failed: false,
             led_tx: Vec::new(),
             sent: Vec::new(),
             published: Vec::new(),
@@ -63,6 +67,8 @@ impl Bus {
                     self.tx_attached = true;
                     self.attach_count += 1;
                 }
+                Output::TxConfirmed => self.tx_confirmed = true,
+                Output::TxFailed => self.tx_failed = true,
                 Output::LedRx(_) => {}
                 Output::LedTx(on) => self.led_tx.push(on),
                 Output::Publish { to, msg } => self.published.push((to, msg)),
@@ -86,6 +92,15 @@ impl Bus {
                 });
             }
         }
+    }
+
+    /// A bus with signal and sending enabled, the TX pin connected and confirmed.
+    fn sending() -> Self {
+        let mut bus = Self::new(tx_enabled());
+        bus.bus(&[SYN; STABLE_SYNS + 4]);
+        assert!(bus.tx_confirmed && bus.d.can_send());
+        bus.take_published();
+        bus
     }
 
     fn request(&mut self, conn: u32, id: u32, dst: u8, pb: u8, sb: u8, data: &[u8]) {
@@ -179,6 +194,7 @@ fn sending_disabled() {
 #[test]
 fn tx_pin_attached_once_when_enabled() {
     let mut bus = Bus::new(DEFAULT);
+    bus.bus(&[SYN; STABLE_SYNS]);
     bus.input(Input::ConfigChanged(tx_enabled()));
     assert_eq!(bus.attach_count, 1);
     bus.input(Input::ConfigChanged(Config {
@@ -189,13 +205,93 @@ fn tx_pin_attached_once_when_enabled() {
     bus.input(Input::ConfigChanged(tx_enabled()));
     assert_eq!(bus.attach_count, 1);
 
-    // enabled from the start
-    assert_eq!(Bus::new(tx_enabled()).attach_count, 1);
+    // enabled from the start: connected once the bus signal is stable
+    let mut bus = Bus::new(tx_enabled());
+    assert_eq!(bus.attach_count, 0);
+    bus.bus(&[SYN; STABLE_SYNS - 1]);
+    assert_eq!(bus.attach_count, 0);
+    bus.bus(&[SYN]);
+    assert_eq!(bus.attach_count, 1);
+}
+
+#[test]
+fn tx_waits_for_a_stable_signal() {
+    let mut bus = Bus::new(tx_enabled());
+    // a bouncing contact: a few SYNs, then nothing
+    bus.bus(&[SYN, SYN, SYN]);
+    bus.tick_after(2 * SIGNAL_TIMEOUT_US);
+    assert_eq!(bus.attach_count, 0);
+    // SYNs too far apart (noise) do not count as stable either
+    for _ in 0..STABLE_SYNS {
+        bus.bus(&[SYN]);
+        bus.tick_after(STABLE_WINDOW_US / 4);
+    }
+    assert_eq!(bus.attach_count, 0);
+    assert!(!bus.tx_failed);
+    // the bus plugged in for good
+    bus.bus(&[SYN; STABLE_SYNS]);
+    assert_eq!(bus.attach_count, 1);
+}
+
+#[test]
+fn board_without_usable_tx() {
+    let mut bus = Bus {
+        d: Driver::without_tx(tx_enabled()),
+        ..Bus::new(DEFAULT)
+    };
+    bus.bus(&[SYN; 3 * STABLE_SYNS]);
+    assert_eq!(bus.attach_count, 0);
+    assert!(!bus.d.can_send());
+    bus.request(1, 2, 0x08, 0x07, 0x04, &[]);
+    assert!(bus.take_published().contains(&(
+        Some(1),
+        FromDevice::Result(ResultMsg::err(2, ErrorCode::TxDisabled))
+    )));
+}
+
+#[test]
+fn tx_check_confirms_with_syn() {
+    let mut bus = Bus::new(tx_enabled());
+    bus.bus(&[SYN; STABLE_SYNS]); // connects the pin
+    assert!(bus.tx_attached && !bus.d.can_send());
+    // a request during the check is refused
+    bus.request(1, 2, 0x08, 0x07, 0x04, &[]);
+    assert!(bus.take_published().contains(&(
+        Some(1),
+        FromDevice::Result(ResultMsg::err(2, ErrorCode::TxDisabled))
+    )));
+    // the next SYN right away does not count, later ones do
+    bus.bus(&[SYN]);
+    assert!(!bus.tx_confirmed);
+    bus.bus(&[SYN, SYN]);
+    assert!(bus.tx_confirmed && bus.d.can_send() && !bus.tx_failed);
+}
+
+#[test]
+fn tx_check_fails_without_syn() {
+    let mut bus = Bus::new(tx_enabled());
+    bus.bus(&[SYN; STABLE_SYNS]);
+    // the pin holds the bus LOW: only zero bytes and receive errors
+    for _ in 0..20 {
+        bus.input(Input::RxError);
+        bus.bus(&[0x00]);
+    }
+    assert!(!bus.tx_failed);
+    let wait = bus.d.wait_us(bus.now);
+    assert!(wait <= TX_CHECK_US, "{wait}");
+    bus.tick_after(TX_CHECK_US);
+    assert!(bus.tx_failed && !bus.tx_confirmed);
+    assert!(!bus.d.config().tx_enabled && !bus.d.can_send());
+    // stays off until the restart, also when enabled again
+    bus.input(Input::ConfigChanged(tx_enabled()));
+    bus.bus(&[SYN, SYN, SYN]);
+    assert!(!bus.d.config().tx_enabled && !bus.tx_confirmed);
+    assert_eq!(bus.attach_count, 1);
 }
 
 #[test]
 fn send_master_slave() {
-    let mut bus = Bus::new(tx_enabled());
+    let mut bus = Bus::sending();
     bus.request(1, 7, 0x08, 0x07, 0x04, &[]);
     assert_eq!(bus.armed, Some(0xff));
     assert!(!bus.d.accepts_requests());
@@ -222,7 +318,7 @@ fn send_master_slave() {
 
 #[test]
 fn own_address_rejected() {
-    let mut bus = Bus::new(tx_enabled());
+    let mut bus = Bus::sending();
     bus.request(2, 3, 0x04, 0x07, 0x04, &[]); // slave address of master ff
     assert_eq!(
         bus.take_published(),
@@ -236,7 +332,7 @@ fn own_address_rejected() {
 
 #[test]
 fn access_timeout_reported() {
-    let mut bus = Bus::new(tx_enabled());
+    let mut bus = Bus::sending();
     bus.request(1, 5, 0x08, 0x07, 0x04, &[]);
     bus.tick_after(2_100_000);
     assert!(bus.take_published().contains(&(
@@ -249,7 +345,7 @@ fn access_timeout_reported() {
 
 #[test]
 fn settings_change_waits_for_running_request() {
-    let mut bus = Bus::new(tx_enabled());
+    let mut bus = Bus::sending();
     bus.request(1, 7, 0x10, 0x07, 0x04, &[]);
     bus.input(Input::ConfigChanged(Config {
         address: Byte(0x31),
@@ -300,7 +396,7 @@ fn receive_error_discards_partial_frame() {
 
 #[test]
 fn wait_time() {
-    let mut bus = Bus::new(tx_enabled());
+    let mut bus = Bus::sending();
     assert_eq!(bus.d.wait_us(bus.now), SIGNAL_TIMEOUT_US);
     bus.request(1, 1, 0x08, 0x07, 0x04, &[]);
     bus.bus(&[SYN]); // now waiting for the ACK (25 ms)

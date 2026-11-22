@@ -17,13 +17,15 @@ use embassy_sync::pubsub::PubSubChannel;
 use embassy_time::Timer;
 use esp_hal::Blocking;
 use esp_hal::gpio::interconnect::OutputSignal;
-use esp_hal::gpio::{AnyPin, Event as PinEvent, Flex, Io, Output};
+use esp_hal::gpio::{
+    AnyPin, Event as PinEvent, Flex, Input as GpioInput, InputConfig, Io, Level, Output, Pull,
+};
 use esp_hal::interrupt::Priority;
 use esp_hal::peripherals::IO_MUX;
 use esp_hal::time::Instant;
 use esp_hal::uart::{AnyUart, Config as UartConfig, RxConfig, Uart, UartInterrupt};
 use esp_hal::{handler, ram};
-use log::{info, warn};
+use log::{error, info, warn};
 use openebus_api::FromDevice;
 use openebus_device::api::SendRequest;
 use openebus_device::driver::{Driver, DriverStats, Input, Output as DriverOutput};
@@ -196,6 +198,36 @@ fn send_byte(byte: u8) {
     });
 }
 
+/// Reads the board's TX line (input, no internal pull: a pull could switch
+/// the transmitter on) a few times and compares it with
+/// [`board::TX_OFF_LEVEL`]. A floating line (no pull resistor on the board)
+/// reads at random; then the bus check after connecting still applies.
+async fn tx_rests_off(pin: &mut AnyPin<'static>) -> bool {
+    // leaves the pin as an input without pull, like after reset
+    let input = GpioInput::new(pin.reborrow(), InputConfig::default().with_pull(Pull::None));
+    let mut levels = [Level::Low; 5];
+    for level in &mut levels {
+        Timer::after_micros(200).await;
+        *level = input.level();
+    }
+    let expected = board::TX_OFF_LEVEL;
+    let name = |l: Level| if l == Level::High { "high" } else { "low" };
+    if levels.iter().all(|&l| l == expected) {
+        info!(
+            "eBUS TX line rests {} (transmitter off), as the board file expects",
+            name(expected)
+        );
+        true
+    } else {
+        error!(
+            "eBUS TX line reads {:?} at rest, the board file expects {} (TX polarity setting wrong?): sending disabled",
+            levels.map(name),
+            name(expected)
+        );
+        false
+    }
+}
+
 /// Connects the TX pin to the UART (sending enabled for the first time).
 fn attach_tx(pin: AnyPin<'static>) {
     let signal = OutputSignal::from(pin).with_output_inverter(board::EBUS_TX_INVERTED);
@@ -261,7 +293,17 @@ pub async fn run(
     mut led_rx: Option<Output<'static>>,
     mut led_tx: Option<Output<'static>>,
 ) {
-    let mut driver = Driver::new(config::get());
+    // the board's TX line must rest at the transmitter-off level the board
+    // file implies; otherwise the pin is never connected
+    let tx_usable = match tx_pin.as_mut() {
+        Some(pin) => tx_rests_off(pin).await,
+        None => false,
+    };
+    let mut driver = if tx_usable {
+        Driver::new(config::get())
+    } else {
+        Driver::without_tx(config::get())
+    };
     let mut rx_errors = openebus_device::driver::WarnLimiter::default();
     info!(
         "eBUS driver running (address {:02x})",
@@ -317,6 +359,16 @@ pub async fn run(
                     if let Some(pin) = tx_pin.take() {
                         attach_tx(pin);
                     }
+                }
+                DriverOutput::TxConfirmed => config::confirm_tx().await,
+                DriverOutput::TxFailed => {
+                    // the pin may be holding the bus down: save "off" and
+                    // restart, which releases it (the restart is the only way
+                    // to disconnect it from the UART)
+                    let config = config::tx_failed().await;
+                    publish(None, FromDevice::Config(config));
+                    Timer::after_millis(100).await;
+                    esp_hal::system::software_reset();
                 }
                 DriverOutput::LedRx(on) => led(&mut led_rx, on),
                 DriverOutput::LedTx(on) => led(&mut led_tx, on),

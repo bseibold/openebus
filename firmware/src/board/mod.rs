@@ -25,6 +25,15 @@ pub struct Board<'d> {
     pub led_tx: Option<AnyPin<'d>>,
 }
 
+/// The level the board's TX line rests at with the pin unconfigured (its pull
+/// resistor keeps the transmitter off): high switches the transmitter on
+/// exactly when the UART output is inverted.
+pub const TX_OFF_LEVEL: Level = if EBUS_TX_INVERTED {
+    Level::Low
+} else {
+    Level::High
+};
+
 /// The output level that switches an LED off.
 pub const LED_OFF: Level = match LED_ON {
     Level::High => Level::Low,

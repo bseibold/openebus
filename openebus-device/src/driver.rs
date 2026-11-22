@@ -16,6 +16,18 @@ use crate::api::SendRequest;
 /// Without `SYN` for this long, the bus has no signal.
 pub const SIGNAL_TIMEOUT_US: u64 = 1_000_000;
 
+/// After connecting the TX pin, a `SYN` must arrive within this time (longer
+/// than the longest telegram), else the pin holds the bus down (wrong
+/// polarity, faulty transmitter) and sending is switched off again.
+pub const TX_CHECK_US: u64 = 500_000;
+/// A `SYN` counts for the check only this long after connecting the pin (one
+/// already on its way does not prove anything).
+const TX_CHECK_MIN_US: u64 = 10_000;
+/// The TX pin is connected only on a stable bus signal: this many `SYN`s
+/// within [`STABLE_WINDOW_US`] (not a bouncing contact or noise).
+pub const STABLE_SYNS: usize = 10;
+pub const STABLE_WINDOW_US: u64 = 1_000_000;
+
 /// Counters for the status page.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DriverStats {
@@ -55,8 +67,14 @@ pub enum Output {
     Cancel,
     /// Send a byte now.
     Send(u8),
-    /// Connect the TX pin (sending enabled).
+    /// Connect the TX pin (sending enabled, bus signal present).
     AttachTx,
+    /// The bus still works with the TX pin connected: sending may be saved
+    /// as enabled.
+    TxConfirmed,
+    /// No `SYN` since the TX pin was connected: sending is switched off
+    /// (`config().tx_enabled` is false); the pin must be released (restart).
+    TxFailed,
     /// Receive LED on/off.
     LedRx(bool),
     /// Transmit LED on/off (a request is in progress).
@@ -75,6 +93,15 @@ pub struct Driver {
     last_syn: Option<u64>,
     signal: bool,
     tx_attached: bool,
+    /// Since when the TX pin is connected and not yet confirmed.
+    tx_check: Option<u64>,
+    /// The check failed: sending stays off until the restart.
+    tx_failed: bool,
+    /// The board says the TX pin must not be used (see [`Driver::without_tx`]).
+    tx_unavailable: bool,
+    /// Times of the last [`STABLE_SYNS`] `SYN`s (ring).
+    recent_syns: [u64; STABLE_SYNS],
+    syn_count: usize,
     stats: DriverStats,
     out: VecDeque<Output>,
 }
@@ -90,7 +117,7 @@ fn master_config(config: &Config) -> MasterConfig {
 
 impl Driver {
     pub fn new(config: Config) -> Self {
-        let mut driver = Self {
+        Self {
             master: Master::new(master_config(&config)),
             framer: Framer::new(),
             config,
@@ -99,10 +126,21 @@ impl Driver {
             last_syn: None,
             signal: false,
             tx_attached: false,
+            tx_check: None,
+            tx_failed: false,
+            tx_unavailable: false,
+            recent_syns: [0; STABLE_SYNS],
+            syn_count: 0,
             stats: DriverStats::default(),
             out: VecDeque::new(),
-        };
-        driver.attach_tx_if_enabled();
+        }
+    }
+
+    /// A driver that never connects the TX pin (the board's TX line does not
+    /// rest at the level the board file expects).
+    pub fn without_tx(config: Config) -> Self {
+        let mut driver = Self::new(config);
+        driver.tx_unavailable = true;
         driver
     }
 
@@ -114,6 +152,11 @@ impl Driver {
         self.stats
     }
 
+    /// Whether sending works now: enabled, TX pin connected and confirmed.
+    pub fn can_send(&self) -> bool {
+        self.config.tx_enabled && self.tx_attached && self.tx_check.is_none()
+    }
+
     /// Whether an [`Input::Request`] can be processed now (one at a time).
     pub fn accepts_requests(&self) -> bool {
         self.master.is_idle()
@@ -121,10 +164,14 @@ impl Driver {
 
     /// Max time until the next [`Input::Tick`].
     pub fn wait_us(&self, now: u64) -> u64 {
+        let check = self.tx_check.map_or(SIGNAL_TIMEOUT_US, |since| {
+            (since + TX_CHECK_US).saturating_sub(now)
+        });
         self.master
             .deadline()
             .map_or(SIGNAL_TIMEOUT_US, |d| d.saturating_sub(now))
             .min(SIGNAL_TIMEOUT_US)
+            .min(check)
     }
 
     /// Next output to carry out.
@@ -136,11 +183,44 @@ impl Driver {
         self.out.push_back(Output::Publish { to, msg });
     }
 
-    fn attach_tx_if_enabled(&mut self) {
-        if self.config.tx_enabled && !self.tx_attached {
+    /// Connects the TX pin once sending is enabled and the bus has a signal
+    /// (without one, the check below could not tell anything), and checks
+    /// that the bus keeps working.
+    fn update_tx(&mut self, now: u64) {
+        if self.config.tx_enabled && !self.tx_attached && self.stable_signal(now) {
+            if self.tx_unavailable {
+                if !self.tx_failed {
+                    self.tx_failed = true;
+                    log::error!("eBUS TX unavailable on this board: sending stays off");
+                }
+                return;
+            }
             self.tx_attached = true;
+            self.tx_check = Some(now);
+            log::info!("eBUS TX pin connected, checking the bus");
             self.out.push_back(Output::AttachTx);
         }
+        if let Some(since) = self.tx_check
+            && now.saturating_sub(since) >= TX_CHECK_US
+        {
+            self.tx_check = None;
+            self.tx_failed = true;
+            self.config.tx_enabled = false;
+            log::error!(
+                "eBUS: no SYN since the TX pin was connected (bus held down? wrong TX polarity?): sending switched off"
+            );
+            self.out.push_back(Output::TxFailed);
+        }
+    }
+
+    /// At least [`STABLE_SYNS`] `SYN`s within [`STABLE_WINDOW_US`] up to now.
+    fn stable_signal(&self, now: u64) -> bool {
+        if self.syn_count < STABLE_SYNS {
+            return false;
+        }
+        // the oldest of the last STABLE_SYNS
+        let oldest = self.recent_syns[self.syn_count % STABLE_SYNS];
+        now.saturating_sub(oldest) <= STABLE_WINDOW_US
     }
 
     pub fn handle(&mut self, input: Input, now: u64) {
@@ -148,6 +228,15 @@ impl Driver {
             Input::Byte { byte, at } => {
                 if byte == SYN {
                     self.last_syn = Some(at);
+                    self.recent_syns[self.syn_count % STABLE_SYNS] = at;
+                    self.syn_count += 1;
+                    if let Some(since) = self.tx_check
+                        && at >= since + TX_CHECK_MIN_US
+                    {
+                        self.tx_check = None;
+                        log::info!("eBUS works with the TX pin connected");
+                        self.out.push_back(Output::TxConfirmed);
+                    }
                 }
                 self.out.push_back(Output::LedRx(byte != SYN));
                 self.decode(byte, at);
@@ -159,7 +248,7 @@ impl Driver {
                 self.framer.reset();
             }
             Input::Request(SendRequest { conn, id, request }) => {
-                let error = if !self.config.tx_enabled {
+                let error = if !self.can_send() {
                     Some(ErrorCode::TxDisabled)
                 } else {
                     match self.master.submit(request, now) {
@@ -195,9 +284,13 @@ impl Driver {
             && let Some(config) = self.pending_config.take()
         {
             self.config = config;
+            // a failed TX check stays failed until the restart
+            if self.tx_failed {
+                self.config.tx_enabled = false;
+            }
             let _ = self.master.set_config(master_config(&config));
-            self.attach_tx_if_enabled();
         }
+        self.update_tx(now);
 
         while let Some(action) = self.master.poll_action() {
             match action {
