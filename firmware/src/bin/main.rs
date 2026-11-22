@@ -8,6 +8,7 @@
 #![deny(clippy::large_stack_frames)]
 
 use core::fmt::Write as _;
+use core::sync::atomic::Ordering;
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
@@ -15,12 +16,11 @@ use embassy_net::StackResources;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
-use esp_hal::gpio::{Output, OutputConfig};
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
 use log::{error, info, warn};
 use openebus_firmware::{
-    auth, board, bus, config, console, http, netlog, status_log, take_board, wifi,
+    auth, board, bus, config, console, http, leds, netlog, status_log, take_board, wifi,
 };
 use static_cell::StaticCell;
 
@@ -85,15 +85,9 @@ async fn main(spawner: Spawner) -> ! {
 
     // The TX pin stays unconfigured (as after reset) until sending is enabled.
     bus::init(board.ebus_uart, board.ebus_rx, peripherals.IO_MUX);
-    let led = |pin| Output::new(pin, board::LED_OFF, OutputConfig::default());
-    spawner.spawn(
-        bus::run(
-            Some(board.ebus_tx),
-            board.led_rx.map(led),
-            board.led_tx.map(led),
-        )
-        .expect("spawn eBUS driver"),
-    );
+    spawner.spawn(bus::run(Some(board.ebus_tx)).expect("spawn eBUS driver"));
+    spawner
+        .spawn(leds::run(board.led_bus, board.led_network, board.led_error).expect("spawn LEDs"));
 
     // --- WiFi: saved network, or provisioning AP "openebus-<MAC>" with captive portal ---
 
@@ -136,10 +130,11 @@ async fn main(spawner: Spawner) -> ! {
         Err(e) => {
             error!("WiFi init failed: {e:?}, restarting in 10 s");
             Timer::after_secs(10).await;
-            esp_hal::system::software_reset();
+            leds::restart().await;
         }
     };
     info!("WiFi connected, ip {}", wifi.ip());
+    leds::WIFI_CONNECTED.store(true, Ordering::Relaxed);
     console::IP.store(u32::from(wifi.ip()), core::sync::atomic::Ordering::Relaxed);
 
     let stack = wifi.stack();
@@ -157,9 +152,15 @@ async fn main(spawner: Spawner) -> ! {
     Timer::after(CONFIRM_BOOT_AFTER).await;
     confirm_boot();
 
+    // WiFi state for the LEDs every second, a status line every minute
+    let mut seconds = 0u64;
     loop {
-        status.log(Some(wifi));
-        Timer::after(status_log::INTERVAL).await;
+        leds::WIFI_CONNECTED.store(wifi.rssi().is_some(), Ordering::Relaxed);
+        if seconds.is_multiple_of(status_log::INTERVAL.as_secs()) {
+            status.log(Some(wifi));
+        }
+        seconds += 1;
+        Timer::after_secs(1).await;
     }
 }
 

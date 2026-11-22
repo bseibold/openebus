@@ -2,7 +2,7 @@
 //!
 //! Each board lives in its own module and provides:
 //! - the constants `NAME`, `EBUS_RX_INVERTED`, `EBUS_TX_INVERTED`,
-//!   `ARBITRATION_ADVANCE_US`, `LED_ON`
+//!   `ARBITRATION_ADVANCE_US`, `LED_ON`, `LED_OPEN_DRAIN`
 //! - a `take_board!(peripherals)` macro building a [`Board`] from the pins it uses
 //!
 //! The rest of the firmware only uses [`Board`] and these constants, so a new
@@ -19,10 +19,12 @@ pub struct Board<'d> {
     pub ebus_rx: AnyPin<'d>,
     /// eBUS transmit line (ESP → bus).
     pub ebus_tx: AnyPin<'d>,
-    /// LED signalling eBUS receive activity, if present.
-    pub led_rx: Option<AnyPin<'d>>,
-    /// LED signalling eBUS transmit activity, if present.
-    pub led_tx: Option<AnyPin<'d>>,
+    /// LED flashing on bus activity, if present.
+    pub led_bus: Option<AnyPin<'d>>,
+    /// LED flashing on network activity, if present.
+    pub led_network: Option<AnyPin<'d>>,
+    /// LED blinking on errors, if present.
+    pub led_error: Option<AnyPin<'d>>,
 }
 
 /// The level the board's TX line rests at with the pin unconfigured (its pull

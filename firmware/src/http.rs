@@ -62,6 +62,7 @@ pub async fn server(stack: Stack<'static>, wifi: &'static WifiManager) {
 }
 
 async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
+    crate::leds::network_activity();
     let mut buf = vec![0u8; MAX_HEAD];
     let mut len = 0;
     let request = loop {
@@ -421,7 +422,7 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
         OtaOutcome::Done => {
             info!("OTA update complete, restarting");
             Timer::after_millis(500).await;
-            esp_hal::system::software_reset();
+            crate::leds::restart().await;
         }
         OtaOutcome::Failed(reason) => warn!("OTA update failed: {reason}"),
     }

@@ -6,9 +6,13 @@
 //! |------|--------------------------------------------|
 //! | 7    | eBUS RX                                    |
 //! | 10   | eBUS TX                                    |
-//! | 9    | button + blue LED (pull-up, strapping pin) |
-//! | 20   | green LED (also RX on headers)             |
-//! | 21   | red LED (also TX on headers)               |
+//! | 9    | button + blue LED (pull-up, strapping pin): bus activity |
+//! | 20   | green LED (also RX on headers): network activity         |
+//! | 21   | red LED (also TX on headers): errors                     |
+//!
+//! The LEDs are active low. They are driven open-drain: "on" pulls the pin
+//! low, "off" releases it, so pressing the button (GPIO9 to ground) never
+//! shorts a driven output.
 //! | 18/19| USB (serial/JTAG, used for logging)        |
 
 use esp_hal::gpio::Level;
@@ -28,8 +32,10 @@ pub const EBUS_TX_INVERTED: bool = true;
 // the status page (target: 4300…4360 µs).
 pub const ARBITRATION_ADVANCE_US: u64 = 0;
 
-// TODO(verify on hardware): LED polarity.
-pub const LED_ON: Level = Level::High;
+/// LEDs light at low level (verified on hardware).
+pub const LED_ON: Level = Level::Low;
+/// Drive the LEDs open-drain (see the module documentation).
+pub const LED_OPEN_DRAIN: bool = true;
 
 /// Builds the [`Board`](super::Board) from `esp_hal::init()`'s peripherals.
 ///
@@ -42,8 +48,9 @@ macro_rules! take_board {
             ebus_uart: $p.UART1.into(),
             ebus_rx: $p.GPIO7.into(),
             ebus_tx: $p.GPIO10.into(),
-            led_rx: Some($p.GPIO20.into()),
-            led_tx: Some($p.GPIO21.into()),
+            led_bus: Some($p.GPIO9.into()),
+            led_network: Some($p.GPIO20.into()),
+            led_error: Some($p.GPIO21.into()),
         }
     };
 }

@@ -166,18 +166,23 @@ impl Client {
         };
         tokio::spawn(async move {
             // any message (also the pong to our ping) shows the connection lives
-            while let Ok(Some(Ok(message))) =
-                tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await
-            {
-                match message {
-                    Message::Text(text) => match parse(text.as_str()) {
-                        Ok(msg) => reader.dispatch(msg),
-                        Err(_) => continue,
-                    },
-                    Message::Close(_) => break,
-                    _ => {}
+            let reason = loop {
+                match tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await {
+                    Err(_) => break format!("no message for {IDLE_TIMEOUT:?}"),
+                    Ok(None) => break "connection ended".to_string(),
+                    Ok(Some(Err(e))) => break format!("receive error: {e}"),
+                    Ok(Some(Ok(Message::Close(frame)))) => {
+                        break format!("closed by the device ({frame:?})");
+                    }
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if let Ok(msg) = parse(text.as_str()) {
+                            reader.dispatch(msg);
+                        }
+                    }
+                    Ok(Some(Ok(_))) => {}
                 }
-            }
+            };
+            log::warn!("openebus connection lost: {reason}");
             reader.disconnected();
         });
 

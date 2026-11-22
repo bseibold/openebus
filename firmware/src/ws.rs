@@ -37,6 +37,7 @@ fn next_conn() -> u32 {
 }
 
 async fn send(socket: &mut TcpSocket<'_>, msg: &FromDevice) -> Result<(), ()> {
+    crate::leds::network_activity();
     let text = serde_json::to_string(msg).map_err(|_| ())?;
     edge_ws::io::send(&mut *socket, FrameType::Text(false), None, text.as_bytes())
         .await

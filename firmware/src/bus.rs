@@ -18,7 +18,7 @@ use embassy_time::Timer;
 use esp_hal::Blocking;
 use esp_hal::gpio::interconnect::OutputSignal;
 use esp_hal::gpio::{
-    AnyPin, Event as PinEvent, Flex, Input as GpioInput, InputConfig, Io, Level, Output, Pull,
+    AnyPin, Event as PinEvent, Flex, Input as GpioInput, InputConfig, Io, Level, Pull,
 };
 use esp_hal::interrupt::Priority;
 use esp_hal::peripherals::IO_MUX;
@@ -290,12 +290,6 @@ pub fn init(uart: AnyUart<'static>, rx: AnyPin<'static>, io_mux: IO_MUX<'static>
 
 // --- task side ---
 
-fn led(led: &mut Option<Output<'static>>, on: bool) {
-    if let Some(led) = led {
-        led.set_level(if on { board::LED_ON } else { board::LED_OFF });
-    }
-}
-
 /// Runs the driver: feeds it bytes, requests, ticks and settings changes, and
 /// carries out its outputs.
 #[allow(
@@ -303,11 +297,7 @@ fn led(led: &mut Option<Output<'static>>, on: bool) {
     reason = "the task future is built once at spawn, then lives in static task storage"
 )]
 #[embassy_executor::task]
-pub async fn run(
-    mut tx_pin: Option<AnyPin<'static>>,
-    mut led_rx: Option<Output<'static>>,
-    mut led_tx: Option<Output<'static>>,
-) {
+pub async fn run(mut tx_pin: Option<AnyPin<'static>>) {
     // the board's TX line must rest at the transmitter-off level the board
     // file implies; otherwise the pin is never connected
     let tx_usable = match tx_pin.as_mut() {
@@ -380,13 +370,16 @@ pub async fn run(
                     // the pin may be holding the bus down: save "off" and
                     // restart, which releases it (the restart is the only way
                     // to disconnect it from the UART)
+                    crate::leds::TX_FAILED.store(true, core::sync::atomic::Ordering::Relaxed);
                     let config = config::tx_failed().await;
                     publish(None, FromDevice::Config(config));
-                    Timer::after_millis(100).await;
-                    esp_hal::system::software_reset();
+                    crate::leds::restart().await;
                 }
-                DriverOutput::LedRx(on) => led(&mut led_rx, on),
-                DriverOutput::LedTx(on) => led(&mut led_tx, on),
+                DriverOutput::LedRx(on) | DriverOutput::LedTx(on) => {
+                    if on {
+                        crate::leds::bus_activity();
+                    }
+                }
                 DriverOutput::Publish { to, msg } => publish(to, msg),
             }
         }

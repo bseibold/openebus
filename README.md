@@ -221,9 +221,11 @@ adapter itself also appear as `telegram` messages.
 
 ## Open points
 
-- [ ] Verify on hardware: eBUS RX/TX polarity (set to inverted for the v5 board) and LED polarity (`TODO(verify)` in `board/ebus_v5.rs`).
+- [x] eBUS RX/TX polarity on the v5 board: both inverted (receiving, TX check and sending work).
+- [ ] Verify LED polarity on the v5 board (`TODO(verify)` in `board/ebus_v5.rs`).
 - [ ] Verify OTA rollback with the bundled bootloader.
-- [ ] Verify sending on hardware: arbitration delay statistics, `ARBITRATION_ADVANCE_US`.
+- [x] Sending on the v5 board: arbitration delay 4321 µs (target 4300 … 4360) with
+  `ARBITRATION_ADVANCE_US = 0`.
 - [ ] Slave answering (requests to the adapter's slave address) and ACK for master-master telegrams to it.
 - [ ] Python bindings for the host library.
 - [ ] Idea: firmware integration tests in Espressif's emulator ([esp-emulator](https://github.com/espressif/esp-emulator)).
@@ -231,6 +233,29 @@ adapter itself also appear as `telegram` messages.
   Open questions: whether the RX edge interrupt fires (arbitration may need pin stimulus via `--cosim-tcp`),
   and whether the WebSocket API is reachable over the emulated WiFi AP. Timing can't be checked this way,
   since the emulator isn't cycle-accurate.
+- [ ] Idea: decoding, MQTT and polling on the adapter itself, so it needs no
+  host. Checked, not started:
+  - **Decoding:** port `ebus-decode` to `no_std` + alloc (file loading stays
+    an optional feature for hosts) and generate fixed tables from the
+    definition library at build time (`build.rs`). Names, units, labels and
+    texts then live in flash; the whole library (590 KB of TOML, 41 device
+    files) is estimated at 150–250 KB of tables. Which device type is at
+    which address becomes a setting (NVS, web interface).
+  - **Latest values:** no strings in RAM. Per value an index into the tables
+    (2 bytes), the value (4), the time (4) and flags (changed, discovery
+    sent): about 12 bytes, ~5 KB for 400 values; unknown registers store the
+    register number instead of a name. A fixed array with one slot per table
+    field of the configured devices needs no allocation at all.
+  - **MQTT:** an embedded MQTT client (async, `no_std`) as one more task and
+    socket: retained per-value topics and Home Assistant discovery, sent one
+    message at a time as values first appear. A few KB of buffers.
+  - **Polling:** read list as a setting; requests go straight into the bus
+    driver's queue, paced as on the host.
+  - **Shared code:** the poll and MQTT logic in `no_std` crates used by both
+    the firmware and host programs, so they share tests.
+  - **Budget:** firmware about 1.2 of 1.98 MB per app slot; about 75–80 KB of
+    the ~90 KB free heap left (to be checked under load). Left out: history
+    and databases (feed them from MQTT on a host if needed).
 
 ## License
 

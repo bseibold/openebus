@@ -13,6 +13,7 @@
 //! - [`auth`]: password hashing and checking
 //! - [`console`]: serial console
 //! - [`image`]: partition table and app image size
+//! - [`leds`]: what the status LEDs show
 
 #![no_std]
 
@@ -25,6 +26,7 @@ pub mod console;
 pub mod driver;
 pub mod http;
 pub mod image;
+pub mod leds;
 pub mod ota;
 pub mod status;
 pub mod timing;

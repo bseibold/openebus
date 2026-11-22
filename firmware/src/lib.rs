@@ -14,6 +14,7 @@ pub mod bus;
 pub mod config;
 pub mod console;
 pub mod http;
+pub mod leds;
 pub mod netlog;
 pub mod status_log;
 pub mod ui;

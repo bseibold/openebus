@@ -69,7 +69,6 @@ pub async fn forget() -> Result<(), &'static str> {
 
 /// Restarts after `ms` (time to answer the request).
 pub async fn restart_after(ms: u64) -> ! {
-    info!("restarting");
     Timer::after_millis(ms).await;
-    esp_hal::system::software_reset()
+    crate::leds::restart().await
 }
