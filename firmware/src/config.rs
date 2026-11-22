@@ -42,6 +42,11 @@ impl SettingsStore for NvsStore {
     }
 }
 
+/// The settings storage (shared with the WiFi setup), if available.
+pub fn nvs() -> Option<&'static Nvs> {
+    critical_section::with(|cs| NVS.borrow(cs).get())
+}
+
 /// The current settings.
 pub fn get() -> Config {
     critical_section::with(|cs| CURRENT.borrow(cs).get())

@@ -168,6 +168,7 @@ fn hello_and_status() {
             lockout: 3,
             retries: 3,
         },
+        login_required: true,
     };
     let text = serde_json::to_string(&hello).unwrap();
     assert!(text.starts_with(r#"{"type":"hello","protocol":1,"#));

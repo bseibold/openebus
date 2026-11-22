@@ -125,6 +125,10 @@ pub enum ToDevice {
     /// Change settings (omitted fields stay unchanged); answered by a
     /// [`FromDevice::Config`] with the new settings.
     SetConfig(ConfigUpdate),
+    /// Log in with the device password (see [`FromDevice::Hello`]'s
+    /// `login_required`); answered by a [`FromDevice::Config`] on success or
+    /// a [`FromDevice::Error`] with [`ErrorCode::Unauthorized`].
+    Login { password: String },
 }
 
 impl ToDevice {
@@ -197,6 +201,11 @@ pub enum FromDevice {
         firmware: String,
         board: String,
         config: Config,
+        /// A password is set: sending and changing settings need a
+        /// [`ToDevice::Login`] first (or HTTP Basic authentication on the
+        /// WebSocket upgrade request).
+        #[serde(default)]
+        login_required: bool,
     },
     /// A telegram seen on the bus (own ones included).
     Telegram(TelegramMsg),
@@ -308,6 +317,8 @@ pub enum ErrorCode {
     OwnAddress,
     /// Malformed message or invalid value.
     Invalid,
+    /// Needs a login (wrong or missing password).
+    Unauthorized,
 }
 
 impl From<TxError> for ErrorCode {
@@ -344,6 +355,7 @@ impl fmt::Display for ErrorCode {
             Self::QueueFull => "too many requests",
             Self::OwnAddress => "destination is own address",
             Self::Invalid => "invalid message",
+            Self::Unauthorized => "login required",
         };
         f.write_str(s)
     }

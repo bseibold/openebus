@@ -73,6 +73,9 @@ pub struct DeviceInfo {
     pub protocol: u32,
     pub firmware: String,
     pub board: String,
+    /// The device has a password: call [`Client::login`] before sending or
+    /// changing settings.
+    pub login_required: bool,
 }
 
 type Pending = Arc<Mutex<HashMap<u32, oneshot::Sender<ResultMsg>>>>;
@@ -113,6 +116,7 @@ impl Client {
             firmware,
             board,
             config,
+            login_required,
         } = hello
         else {
             return Err(Error::Protocol(format!("expected hello, got {hello:?}")));
@@ -162,6 +166,7 @@ impl Client {
                 protocol,
                 firmware,
                 board,
+                login_required,
             },
             outgoing,
             pending,
@@ -223,6 +228,15 @@ impl Client {
     /// Changes settings; returns the new settings.
     pub async fn set_config(&self, update: ConfigUpdate) -> Result<Config, Error> {
         self.config_request(ToDevice::SetConfig(update)).await
+    }
+
+    /// Logs in with the device password, so this connection may send and
+    /// change settings; returns the current settings.
+    pub async fn login(&self, password: &str) -> Result<Config, Error> {
+        self.config_request(ToDevice::Login {
+            password: password.to_string(),
+        })
+        .await
     }
 
     async fn config_request(&self, msg: ToDevice) -> Result<Config, Error> {

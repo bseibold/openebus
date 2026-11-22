@@ -25,25 +25,33 @@ pub enum Command {
     /// Apply and persist; broadcast the new settings, or answer
     /// [`config_rejected`] if invalid.
     SetConfig(ConfigUpdate),
+    /// Check the password; on success the connection may send and change
+    /// settings (answer [`logged_in`]), else answer [`unauthorized`].
+    Login(alloc::string::String),
 }
 
 /// The greeting sent after connecting.
-pub fn hello(firmware: &str, board: &str, config: Config) -> FromDevice {
+pub fn hello(firmware: &str, board: &str, config: Config, login_required: bool) -> FromDevice {
     FromDevice::Hello {
         protocol: PROTOCOL_VERSION,
         firmware: firmware.to_string(),
         board: board.to_string(),
         config,
+        login_required,
     }
 }
 
-/// Decides what to do with a text message from connection `conn`.
-pub fn handle_message(text: &[u8], conn: u32, config: &Config) -> Command {
+/// Decides what to do with a text message from connection `conn`;
+/// `authorized`: the connection may send and change settings.
+pub fn handle_message(text: &[u8], conn: u32, config: &Config, authorized: bool) -> Command {
     let msg = match serde_json::from_slice::<ToDevice>(text) {
         Ok(msg) => msg,
         Err(e) => return Command::Reply(invalid(e.to_string())),
     };
     match msg {
+        ToDevice::Send { id, .. } if !authorized => Command::Reply(FromDevice::Result(
+            ResultMsg::err(id, ErrorCode::Unauthorized),
+        )),
         ToDevice::Send {
             id,
             dst,
@@ -55,7 +63,22 @@ pub fn handle_message(text: &[u8], conn: u32, config: &Config) -> Command {
             Err(_) => Command::Reply(FromDevice::Result(ResultMsg::err(id, ErrorCode::Invalid))),
         },
         ToDevice::GetConfig => Command::Reply(FromDevice::Config(*config)),
+        ToDevice::SetConfig(_) if !authorized => Command::Reply(unauthorized()),
         ToDevice::SetConfig(update) => Command::SetConfig(update),
+        ToDevice::Login { password } => Command::Login(password),
+    }
+}
+
+/// Reply to a successful login: the current settings.
+pub fn logged_in(config: &Config) -> FromDevice {
+    FromDevice::Config(*config)
+}
+
+/// Reply to a failed login or a write without login.
+pub fn unauthorized() -> FromDevice {
+    FromDevice::Error {
+        error: ErrorCode::Unauthorized,
+        message: "login required (wrong or missing password)".to_string(),
     }
 }
 
@@ -92,7 +115,38 @@ mod tests {
     use crate::config::DEFAULT;
 
     fn handle(text: &str) -> Command {
-        handle_message(text.as_bytes(), 3, &DEFAULT)
+        handle_message(text.as_bytes(), 3, &DEFAULT, true)
+    }
+
+    #[test]
+    fn writes_need_a_login() {
+        let send = r#"{"type":"send","id":7,"dst":"08","pb":"07","sb":"04"}"#;
+        assert_eq!(
+            handle_message(send.as_bytes(), 3, &DEFAULT, false),
+            Command::Reply(FromDevice::Result(ResultMsg::err(
+                7,
+                ErrorCode::Unauthorized
+            )))
+        );
+        let set = r#"{"type":"set_config","tx_enabled":true}"#;
+        assert_eq!(
+            handle_message(set.as_bytes(), 3, &DEFAULT, false),
+            Command::Reply(unauthorized())
+        );
+        // reading is open
+        assert_eq!(
+            handle_message(br#"{"type":"get_config"}"#, 3, &DEFAULT, false),
+            Command::Reply(FromDevice::Config(DEFAULT))
+        );
+        assert_eq!(
+            handle_message(
+                br#"{"type":"login","password":"secret12"}"#,
+                3,
+                &DEFAULT,
+                false
+            ),
+            Command::Login("secret12".to_string())
+        );
     }
 
     #[test]
@@ -158,7 +212,7 @@ mod tests {
     fn greeting() {
         let FromDevice::Hello {
             protocol, board, ..
-        } = hello("1.0", "board", DEFAULT)
+        } = hello("1.0", "board", DEFAULT, false)
         else {
             panic!()
         };

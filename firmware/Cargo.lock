@@ -1037,8 +1037,6 @@ dependencies = [
 [[package]]
 name = "esp-storage"
 version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ef0e785f54e316f64a1e14a7a2f061a2ea0b038b284902ca71e1e1f5574cf47"
 dependencies = [
  "document-features",
  "embedded-storage",
@@ -1642,8 +1640,10 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "log",
  "openebus-api",
+ "serde",
  "serde_json",
  "sha1_smol",
+ "sha2",
 ]
 
 [[package]]
@@ -1670,9 +1670,11 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "esp-storage",
+ "flate2",
  "log",
  "openebus-api",
  "openebus-device",
+ "serde",
  "serde_json",
  "static_cell",
 ]

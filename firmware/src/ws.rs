@@ -5,18 +5,26 @@ use alloc::vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use edge_ws::FrameType;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either3, select3};
+use embassy_net::tcp::State;
 use embassy_net::tcp::TcpSocket;
+use embassy_time::{Duration, Ticker};
 use embedded_io_async::Write;
 use log::{info, warn};
 use openebus_api::FromDevice;
 use openebus_device::api::{self, Command};
 use openebus_device::http::ws_handshake_response;
 
-use crate::{board, bus, config};
+use crate::{auth, board, bus, config};
 
 /// Max size of a received message.
 const MAX_MESSAGE: usize = 512;
+
+/// How often an idle session checks whether the client closed the
+/// connection: waiting for data does not notice a close (smoltcp only wakes
+/// readers for data), so without bus events a closed session would hold its
+/// HTTP worker forever.
+const CLOSE_CHECK: Duration = Duration::from_secs(1);
 
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
@@ -36,7 +44,8 @@ async fn send(socket: &mut TcpSocket<'_>, msg: &FromDevice) -> Result<(), ()> {
 }
 
 /// Completes the upgrade and serves the connection until it closes.
-pub async fn session(socket: &mut TcpSocket<'_>, key: &str) {
+/// `authorized`: the upgrade request had the right password (or none is set).
+pub async fn session(socket: &mut TcpSocket<'_>, key: &str, mut authorized: bool) {
     if socket
         .write_all(ws_handshake_response(key).as_bytes())
         .await
@@ -60,23 +69,53 @@ pub async fn session(socket: &mut TcpSocket<'_>, key: &str) {
         socket.remote_endpoint()
     );
 
-    let hello = api::hello(crate::FULL_VERSION, board::NAME, config::get());
+    let hello = api::hello(
+        crate::FULL_VERSION,
+        board::NAME,
+        config::get(),
+        auth::password_set(),
+    );
     if send(socket, &hello).await.is_err() {
         return;
     }
 
     let mut buf = vec![0u8; MAX_MESSAGE];
+    let mut close_check = Ticker::every(CLOSE_CHECK);
     loop {
         // wait without consuming bytes, so a frame is never read half
-        match select(socket.wait_read_ready(), events.next_message_pure()).await {
-            Either::First(()) => {
+        match select3(
+            socket.wait_read_ready(),
+            events.next_message_pure(),
+            close_check.next(),
+        )
+        .await
+        {
+            Either3::Third(()) => {
+                // the client closed (FIN) or the connection died (keep-alive)
+                if socket.state() != State::Established {
+                    break;
+                }
+            }
+            Either3::First(()) => {
                 let (frame, len) = match edge_ws::io::recv(&mut *socket, &mut buf).await {
                     Ok(frame) => frame,
                     Err(_) => break,
                 };
                 let reply = match frame {
                     FrameType::Text(false) => {
-                        execute(api::handle_message(&buf[..len], conn, &config::get())).await
+                        // a password set or removed meanwhile applies at once
+                        let allowed = authorized || !auth::password_set();
+                        match api::handle_message(&buf[..len], conn, &config::get(), allowed) {
+                            Command::Login(password) => {
+                                authorized = auth::check(Some(&password)).await;
+                                Some(if authorized {
+                                    api::logged_in(&config::get())
+                                } else {
+                                    api::unauthorized()
+                                })
+                            }
+                            command => execute(command).await,
+                        }
                     }
                     FrameType::Ping => {
                         let payload = buf[..len].to_vec();
@@ -101,7 +140,7 @@ pub async fn session(socket: &mut TcpSocket<'_>, key: &str) {
                     break;
                 }
             }
-            Either::Second(event) => {
+            Either3::Second(event) => {
                 if event.to.is_none_or(|to| to == conn) && send(socket, &event.msg).await.is_err() {
                     break;
                 }
@@ -130,5 +169,7 @@ async fn execute(command: Command) -> Option<FromDevice> {
             }
             Err(error) => Some(api::config_rejected(error)),
         },
+        // handled by the session (it changes the connection's state)
+        Command::Login(_) => None,
     }
 }

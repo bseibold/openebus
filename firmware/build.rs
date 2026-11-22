@@ -1,5 +1,6 @@
 fn main() {
     version_info();
+    web_interface();
     linker_be_nice();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
@@ -125,4 +126,149 @@ fn build_id(secs: u64) -> String {
         rem / 60 % 60,
         rem % 60
     )
+}
+
+/// Embeds the built web interface (`../firmware-ui/dist`), gzipped: writes
+/// `$OUT_DIR/ui_files.rs` with one entry per file. Without a build (no Node
+/// at hand), a short page says how to build it.
+fn web_interface() {
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let dist = Path::new("../firmware-ui/dist");
+    build_ui(Path::new("../firmware-ui"));
+
+    fn walk(dir: &Path, base: &Path, files: &mut Vec<(String, PathBuf)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, base, files);
+            } else if let Ok(rel) = path.strip_prefix(base) {
+                files.push((rel.to_string_lossy().replace('\\', "/"), path));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(dist, dist, &mut files);
+    files.sort();
+
+    let content_type = |name: &str| match name.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("json") => "application/json",
+        Some("woff2") => "font/woff2",
+        _ => "application/octet-stream",
+    };
+
+    let mut table = String::new();
+    let ui_dir = out.join("ui");
+    let _ = std::fs::remove_dir_all(&ui_dir);
+    std::fs::create_dir_all(&ui_dir).unwrap();
+    if files.iter().any(|(name, _)| name == "index.html") {
+        for (i, (name, path)) in files.iter().enumerate() {
+            let data = std::fs::read(path).unwrap();
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+            gz.write_all(&data).unwrap();
+            let gz = gz.finish().unwrap();
+            let (bytes, gzip) = if gz.len() < data.len() {
+                (gz, true)
+            } else {
+                (data, false)
+            };
+            let stored = ui_dir.join(format!("{i}.bin"));
+            std::fs::write(&stored, bytes).unwrap();
+            table += &format!(
+                "    ({name:?}, File {{ content_type: {:?}, gzip: {gzip}, data: include_bytes!({:?}) }}),\n",
+                content_type(name),
+                stored.display().to_string()
+            );
+        }
+    } else {
+        println!(
+            "cargo:warning=web interface not built (firmware-ui/dist missing): embedding a notice page"
+        );
+        let page = "<!doctype html><meta charset=utf-8><title>openebus</title><body style=\"font-family:sans-serif\"><h1>openebus</h1><p>The web interface was not built into this firmware. Build it with <code>npm ci &amp;&amp; npm run build</code> in <code>firmware-ui/</code>, then build the firmware again.</p><p>Status: <a href=\"/status\">/status</a></p>";
+        let stored = ui_dir.join("notice.html");
+        std::fs::write(&stored, page).unwrap();
+        table += &format!(
+            "    (\"index.html\", File {{ content_type: \"text/html; charset=utf-8\", gzip: false, data: include_bytes!({:?}) }}),\n",
+            stored.display().to_string()
+        );
+    }
+    std::fs::write(
+        out.join("ui_files.rs"),
+        format!("pub static FILES: &[(&str, File)] = &[\n{table}];\n"),
+    )
+    .unwrap();
+}
+
+/// Builds the web interface with npm when its sources are newer than its
+/// build (`npm ci` first if `node_modules` is missing). Without npm, or with
+/// `OPENEBUS_SKIP_UI` set, the existing build (or a notice page) is used.
+fn build_ui(ui: &std::path::Path) {
+    use std::path::Path;
+    use std::process::Command;
+    use std::time::SystemTime;
+
+    println!("cargo:rerun-if-env-changed=OPENEBUS_SKIP_UI");
+    if std::env::var_os("OPENEBUS_SKIP_UI").is_some() || !ui.join("package.json").exists() {
+        return;
+    }
+    fn newest(path: &Path) -> Option<SystemTime> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_dir() {
+            return meta.modified().ok();
+        }
+        std::fs::read_dir(path)
+            .ok()?
+            .flatten()
+            .filter_map(|e| newest(&e.path()))
+            .max()
+    }
+    let sources = [
+        "src",
+        "index.html",
+        "package.json",
+        "package-lock.json",
+        "vite.config.ts",
+        "svelte.config.js",
+        "tsconfig.json",
+    ];
+    let source_time = sources.iter().filter_map(|s| newest(&ui.join(s))).max();
+    let built_time = newest(&ui.join("dist/index.html"));
+    if matches!((source_time, built_time), (Some(s), Some(b)) if b >= s) {
+        return;
+    }
+    let npm = |args: &[&str]| {
+        Command::new("npm")
+            .args(args)
+            .current_dir(ui)
+            .status()
+            .map(|s| s.success())
+    };
+    match npm(&["--version"]) {
+        Ok(true) => {}
+        _ => {
+            println!(
+                "cargo:warning=npm not found: using the existing web interface build (if any)"
+            );
+            return;
+        }
+    }
+    if !ui.join("node_modules").exists()
+        && npm(&["ci", "--no-audit", "--no-fund"]).ok() != Some(true)
+    {
+        panic!("npm ci failed in {}", ui.display());
+    }
+    if npm(&["run", "build"]).ok() != Some(true) {
+        panic!("npm run build failed in {}", ui.display());
+    }
 }

@@ -262,3 +262,43 @@ impl Driver {
 
 #[cfg(test)]
 mod tests;
+
+/// Limits a repeated warning to one log line per `interval_us`, counting the
+/// occurrences in between.
+#[derive(Debug, Default)]
+pub struct WarnLimiter {
+    last_us: Option<u64>,
+    suppressed: u32,
+}
+
+impl WarnLimiter {
+    /// Records one occurrence at `now_us`; returns `Some(n)` when it should
+    /// be logged now, `n` being the occurrences since the last log line
+    /// (this one included).
+    pub fn hit(&mut self, now_us: u64, interval_us: u64) -> Option<u32> {
+        self.suppressed += 1;
+        match self.last_us {
+            Some(last) if now_us.saturating_sub(last) < interval_us => None,
+            _ => {
+                self.last_us = Some(now_us);
+                Some(core::mem::take(&mut self.suppressed))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod limiter_tests {
+    use super::WarnLimiter;
+
+    #[test]
+    fn one_line_per_interval() {
+        let mut l = WarnLimiter::default();
+        assert_eq!(l.hit(0, 10), Some(1));
+        assert_eq!(l.hit(3, 10), None);
+        assert_eq!(l.hit(9, 10), None);
+        // the next line reports the two suppressed ones and this one
+        assert_eq!(l.hit(10, 10), Some(3));
+        assert_eq!(l.hit(25, 10), Some(1));
+    }
+}

@@ -1,0 +1,129 @@
+//! The serial console on the USB serial port (ESP32-C3's built-in USB):
+//! WiFi setup, web password, status, restart. Works from boot on, also while
+//! the setup access point is open. Line editing and commands:
+//! `openebus_device::console`.
+
+use core::sync::atomic::{AtomicU32, Ordering};
+
+use embassy_time::Instant;
+use embedded_io_async::Read;
+use esp_hal::Async;
+use esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx;
+use esp_println::print;
+use openebus_device::console::{Command, HELP, Input, LineEditor, parse};
+
+use crate::{auth, board, bus, config, wifi};
+
+const PROMPT: &str = "openebus> ";
+
+/// The station IP address once WiFi is connected (0 before), for `status`.
+pub static IP: AtomicU32 = AtomicU32::new(0);
+
+#[embassy_executor::task]
+pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) {
+    let mut editor = LineEditor::new();
+    let mut buf = [0u8; 32];
+    loop {
+        // the USB serial port cannot fail to read
+        let Ok(n) = rx.read(&mut buf).await;
+        for &byte in &buf[..n] {
+            match editor.push(byte) {
+                Input::None => {}
+                Input::Echo(text) => print!("{text}"),
+                Input::Line(line) => {
+                    print!("\r\n");
+                    execute(parse(&line)).await;
+                    print!("{PROMPT}");
+                }
+            }
+        }
+    }
+}
+
+async fn execute(command: Command) {
+    match command {
+        Command::Nothing => {}
+        Command::Help => print!("{HELP}"),
+        Command::Status => status(),
+        Command::Wifi { ssid, password } => match wifi::save(&ssid, &password).await {
+            Ok(()) => {
+                print!("saved; restarting to connect to {ssid:?}\r\n");
+                wifi::restart_after(300).await;
+            }
+            Err(e) => print!("error: {e}\r\n"),
+        },
+        Command::WifiForget => match wifi::forget().await {
+            Ok(()) => {
+                print!("forgotten; restarting into the setup access point\r\n");
+                wifi::restart_after(300).await;
+            }
+            Err(e) => print!("error: {e}\r\n"),
+        },
+        Command::Password(password) => match auth::set(Some(&password)).await {
+            Ok(()) => print!("web password set\r\n"),
+            Err(e) => print!("error: {e}\r\n"),
+        },
+        Command::PasswordClear => match auth::set(None).await {
+            Ok(()) => print!("web password removed: the web interface is open\r\n"),
+            Err(e) => print!("error: {e}\r\n"),
+        },
+        Command::Reboot => {
+            print!("restarting\r\n");
+            wifi::restart_after(300).await;
+        }
+        Command::Invalid(message) => print!("{message}\r\n"),
+    }
+}
+
+fn status() {
+    let uptime = Instant::now().as_secs();
+    let ip = IP.load(Ordering::Relaxed);
+    let (stats, _) = bus::stats();
+    let config = config::get();
+    print!(
+        "openebus-firmware {}\r\nboard:      {}\r\nuptime:     {}d {:02}:{:02}:{:02}\r\n",
+        crate::FULL_VERSION,
+        board::NAME,
+        uptime / 86400,
+        uptime / 3600 % 24,
+        uptime / 60 % 60,
+        uptime % 60
+    );
+    match (ip, wifi::ssid()) {
+        (0, Some(ssid)) => print!("wifi:       {ssid:?}, not connected\r\n"),
+        (0, None) => print!("wifi:       no network saved (setup access point)\r\n"),
+        (ip, ssid) => print!(
+            "wifi:       {:?}, ip {}\r\n",
+            ssid.unwrap_or_default(),
+            core::net::Ipv4Addr::from(ip)
+        ),
+    }
+    let (image, slot) = crate::image_and_slot_size();
+    let free = esp_alloc::HEAP.free();
+    print!(
+        "memory:     heap {} of {} KB used (RAM {} KB), firmware {} of {} KB\r\n",
+        esp_alloc::HEAP.used() / 1024,
+        (esp_alloc::HEAP.used() + free) / 1024,
+        crate::RAM_TOTAL / 1024,
+        image.map_or(0, |b| b.div_ceil(1024)),
+        slot.map_or(0, |b| b / 1024)
+    );
+    print!(
+        "password:   {}\r\naddress:    {:02x}, sending {}\r\neBUS:       {} bytes, {} telegrams, {} unanswered, {} failed\r\n",
+        if auth::password_set() {
+            "set"
+        } else {
+            "not set"
+        },
+        config.address.0,
+        if config.tx_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+        stats.bytes,
+        stats.decoded,
+        stats.unanswered,
+        stats.failed
+    );
+}

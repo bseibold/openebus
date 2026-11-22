@@ -34,8 +34,13 @@ use crate::{board, config};
 /// eBUS bit rate (§2).
 const BAUDRATE: u32 = 2400;
 
-/// Max simultaneous API clients.
-pub const MAX_CLIENTS: usize = 3;
+/// At most one receive error warning per this time (they are counted).
+const RX_ERROR_LOG_INTERVAL_US: u64 = 60_000_000;
+
+/// Simultaneous HTTP connections (= HTTP workers), each WebSocket API client
+/// included for as long as it is connected. Each costs about 6 KB of RAM
+/// (static) plus about 2 KB of heap while busy.
+pub const MAX_CLIENTS: usize = 8;
 
 /// A message for one API connection (`to`) or all of them.
 #[derive(Debug, Clone)]
@@ -257,6 +262,7 @@ pub async fn run(
     mut led_tx: Option<Output<'static>>,
 ) {
     let mut driver = Driver::new(config::get());
+    let mut rx_errors = openebus_device::driver::WarnLimiter::default();
     info!(
         "eBUS driver running (address {:02x})",
         driver.config().address.0
@@ -281,8 +287,14 @@ pub async fn run(
         .await
         {
             Either4::First(input) => {
-                if input == Input::RxError {
-                    warn!("eBUS receive error");
+                if input == Input::RxError
+                    && let Some(n) = rx_errors.hit(now_us(), RX_ERROR_LOG_INTERVAL_US)
+                {
+                    // without a bus (open input) this happens constantly
+                    match n {
+                        1 => warn!("eBUS receive error"),
+                        n => warn!("eBUS receive errors: {n} since the last report"),
+                    }
                 }
                 input
             }

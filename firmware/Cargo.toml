@@ -69,6 +69,7 @@ esp-storage = "0.10.0"
 embedded-storage = "0.3.2"
 openebus-api = { version = "0.1.0", path = "../openebus-api" }
 serde_json = { version = "1.0.154", default-features = false, features = ["alloc"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 edge-ws = { version = "0.8.0", features = ["io", "log"] }
 openebus-device = { version = "0.1.0", path = "../openebus-device" }
 
@@ -85,8 +86,15 @@ debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
 
+[build-dependencies]
+flate2 = "1.1"
+
 [patch.crates-io]
 # Local copy of esp-hal-wifimanager 0.6.7 with its unconditional
 # `#![feature(impl_trait_in_assoc_type)]` removed, so it builds on stable Rust.
 # Drop this once upstream makes the attribute conditional.
 esp-hal-wifimanager = { path = "patches/esp-hal-wifimanager" }
+# Local copy of esp-storage 0.10.0 that detects the flash size once: a later
+# detection (after flash reads) returns 0, which broke NVS and OTA. Drop this
+# once upstream caches the size.
+esp-storage = { path = "patches/esp-storage" }

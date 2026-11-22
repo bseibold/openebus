@@ -22,7 +22,9 @@ Open-source eBUS stack in Rust: firmware for ESP32-based eBUS adapters
 | `openebus/` | Host library: the `Adapter` interface (bus events, sending) that other adapter implementations can provide, `RawDecoder` for adapters that deliver raw bus bytes, and the async WebSocket client (tokio) as its implementation for openebus devices. | host |
 | `openebus-cli/` | Command line tool `openebus` (monitor / send / config). | host |
 | `firmware/` | Embassy application (esp-hal, esp-rtos): interrupts, UART/GPIO, network and flash glue around `openebus-device`; board support in `src/board/`. | the adapter |
+| `firmware-ui/` | The adapter's web interface: Svelte 5 + TypeScript + Vite. `firmware/build.rs` embeds its build (`dist/`) gzipped. | the browser |
 | `firmware/patches/esp-hal-wifimanager/` | Patched copy of [esp-hal-wifimanager](https://github.com/filipton/esp-hal-wifimanager) 0.6.7 (see below). | |
+| `firmware/patches/esp-storage/` | Patched copy of [esp-storage](https://github.com/esp-rs/esp-hal) 0.10.0 (see below). | |
 | `tools/ota-update.sh` | Build + upload a new firmware over WiFi. | host |
 
 The top-level cargo workspace contains the host-side crates (`cargo test` in the
@@ -38,6 +40,12 @@ Spec section numbers (§) in the code refer to the eBUS specification
 rustup target add riscv32imc-unknown-none-elf   # ESP32-C3
 cargo install espflash --locked
 ```
+
+For the web interface, Node.js (npm). The firmware build (`firmware/build.rs`)
+builds it: `npm ci` when `firmware-ui/node_modules` is missing, `npm run build`
+when a source is newer than `firmware-ui/dist`. Without npm (or with
+`OPENEBUS_SKIP_UI` set) the existing build is embedded; without any build, the
+firmware shows a note at `http://<adapter>/` instead of the interface.
 
 ## Getting started
 
@@ -60,16 +68,51 @@ password, and the adapter saves it, reboots, and joins your network.
 - If the saved network is unreachable at boot (e.g. router down), the access
   point comes up again and the adapter reboots after 10 minutes to retry.
 - The DHCP hostname is also `openebus-XXXXXX`; the IP is shown in your router.
+- Alternatively, use the serial console (below): `wifi <ssid> <password>`.
+
+### Serial console
+
+The USB serial port (any baud rate) takes commands, from boot on and also while
+the setup access point is open:
+
+| Command | Does |
+|---|---|
+| `status` | firmware, WiFi, password, bus counters |
+| `wifi <ssid> [password]` | save a network and restart (`"..."` for spaces) |
+| `wifi forget` | forget the network, restart into the setup access point |
+| `password <new password>` | set the web interface password |
+| `password clear` | remove it |
+| `reboot` | restart |
+
+The log is printed on the same port.
 
 ### 3. Remote use
 
 | What | How |
 |---|---|
+| Web interface | http://\<adapter\>/: status, bus monitor, settings (eBUS, WiFi, password), firmware update |
 | Telegrams | `cargo run -p openebus-cli -- <adapter> monitor` |
 | Log (debug) | `nc <adapter> 3333` |
-| Status | `curl http://<adapter>/` |
-| Update (browser) | http://\<adapter\>/update |
-| Update (CLI) | `tools/ota-update.sh <adapter>` |
+| Status | `curl http://<adapter>/status` (JSON: `/api/status`) |
+| Update (CLI) | `tools/ota-update.sh <adapter>` (with `OPENEBUS_PASSWORD` once a password is set) |
+
+### Password
+
+Without a password, anyone on the network can change settings and install
+firmware; the web interface says so. Set one in the web interface (Settings) or
+on the serial console. Then these need it:
+
+- web interface: settings, WiFi, password, firmware update, restart;
+- HTTP API: `POST /api/*` and `POST /update`, as HTTP Basic authentication
+  (any user name), e.g. `curl -u :<password>`;
+- WebSocket API: `send` and `set_config` need a `login` message first (or
+  Basic authentication on the upgrade request); the `hello` message says
+  `"login_required": true`. `openebus` (CLI) reads `OPENEBUS_PASSWORD`.
+
+Reading status and watching telegrams stays open. Only a salted, iterated
+SHA-256 hash is stored; a wrong password costs one second. The password travels
+in clear over plain HTTP: use it in your own network only. Forgot it? Use
+`password clear` on the serial console.
 
 Updates are written to the inactive app slot, CRC-verified, and only then
 activated. A new firmware confirms itself after running 60 s with WiFi up.
@@ -100,6 +143,8 @@ are defined in `openebus-api/src/lib.rs`.
 → {"type":"send","id":7,"dst":"08","pb":"07","sb":"04","data":""}
 ← {"type":"result","id":7,"ok":true,"response":"0a…"}
 ← {"type":"result","id":8,"ok":false,"error":"no_response"}
+→ {"type":"login","password":"…"}
+← {"type":"config",…}                      (or an error "unauthorized")
 → {"type":"set_config","tx_enabled":true}
 ← {"type":"config","address":"ff","tx_enabled":true,"lockout":3,"retries":3}
 ← {"type":"status","signal":true}
@@ -115,9 +160,11 @@ adapter itself also appear as `telegram` messages.
   latency and the transceiver; the status page shows the measured range. Tune
   `ARBITRATION_ADVANCE_US` in the board file if it is outside the window.
 
-- **No authentication**: anyone in your network can send on the bus (once
-  enabled), change settings, view the log and upload a firmware, and anyone near the adapter can use the setup access point while it
-  is open.
+- **Password over plain HTTP**: the password protects against changes by
+  others in your network, but it travels unencrypted. Without a password,
+  anyone in your network can send on the bus (once enabled), change settings
+  and upload a firmware. The log (port 3333) and the setup access point (while
+  it is open) are not protected.
 - **Rollback is unverified**: the new firmware is booted as "pending" and
   confirms itself, but whether a broken update is rolled back automatically
   depends on the bootloader being built with rollback support, which is not
@@ -127,6 +174,11 @@ adapter itself also appear as `telegram` messages.
   a nightly-only `#![feature(...)]` that it does not use on stable. The copy in
   `firmware/patches/` removes that one line (see `[patch.crates-io]` in
   `firmware/Cargo.toml`). Drop the patch once upstream fixes it.
+- **Patched dependency**: esp-storage 0.10.0 detects the flash size from the
+  chip ID each time a `FlashStorage` is created. On the ESP32-C3 that
+  detection returns 0 once flash has been read, after which every flash
+  access fails (seen as unavailable settings storage and failing updates). The
+  copy in `firmware/patches/esp-storage/` keeps the size detected first.
 
 ## Hardware abstraction
 

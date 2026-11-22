@@ -8,12 +8,16 @@ use critical_section::Mutex;
 use embedded_storage::{ReadStorage, Storage};
 use esp_storage::{FlashStorage, FlashStorageError};
 
+pub mod auth;
 pub mod board;
 pub mod bus;
 pub mod config;
+pub mod console;
 pub mod http;
 pub mod netlog;
 pub mod status_log;
+pub mod ui;
+pub mod wifi;
 pub mod ws;
 
 /// Crate version.
@@ -89,4 +93,45 @@ impl Storage for Flash {
     fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), Self::Error> {
         Self::with(|s| s.write(offset, bytes))
     }
+}
+
+/// RAM of the chip (ESP32-C3: 400 KB SRAM).
+pub const RAM_TOTAL: usize = 400 * 1024;
+
+static IMAGE_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SLOT_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Reads the size of the running firmware image and its app slot; call once
+/// at boot, after [`init_flash`].
+pub fn measure_image() {
+    use core::sync::atomic::Ordering;
+    use openebus_device::image::{PARTITION_TABLE, app_slots, image_size};
+
+    let mut flash = flash();
+    let mut table = [0u8; 32 * 16];
+    if ReadStorage::read(&mut flash, PARTITION_TABLE, &mut table).is_err() {
+        return;
+    }
+    let slots = app_slots(&table);
+    let booted = esp_hal_ota::Ota::new(crate::flash())
+        .ok()
+        .and_then(|ota| ota.booted_partition())
+        .unwrap_or(0);
+    let Some(&(offset, size)) = slots.get(booted) else {
+        return;
+    };
+    SLOT_SIZE.store(size, Ordering::Relaxed);
+    if let Some(image) = image_size(offset, |o, buf| ReadStorage::read(&mut flash, o, buf)) {
+        IMAGE_SIZE.store(image, Ordering::Relaxed);
+    }
+}
+
+/// Size of the running firmware image and of its app slot, if known.
+pub fn image_and_slot_size() -> (Option<u32>, Option<u32>) {
+    use core::sync::atomic::Ordering;
+    let known = |v: u32| (v != 0).then_some(v);
+    (
+        known(IMAGE_SIZE.load(Ordering::Relaxed)),
+        known(SLOT_SIZE.load(Ordering::Relaxed)),
+    )
 }

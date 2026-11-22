@@ -1,0 +1,87 @@
+<script lang="ts">
+  import Card from "../components/Card.svelte";
+  import { device } from "../lib/device.svelte";
+  import { bytes, uptime } from "../lib/format";
+  import { i18n, t } from "../lib/i18n.svelte";
+
+  const s = $derived(device.status);
+</script>
+
+{#if s}
+  <div class="grid">
+    <Card title={t("status.firmware")}>
+      <dl class="kv">
+        <dt>{t("status.version")}</dt>
+        <dd>{s.firmware.version}</dd>
+        <dt>{t("status.commit")}</dt>
+        <dd class="mono">{s.firmware.commit}</dd>
+        <dt>{t("status.build")}</dt>
+        <dd class="mono">{s.firmware.build}</dd>
+        <dt>{t("status.board")}</dt>
+        <dd>{s.board}</dd>
+        <dt>{t("status.uptime")}</dt>
+        <dd class="num">{uptime(s.uptime_secs, i18n.lang)}</dd>
+        <dt>{t("status.heap")}</dt>
+        <dd class="num">
+          {t("status.of", {
+            used: bytes(s.memory.heap_total - s.memory.heap_free, i18n.lang),
+            total: bytes(s.memory.heap_total, i18n.lang),
+          })}
+          <span class="muted">({t("status.ram", { total: bytes(s.memory.ram_total, i18n.lang) })})</span>
+        </dd>
+        <dt>{t("status.flash")}</dt>
+        <dd class="num">
+          {#if s.memory.image_size !== null && s.memory.slot_size !== null}
+            {t("status.of", {
+              used: bytes(s.memory.image_size, i18n.lang),
+              total: bytes(s.memory.slot_size, i18n.lang),
+            })}
+            ({Math.round((100 * s.memory.image_size) / s.memory.slot_size)} %)
+          {:else}–{/if}
+          <span class="muted">({t("status.flash_chip", { total: bytes(s.memory.flash_size, i18n.lang) })})</span>
+        </dd>
+      </dl>
+    </Card>
+    <Card title={t("status.wifi")}>
+      <dl class="kv">
+        <dt>{t("status.network")}</dt>
+        <dd>{s.wifi.ssid ?? "–"}</dd>
+        <dt>{t("status.ip")}</dt>
+        <dd class="mono">{s.wifi.ip}</dd>
+        <dt>{t("status.rssi")}</dt>
+        <dd class="num">{s.wifi.rssi === null ? "–" : `${s.wifi.rssi} dBm`}</dd>
+        <dt>{t("status.log")}</dt>
+        <dd class="mono">nc {s.wifi.ip} {s.log_port}</dd>
+      </dl>
+    </Card>
+    <Card title={t("status.ebus")}>
+      <dl class="kv">
+        <dt>{t("status.address")}</dt>
+        <dd class="mono">{s.config.address}</dd>
+        <dt>{t("status.sending")}</dt>
+        <dd>{t(s.config.tx_enabled ? "status.enabled" : "status.disabled")}</dd>
+        <dt>{t("status.bytes")}</dt>
+        <dd class="num">{s.bus.bytes}</dd>
+        <dt>{t("status.telegrams")}</dt>
+        <dd class="num">{s.bus.decoded}</dd>
+        <dt title={t("status.unanswered_hint")}>{t("status.unanswered")}</dt>
+        <dd class="num">{s.bus.unanswered}</dd>
+        <dt>{t("status.failed")}</dt>
+        <dd class="num">{s.bus.failed}</dd>
+        <dt>{t("status.rx_errors")}</dt>
+        <dd class="num">{s.bus.rx_errors}</dd>
+        <dt>{t("status.sent")}</dt>
+        <dd class="num">{s.bus.sent_ok} / {s.bus.sent_failed}</dd>
+        <dt>{t("status.arbitrations")}</dt>
+        <dd class="num">{s.bus.arbitrations} ({t("status.syn_missed")}: {s.bus.syn_missed})</dd>
+        <dt>{t("status.arbitration_delay")}</dt>
+        <dd class="num">
+          {s.bus.arbitration_delay_us ? `${s.bus.arbitration_delay_us[0]} … ${s.bus.arbitration_delay_us[1]} µs` : "–"}
+          <span class="muted"
+            >({t("status.target", { min: s.bus.arbitration_target_us[0], max: s.bus.arbitration_target_us[1] })})</span
+          >
+        </dd>
+      </dl>
+    </Card>
+  </div>
+{/if}

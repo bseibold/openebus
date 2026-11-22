@@ -9,16 +9,22 @@
 //! - [`http`]: request parsing, routing, WebSocket handshake
 //! - [`ota`]: firmware upload
 //! - [`config`]: settings storage
-//! - [`status`]: status page
+//! - [`status`]: status page and status JSON
+//! - [`auth`]: password hashing and checking
+//! - [`console`]: serial console
+//! - [`image`]: partition table and app image size
 
 #![no_std]
 
 extern crate alloc;
 
 pub mod api;
+pub mod auth;
 pub mod config;
+pub mod console;
 pub mod driver;
 pub mod http;
+pub mod image;
 pub mod ota;
 pub mod status;
 pub mod timing;

@@ -25,6 +25,7 @@ async fn fake_device() -> String {
             firmware: "test".into(),
             board: "fake".into(),
             config,
+            login_required: false,
         }))
         .await
         .unwrap();
@@ -67,6 +68,13 @@ async fn fake_device() -> String {
                     ]
                 }
                 ToDevice::GetConfig => vec![FromDevice::Config(config)],
+                ToDevice::Login { password } if password == "secret12" => {
+                    vec![FromDevice::Config(config)]
+                }
+                ToDevice::Login { .. } => vec![FromDevice::Error {
+                    error: ErrorCode::Unauthorized,
+                    message: "wrong password".into(),
+                }],
                 ToDevice::SetConfig(update) => match config.apply(&update) {
                     Ok(new) => {
                         config = new;
@@ -121,6 +129,17 @@ async fn hello_config_and_send() {
 
     let telegram = telegrams.recv().await.unwrap();
     assert_eq!(telegram.to_string(), "ff080704020102 / 020201");
+}
+
+#[tokio::test]
+async fn login() {
+    let client = Client::connect(&fake_device().await).await.unwrap();
+    assert!(!client.info().login_required);
+    assert!(matches!(
+        client.login("wrong").await,
+        Err(Error::Device(ErrorCode::Unauthorized))
+    ));
+    assert!(client.login("secret12").await.is_ok());
 }
 
 #[tokio::test]
@@ -188,6 +207,7 @@ async fn adapter_reports_telegrams_and_end() {
                 firmware: "test".into(),
                 board: "fake".into(),
                 config,
+                login_required: false,
             },
             FromDevice::Telegram(TelegramMsg {
                 ts: 1,

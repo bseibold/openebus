@@ -22,10 +22,23 @@ pub struct StatusInfo<'a> {
     pub ip: Ipv4Addr,
     pub rssi: Option<i8>,
     pub free_heap: usize,
+    /// Heap size (all regions).
+    pub heap_total: usize,
+    /// RAM of the chip.
+    pub ram_total: usize,
+    /// Size of the running firmware image and of its app slot.
+    pub image_size: Option<u32>,
+    pub slot_size: Option<u32>,
+    pub flash_size: usize,
     pub config: Config,
     pub bus: DriverStats,
     pub arbitration: ArbitrationStats,
     pub log_port: u16,
+}
+
+/// `812 KB`, or `-` if unknown.
+fn kb(bytes: Option<u32>) -> String {
+    bytes.map_or_else(|| String::from("-"), |b| format!("{} KB", b.div_ceil(1024)))
 }
 
 pub fn status_text(info: &StatusInfo<'_>) -> String {
@@ -51,7 +64,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          uptime:     {d}d {h:02}:{m:02}:{sec:02}\n\
          ip:         {ip}\n\
          rssi:       {rssi}\n\
-         free heap:  {heap} bytes\n\
+         heap:       {heap_used} of {heap_total} bytes used (RAM {ram_kb} KB)\n\
+         firmware:   {image} of {slot} (flash {flash_kb} KB)\n\
          \n\
          address:    {address:02x}\n\
          sending:    {tx}\n\
@@ -68,8 +82,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          arbitration delay:     {delay}\n\
          \n\
          api:    ws://{ip}/ws\n\
-         log:    nc {ip} {log_port}\n\
-         update: http://{ip}/update\n",
+         web:    http://{ip}/\n\
+         log:    nc {ip} {log_port}\n",
         version = info.version,
         commit = info.commit,
         build = info.build,
@@ -79,7 +93,12 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         m = uptime / 60 % 60,
         sec = uptime % 60,
         ip = info.ip,
-        heap = info.free_heap,
+        heap_used = info.heap_total.saturating_sub(info.free_heap),
+        heap_total = info.heap_total,
+        ram_kb = info.ram_total / 1024,
+        image = kb(info.image_size),
+        slot = kb(info.slot_size),
+        flash_kb = info.flash_size / 1024,
         address = config.address.0,
         tx = if config.tx_enabled {
             "enabled"
@@ -100,6 +119,115 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         log_port = info.log_port,
     );
     s
+}
+
+/// More for the status JSON (`GET /api/status`) than the text page shows.
+pub struct StatusExtra<'a> {
+    /// The saved WiFi network.
+    pub ssid: Option<&'a str>,
+    /// A web interface password is set.
+    pub password_set: bool,
+    /// A client sent a valid password (with this request).
+    pub authorized: bool,
+}
+
+#[derive(serde::Serialize)]
+struct Json<'a> {
+    firmware: JsonFirmware<'a>,
+    board: &'a str,
+    uptime_secs: u64,
+    wifi: JsonWifi<'a>,
+    memory: JsonMemory,
+    config: openebus_api::Config,
+    bus: JsonBus,
+    password_set: bool,
+    authorized: bool,
+    log_port: u16,
+}
+
+#[derive(serde::Serialize)]
+struct JsonMemory {
+    heap_free: usize,
+    heap_total: usize,
+    ram_total: usize,
+    image_size: Option<u32>,
+    slot_size: Option<u32>,
+    flash_size: usize,
+}
+
+#[derive(serde::Serialize)]
+struct JsonFirmware<'a> {
+    version: &'a str,
+    commit: &'a str,
+    build: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct JsonWifi<'a> {
+    ssid: Option<&'a str>,
+    ip: String,
+    rssi: Option<i8>,
+}
+
+#[derive(serde::Serialize)]
+struct JsonBus {
+    bytes: u32,
+    decoded: u32,
+    unanswered: u32,
+    failed: u32,
+    rx_errors: u32,
+    sent_ok: u32,
+    sent_failed: u32,
+    arbitrations: u32,
+    syn_missed: u32,
+    /// Measured arbitration delay range in µs, `null` before the first.
+    arbitration_delay_us: Option<(u32, u32)>,
+    arbitration_target_us: (u64, u64),
+}
+
+/// The status as JSON, for the web interface.
+pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
+    let bus = &info.bus;
+    let json = Json {
+        firmware: JsonFirmware {
+            version: info.version,
+            commit: info.commit,
+            build: info.build,
+        },
+        board: info.board,
+        uptime_secs: info.uptime_secs,
+        wifi: JsonWifi {
+            ssid: extra.ssid,
+            ip: format!("{}", info.ip),
+            rssi: info.rssi,
+        },
+        memory: JsonMemory {
+            heap_free: info.free_heap,
+            heap_total: info.heap_total,
+            ram_total: info.ram_total,
+            image_size: info.image_size,
+            slot_size: info.slot_size,
+            flash_size: info.flash_size,
+        },
+        config: info.config,
+        bus: JsonBus {
+            bytes: bus.bytes,
+            decoded: bus.decoded,
+            unanswered: bus.unanswered,
+            failed: bus.failed,
+            rx_errors: bus.rx_errors,
+            sent_ok: bus.sent_ok,
+            sent_failed: bus.sent_failed,
+            arbitrations: info.arbitration.attempts,
+            syn_missed: info.arbitration.missed,
+            arbitration_delay_us: info.arbitration.delay_range_us(),
+            arbitration_target_us: (T_ZMIN_US, T_ZMIN_US + T_VMAX_US),
+        },
+        password_set: extra.password_set,
+        authorized: extra.authorized,
+        log_port: info.log_port,
+    };
+    serde_json::to_string(&json).unwrap_or_default()
 }
 
 /// What the periodic status line in the log shows.
@@ -168,6 +296,11 @@ mod tests {
             ip: Ipv4Addr::new(192, 168, 1, 50),
             rssi: Some(-61),
             free_heap: 1234,
+            heap_total: 4000,
+            ram_total: 400 * 1024,
+            image_size: Some(831_000),
+            slot_size: Some(0x1f0000),
+            flash_size: 4 << 20,
             config: DEFAULT,
             bus: DriverStats {
                 decoded: 5,
@@ -183,6 +316,8 @@ mod tests {
             "build:      20261122-121530\n",
             "uptime:     1d 01:01:01\n",
             "rssi:       -61 dBm\n",
+            "heap:       2766 of 4000 bytes used (RAM 400 KB)\n",
+            "firmware:   812 KB of 1984 KB (flash 4096 KB)\n",
             "address:    ff\n",
             "sending:    disabled\n",
             "telegrams decoded:     5\n",
@@ -205,6 +340,11 @@ mod tests {
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
             free_heap: 0,
+            heap_total: 0,
+            ram_total: 0,
+            image_size: None,
+            slot_size: None,
+            flash_size: 0,
             config: DEFAULT,
             bus: DriverStats::default(),
             arbitration: ArbitrationStats::new(),
@@ -212,6 +352,7 @@ mod tests {
         };
         let text = status_text(&info);
         assert!(text.contains("rssi:       -\n"));
+        assert!(text.contains("firmware:   - of - (flash 0 KB)\n"), "{text}");
         assert!(text.contains("arbitration delay:     -\n"));
     }
 
@@ -240,5 +381,46 @@ mod tests {
         let text = status_line(&info, 60);
         assert!(text.contains("wifi not connected, "), "{text}");
         assert!(text.contains("eBUS no signal, "), "{text}");
+    }
+
+    #[test]
+    fn json() {
+        let info = StatusInfo {
+            version: "1.2.3",
+            commit: "abc",
+            build: "20261122-120000",
+            board: "b",
+            uptime_secs: 5,
+            ip: Ipv4Addr::new(10, 0, 2, 136),
+            rssi: Some(-50),
+            free_heap: 1000,
+            heap_total: 3000,
+            ram_total: 400 * 1024,
+            image_size: Some(1000),
+            slot_size: Some(2000),
+            flash_size: 4 << 20,
+            config: DEFAULT,
+            bus: DriverStats {
+                unanswered: 4,
+                ..Default::default()
+            },
+            arbitration: ArbitrationStats::new(),
+            log_port: 3333,
+        };
+        let extra = StatusExtra {
+            ssid: Some("home"),
+            password_set: true,
+            authorized: false,
+        };
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra)).unwrap();
+        assert_eq!(v["firmware"]["commit"], "abc");
+        assert_eq!(v["wifi"]["ssid"], "home");
+        assert_eq!(v["wifi"]["ip"], "10.0.2.136");
+        assert_eq!(v["config"]["address"], "ff");
+        assert_eq!(v["bus"]["unanswered"], 4);
+        assert_eq!(v["memory"]["heap_total"], 3000);
+        assert_eq!(v["memory"]["image_size"], 1000);
+        assert_eq!(v["bus"]["arbitration_delay_us"], serde_json::Value::Null);
+        assert_eq!(v["password_set"], true);
     }
 }

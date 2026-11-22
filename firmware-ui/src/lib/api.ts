@@ -1,0 +1,128 @@
+/** The adapter's HTTP API (see firmware/src/http.rs). */
+
+export interface Config {
+  /** Own master address, hex. */
+  address: string;
+  tx_enabled: boolean;
+  lockout: number;
+  retries: number;
+}
+
+export type ConfigUpdate = Partial<Config>;
+
+export interface Status {
+  firmware: { version: string; commit: string; build: string };
+  board: string;
+  uptime_secs: number;
+  wifi: { ssid: string | null; ip: string; rssi: number | null };
+  memory: {
+    heap_free: number;
+    heap_total: number;
+    ram_total: number;
+    image_size: number | null;
+    slot_size: number | null;
+    flash_size: number;
+  };
+  config: Config;
+  bus: {
+    bytes: number;
+    decoded: number;
+    unanswered: number;
+    failed: number;
+    rx_errors: number;
+    sent_ok: number;
+    sent_failed: number;
+    arbitrations: number;
+    syn_missed: number;
+    arbitration_delay_us: [number, number] | null;
+    arbitration_target_us: [number, number];
+  };
+  password_set: boolean;
+  /** The password sent with this request was right (or none is set). */
+  authorized: boolean;
+  log_port: number;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** `Authorization` header for a password (HTTP Basic, empty user name). */
+export function basicAuth(password: string): string {
+  const bytes = new TextEncoder().encode(`:${password}`);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return `Basic ${btoa(binary)}`;
+}
+
+async function request<T>(method: string, path: string, password: string | null, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (password !== null) headers.Authorization = basicAuth(password);
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await fetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  let json: unknown = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    /* not JSON */
+  }
+  if (!response.ok) {
+    const message =
+      json && typeof json === "object" && "error" in json ? String((json as { error: unknown }).error) : text;
+    throw new ApiError(response.status, message || response.statusText);
+  }
+  return json as T;
+}
+
+export const api = {
+  status: (password: string | null) => request<Status>("GET", "/api/status", password),
+  login: (password: string) => request<{ ok: boolean }>("POST", "/api/login", password),
+  setConfig: (password: string | null, update: ConfigUpdate) =>
+    request<Config>("POST", "/api/config", password, update),
+  setWifi: (password: string | null, ssid: string, wifiPassword: string) =>
+    request<unknown>("POST", "/api/wifi", password, { ssid, password: wifiPassword }),
+  forgetWifi: (password: string | null) => request<unknown>("POST", "/api/wifi/forget", password, {}),
+  setPassword: (password: string | null, newPassword: string | null) =>
+    request<unknown>("POST", "/api/password", password, { password: newPassword }),
+  reboot: (password: string | null) => request<unknown>("POST", "/api/reboot", password, {}),
+};
+
+/** The final line of the upload's streamed answer: `DONE:..` or `ERROR:..`. */
+export function uploadResult(text: string): { ok: boolean; message: string } {
+  const last = text.trim().split("\n").pop() ?? "";
+  if (last.startsWith("DONE:")) return { ok: true, message: last.slice(5) };
+  if (last.startsWith("ERROR:")) return { ok: false, message: last.slice(6) };
+  return { ok: false, message: last || "no answer" };
+}
+
+/** Uploads a firmware image (`POST /update`), reporting the bytes sent. */
+export function upload(
+  image: Uint8Array,
+  crc: number,
+  password: string | null,
+  onProgress: (sent: number, total: number) => void,
+): Promise<{ ok: boolean; message: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/update?size=${image.length}&crc=${crc}`);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (password !== null) xhr.setRequestHeader("Authorization", basicAuth(password));
+    xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total || image.length);
+    xhr.onload = () => {
+      if (xhr.status === 401) reject(new ApiError(401, "login required"));
+      else resolve(uploadResult(xhr.responseText));
+    };
+    xhr.onerror = () => reject(new ApiError(0, "connection lost"));
+    xhr.send(new Blob([image as BlobPart]));
+  });
+}

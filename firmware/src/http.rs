@@ -1,16 +1,23 @@
 //! HTTP server for normal operation (port 80):
 //!
-//! - `GET /`        status (text)
-//! - `GET /ws`      WebSocket API (see `openebus-api`)
-//! - `GET /update`  firmware upload page
-//! - `POST /update?size=<bytes>&crc=<zlib crc32>` firmware upload (OTA)
+//! - `GET /`, `GET /assets/..`  web interface (embedded, gzipped)
+//! - `GET /status`              status as text (for curl)
+//! - `GET /api/status`          status as JSON
+//! - `POST /api/login`          checks the password (HTTP Basic)
+//! - `POST /api/config`         eBUS settings (JSON as in the WebSocket API)
+//! - `POST /api/wifi`           `{"ssid", "password"}`, then restart
+//! - `POST /api/wifi/forget`    restart into the setup access point
+//! - `POST /api/password`       `{"password": ".." | null}`
+//! - `POST /api/reboot`
+//! - `POST /update?size=<bytes>&crc=<zlib crc32>`  firmware upload (OTA)
+//! - `GET /ws`                  WebSocket API (see `openebus-api`)
 //!
+//! Changes need the password (HTTP Basic, any user name) once one is set.
 //! Parsing, routing, upload and status logic: `openebus_device::{http, ota, status}`.
-//! The upload page and protocol are the ones of esp-hal-wifimanager's
-//! provisioning AP (MIT licensed), so the same page works in both modes.
 
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
@@ -19,18 +26,21 @@ use embedded_io_async::Write;
 use embedded_storage::ReadStorage;
 use esp_hal_wifimanager::WifiManager;
 use log::{info, warn};
-use openebus_device::http::{self, MAX_HEAD, Route, response_head};
+use openebus_api::ConfigUpdate;
+use openebus_device::http::{self, MAX_HEAD, Request, Route, response_head, response_head_with};
 use openebus_device::ota::{self, OtaOutcome, OtaParams, OtaSink};
-use openebus_device::status::{StatusInfo, status_text};
+use openebus_device::status::{StatusExtra, StatusInfo, status_json, status_text};
 
-use crate::{board, bus, config, netlog, ws};
-
-/// The upload page shipped with esp-hal-wifimanager.
-const UPDATE_PAGE: &str = include_str!("../patches/esp-hal-wifimanager/src/update.html");
+use crate::{auth, board, bus, config, netlog, ui, wifi, ws};
 
 /// Number of HTTP workers (each serves one connection at a time; a WebSocket
 /// client occupies one for as long as it is connected).
 pub const WORKERS: usize = bus::MAX_CLIENTS;
+
+/// Largest accepted JSON request body.
+const MAX_BODY: usize = 512;
+
+const JSON: &str = "application/json";
 
 /// Serves one HTTP connection at a time.
 #[embassy_executor::task(pool_size = WORKERS)]
@@ -74,9 +84,22 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         }
     };
 
-    match http::route(&request) {
-        Route::Status => {
-            let status = status(wifi);
+    let route = http::route(&request);
+    if route.needs_password() && !auth::check_header(request.authorization).await {
+        let _ = respond(
+            socket,
+            "401 Unauthorized",
+            JSON,
+            br#"{"error":"login required"}"#,
+        )
+        .await;
+        return;
+    }
+
+    match route {
+        Route::File(path) => file(socket, path).await,
+        Route::StatusText => {
+            let status = status_text(&status_info(wifi));
             let _ = respond(
                 socket,
                 "200 OK",
@@ -85,14 +108,89 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             )
             .await;
         }
-        Route::UpdatePage => {
-            let _ = respond(
-                socket,
-                "200 OK",
-                "text/html; charset=utf-8",
-                UPDATE_PAGE.as_bytes(),
-            )
-            .await;
+        Route::Status => {
+            let ssid = wifi::ssid();
+            let json = status_json(
+                &status_info(wifi),
+                &StatusExtra {
+                    ssid: ssid.as_deref(),
+                    password_set: auth::password_set(),
+                    authorized: auth::verify_header(request.authorization),
+                },
+            );
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::Login => {
+            if auth::check_header(request.authorization).await {
+                let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+            } else {
+                let _ = respond(
+                    socket,
+                    "401 Unauthorized",
+                    JSON,
+                    br#"{"error":"wrong password"}"#,
+                )
+                .await;
+            }
+        }
+        Route::Config => {
+            let Some(update) = json_body::<ConfigUpdate>(socket, &request).await else {
+                return;
+            };
+            match config::update(&update).await {
+                Ok(new) => {
+                    let json = serde_json::to_string(&new).unwrap_or_default();
+                    let _ = respond_json(socket, "200 OK", &json).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", &alloc::format!("{e}")).await,
+            }
+        }
+        Route::Wifi => {
+            #[derive(serde::Deserialize)]
+            struct Body {
+                ssid: String,
+                #[serde(default)]
+                password: String,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            match wifi::save(&body.ssid, &body.password).await {
+                Ok(()) => {
+                    let _ = respond_json(socket, "200 OK", r#"{"ok":true,"restart":true}"#).await;
+                    restart(socket).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", e).await,
+            }
+        }
+        Route::WifiForget => match wifi::forget().await {
+            Ok(()) => {
+                let _ = respond_json(socket, "200 OK", r#"{"ok":true,"restart":true}"#).await;
+                restart(socket).await;
+            }
+            Err(e) => error(socket, "500 Internal Server Error", e).await,
+        },
+        Route::Password => {
+            #[derive(serde::Deserialize)]
+            struct Body {
+                password: Option<String>,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            match auth::set(body.password.as_deref()).await {
+                Ok(()) => {
+                    let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+                }
+                Err(e @ auth::SetError::Invalid(_)) => {
+                    error(socket, "400 Bad Request", &alloc::format!("{e}")).await
+                }
+                Err(e) => error(socket, "500 Internal Server Error", &alloc::format!("{e}")).await,
+            }
+        }
+        Route::Reboot => {
+            let _ = respond_json(socket, "200 OK", r#"{"ok":true,"restart":true}"#).await;
+            restart(socket).await;
         }
         Route::Update => {
             let initial = request.body.to_vec();
@@ -100,8 +198,9 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         }
         Route::WebSocket(key) => {
             let key = String::from(key);
+            let authorized = auth::verify_header(request.authorization);
             drop(buf);
-            ws::session(socket, &key).await;
+            ws::session(socket, &key, authorized).await;
         }
         Route::UpgradeRequired => {
             let _ = respond(
@@ -118,6 +217,102 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
     }
 }
 
+/// A file of the web interface; paths without a file extension get the
+/// index page (the interface routes itself).
+async fn file(socket: &mut TcpSocket<'_>, path: &str) {
+    let path = if path.is_empty() { "index.html" } else { path };
+    let found = ui::file(path).or_else(|| {
+        let last = path.rsplit('/').next().unwrap_or(path);
+        (!last.contains('.'))
+            .then(|| ui::file("index.html"))
+            .flatten()
+    });
+    let Some(file) = found else {
+        let _ = respond(socket, "404 Not Found", "text/plain", b"Not Found\n").await;
+        return;
+    };
+    // hashed asset names never change; the index page must be fetched again
+    let cache = if path.starts_with("assets/") {
+        "Cache-Control: public, max-age=31536000, immutable\r\n"
+    } else {
+        "Cache-Control: no-cache\r\n"
+    };
+    let extra = alloc::format!(
+        "{cache}{}",
+        if file.gzip {
+            "Content-Encoding: gzip\r\n"
+        } else {
+            ""
+        }
+    );
+    let head = response_head_with("200 OK", file.content_type, file.data.len(), &extra);
+    if socket.write_all(head.as_bytes()).await.is_ok() {
+        let _ = socket.write_all(file.data).await;
+    }
+}
+
+/// Reads the request body (at most [`MAX_BODY`] bytes) and parses it as JSON;
+/// answers `400` itself and returns `None` if that fails.
+async fn json_body<T: serde::de::DeserializeOwned>(
+    socket: &mut TcpSocket<'_>,
+    request: &Request<'_>,
+) -> Option<T> {
+    let Some(body) = read_body(socket, request).await else {
+        error(socket, "400 Bad Request", "missing or too large body").await;
+        return None;
+    };
+    match serde_json::from_slice(&body) {
+        Ok(value) => Some(value),
+        Err(e) => {
+            error(
+                socket,
+                "400 Bad Request",
+                &alloc::format!("invalid JSON: {e}"),
+            )
+            .await;
+            None
+        }
+    }
+}
+
+async fn read_body(socket: &mut TcpSocket<'_>, request: &Request<'_>) -> Option<Vec<u8>> {
+    let len = request.content_length?;
+    if len > MAX_BODY || request.body.len() > len {
+        return None;
+    }
+    let mut body = Vec::with_capacity(len);
+    body.extend_from_slice(request.body);
+    let mut chunk = [0u8; 128];
+    while body.len() < len {
+        let want = (len - body.len()).min(chunk.len());
+        match socket.read(&mut chunk[..want]).await {
+            Ok(0) | Err(_) => return None,
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+        }
+    }
+    Some(body)
+}
+
+async fn error(socket: &mut TcpSocket<'_>, status: &str, message: &str) {
+    let json = serde_json::to_string(&serde_json::json!({ "error": message })).unwrap_or_default();
+    let _ = respond_json(socket, status, &json).await;
+}
+
+/// Finishes the answer, then restarts.
+async fn restart(socket: &mut TcpSocket<'_>) -> ! {
+    let _ = socket.flush().await;
+    socket.close();
+    wifi::restart_after(500).await
+}
+
+async fn respond_json(
+    socket: &mut TcpSocket<'_>,
+    status: &str,
+    json: &str,
+) -> Result<(), embassy_net::tcp::Error> {
+    respond(socket, status, JSON, json.as_bytes()).await
+}
+
 async fn respond(
     socket: &mut TcpSocket<'_>,
     status: &str,
@@ -130,9 +325,11 @@ async fn respond(
     socket.write_all(body).await
 }
 
-fn status(wifi: &WifiManager) -> String {
+fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
     let (bus, arbitration) = bus::stats();
-    status_text(&StatusInfo {
+    let (image_size, slot_size) = crate::image_and_slot_size();
+    let free_heap = esp_alloc::HEAP.free();
+    StatusInfo {
         version: crate::VERSION,
         commit: crate::COMMIT,
         build: crate::BUILD,
@@ -140,12 +337,17 @@ fn status(wifi: &WifiManager) -> String {
         uptime_secs: Instant::now().as_secs(),
         ip: wifi.ip(),
         rssi: wifi.rssi(),
-        free_heap: esp_alloc::HEAP.free(),
+        free_heap,
+        heap_total: esp_alloc::HEAP.used() + free_heap,
+        ram_total: crate::RAM_TOTAL,
+        image_size,
+        slot_size,
+        flash_size: ReadStorage::capacity(&crate::flash()),
         config: config::get(),
         bus,
         arbitration,
         log_port: netlog::PORT,
-    })
+    }
 }
 
 /// The inactive app slot, via esp-hal-ota.

@@ -17,6 +17,8 @@ pub struct Request<'a> {
     pub content_length: Option<usize>,
     /// `Sec-WebSocket-Key` of a WebSocket upgrade request (`Upgrade: websocket`).
     pub ws_key: Option<&'a str>,
+    /// Value of the `Authorization` header.
+    pub authorization: Option<&'a str>,
     pub body: &'a [u8],
 }
 
@@ -43,6 +45,7 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut content_length = None;
     let mut ws_key = None;
+    let mut authorization = None;
     let mut upgrade = false;
     for (name, value) in lines.filter_map(|l| l.split_once(':')) {
         let (name, value) = (name.trim(), value.trim());
@@ -50,6 +53,8 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
             content_length = value.parse().ok();
         } else if name.eq_ignore_ascii_case("sec-websocket-key") {
             ws_key = Some(value);
+        } else if name.eq_ignore_ascii_case("authorization") {
+            authorization = Some(value);
         } else if name.eq_ignore_ascii_case("upgrade") {
             upgrade = value.eq_ignore_ascii_case("websocket");
         }
@@ -60,6 +65,7 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
         query,
         content_length,
         ws_key: ws_key.filter(|_| upgrade),
+        authorization,
         body: &buf[head_end + 4..],
     })
 }
@@ -67,10 +73,24 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
 /// What to do with a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route<'a> {
-    /// `GET /`: status text.
+    /// `GET` of a file of the web interface (`/` is `index.html`).
+    File(&'a str),
+    /// `GET /status`: status as text (for curl).
+    StatusText,
+    /// `GET /api/status`: status as JSON.
     Status,
-    /// `GET /update`: upload page.
-    UpdatePage,
+    /// `POST /api/login`: checks the password (200 or 401).
+    Login,
+    /// `POST /api/config`: change eBUS settings (JSON as the WebSocket API's).
+    Config,
+    /// `POST /api/wifi`: `{"ssid": .., "password": ..}`, then restart.
+    Wifi,
+    /// `POST /api/wifi/forget`: restart into the setup access point.
+    WifiForget,
+    /// `POST /api/password`: `{"password": "..."}`, or `null` to remove it.
+    Password,
+    /// `POST /api/reboot`.
+    Reboot,
     /// `POST /update`: firmware upload.
     Update,
     /// `GET /ws` with upgrade: WebSocket API, with the client's key.
@@ -80,22 +100,56 @@ pub enum Route<'a> {
     NotFound,
 }
 
+impl Route<'_> {
+    /// Whether the route changes something and needs the password (if set).
+    pub fn needs_password(&self) -> bool {
+        matches!(
+            self,
+            Self::Config
+                | Self::Wifi
+                | Self::WifiForget
+                | Self::Password
+                | Self::Reboot
+                | Self::Update
+        )
+    }
+}
+
 pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
     match (request.method, request.path) {
-        ("GET", "/") => Route::Status,
-        ("GET", "/update") => Route::UpdatePage,
-        ("POST", "/update") => Route::Update,
         ("GET", "/ws") => request
             .ws_key
             .map_or(Route::UpgradeRequired, Route::WebSocket),
+        ("GET", "/status") => Route::StatusText,
+        ("GET", "/api/status") => Route::Status,
+        ("POST", "/api/login") => Route::Login,
+        ("POST", "/api/config") => Route::Config,
+        ("POST", "/api/wifi") => Route::Wifi,
+        ("POST", "/api/wifi/forget") => Route::WifiForget,
+        ("POST", "/api/password") => Route::Password,
+        ("POST", "/api/reboot") => Route::Reboot,
+        ("POST", "/update") => Route::Update,
+        ("GET", path) if !path.starts_with("/api/") => {
+            Route::File(path.strip_prefix('/').unwrap_or(path))
+        }
         _ => Route::NotFound,
     }
 }
 
 /// Head of a response with a known body length.
 pub fn response_head(status: &str, content_type: &str, content_length: usize) -> String {
+    response_head_with(status, content_type, content_length, "")
+}
+
+/// [`response_head`] with `extra` header lines (each ending in `\r\n`).
+pub fn response_head_with(
+    status: &str,
+    content_type: &str,
+    content_length: usize,
+    extra: &str,
+) -> String {
     format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {content_length}\r\n{extra}Connection: close\r\n\r\n"
     )
 }
 
@@ -137,7 +191,7 @@ mod tests {
         assert_eq!(req.query_param("other"), None);
         assert_eq!(req.content_length, None);
         assert!(req.body.is_empty());
-        assert_eq!(route(&req), Route::UpdatePage);
+        assert_eq!(route(&req), Route::File("update"));
     }
 
     #[test]
@@ -162,9 +216,29 @@ mod tests {
     #[test]
     fn routes() {
         let route_of = |head: &'static [u8]| route(&parse(head).unwrap());
-        assert_eq!(route_of(b"GET / HTTP/1.1\r\n\r\n"), Route::Status);
-        assert_eq!(route_of(b"GET /nope HTTP/1.1\r\n\r\n"), Route::NotFound);
+        assert_eq!(route_of(b"GET / HTTP/1.1\r\n\r\n"), Route::File(""));
+        assert_eq!(
+            route_of(b"GET /assets/index-1a2b.js HTTP/1.1\r\n\r\n"),
+            Route::File("assets/index-1a2b.js")
+        );
+        assert_eq!(route_of(b"GET /status HTTP/1.1\r\n\r\n"), Route::StatusText);
+        assert_eq!(route_of(b"GET /api/status HTTP/1.1\r\n\r\n"), Route::Status);
+        assert_eq!(route_of(b"GET /api/nope HTTP/1.1\r\n\r\n"), Route::NotFound);
         assert_eq!(route_of(b"POST / HTTP/1.1\r\n\r\n"), Route::NotFound);
+        assert_eq!(
+            route_of(b"POST /api/wifi/forget HTTP/1.1\r\n\r\n"),
+            Route::WifiForget
+        );
+        assert!(route_of(b"POST /update HTTP/1.1\r\n\r\n").needs_password());
+        assert!(!route_of(b"GET /api/status HTTP/1.1\r\n\r\n").needs_password());
+        assert!(!route_of(b"POST /api/login HTTP/1.1\r\n\r\n").needs_password());
+    }
+
+    #[test]
+    fn authorization_header() {
+        let req =
+            parse(b"POST /api/reboot HTTP/1.1\r\nAuthorization: Basic OmFiYw==\r\n\r\n").unwrap();
+        assert_eq!(req.authorization, Some("Basic OmFiYw=="));
     }
 
     #[test]
@@ -192,6 +266,10 @@ mod tests {
         assert_eq!(
             response_head("200 OK", "text/plain", 3),
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\nConnection: close\r\n\r\n"
+        );
+        assert_eq!(
+            response_head_with("200 OK", "text/css", 3, "Content-Encoding: gzip\r\n"),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nContent-Length: 3\r\nContent-Encoding: gzip\r\nConnection: close\r\n\r\n"
         );
     }
 }

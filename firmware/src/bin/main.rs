@@ -19,7 +19,9 @@ use esp_hal::gpio::{Output, OutputConfig};
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
 use log::{error, info, warn};
-use openebus_firmware::{board, bus, config, http, netlog, status_log, take_board};
+use openebus_firmware::{
+    auth, board, bus, config, console, http, netlog, status_log, take_board, wifi,
+};
 use static_cell::StaticCell;
 
 extern crate alloc;
@@ -51,6 +53,7 @@ async fn main(spawner: Spawner) -> ! {
 
     let board = take_board!(peripherals);
     let flash_size = openebus_firmware::init_flash();
+    openebus_firmware::measure_image();
     info!(
         "openebus-firmware {} on {}, flash {} KB",
         openebus_firmware::FULL_VERSION,
@@ -68,6 +71,15 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
     config::load(nvs).await;
+    auth::load().await;
+    wifi::load().await;
+
+    // serial console on the USB serial port (WiFi setup, password)
+    let (usb_rx, _usb_tx) =
+        esp_hal::usb::usb_serial_jtag::UsbSerialJtag::new(peripherals.USB_DEVICE)
+            .into_async()
+            .split();
+    spawner.spawn(console::run(usb_rx).expect("spawn console"));
 
     // --- eBUS (started first: keeps listening while WiFi is being set up) ---
 
@@ -128,6 +140,7 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
     info!("WiFi connected, ip {}", wifi.ip());
+    console::IP.store(u32::from(wifi.ip()), core::sync::atomic::Ordering::Relaxed);
 
     let stack = wifi.stack();
     spawner.spawn(netlog::server(stack).expect("spawn log server"));

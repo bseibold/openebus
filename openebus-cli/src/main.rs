@@ -100,6 +100,22 @@ async fn main() -> Result<()> {
         .with_context(|| format!("connecting to {url}"))?;
     let info = client.info();
     eprintln!("connected: {} (firmware {})", info.board, info.firmware);
+    // sending and changing settings need the device password, if one is set
+    let writes = match &cli.command {
+        Command::Monitor => false,
+        Command::Send { .. } => true,
+        Command::Config {
+            tx,
+            address,
+            lockout,
+            retries,
+        } => tx.is_some() || address.is_some() || lockout.is_some() || retries.is_some(),
+    };
+    if writes && info.login_required {
+        let password = std::env::var("OPENEBUS_PASSWORD")
+            .context("the device needs a password: set OPENEBUS_PASSWORD")?;
+        client.login(&password).await.context("login")?;
+    }
 
     match cli.command {
         Command::Monitor => {
