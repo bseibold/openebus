@@ -180,7 +180,14 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
     let mut sink = match esp_hal_ota::Ota::new(crate::flash()) {
         Ok(ota) => FlashSink(ota),
         Err(e) => {
-            warn!("OTA init failed: {e:?}");
+            // esp-hal-ota hides the cause; read the partition table directly
+            let mut flash = crate::flash();
+            let mut head = [0u8; 4];
+            let read = flash.read(0x8000, &mut head);
+            warn!(
+                "OTA init failed: {e:?} (flash size {} bytes, partition table at 0x8000: {read:?} {head:02x?})",
+                flash.capacity()
+            );
             let _ = respond(
                 socket,
                 "500 Internal Server Error",

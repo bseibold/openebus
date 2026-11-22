@@ -92,6 +92,52 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
     s
 }
 
+/// What the periodic status line in the log shows.
+pub struct StatusLine {
+    pub uptime_secs: u64,
+    /// `None` while WiFi is not connected (e.g. during setup).
+    pub ip: Option<Ipv4Addr>,
+    pub rssi: Option<i8>,
+    pub free_heap: usize,
+    pub bus: DriverStats,
+    /// eBUS bytes received since the previous line; 0 means no bus signal.
+    pub new_bytes: u32,
+}
+
+/// One line for the log, e.g.
+/// `status: up 0d 01:02:03, wifi 10.0.2.136 -61 dBm, heap 23456 B, eBUS 1520 bytes/min,
+/// 84 telegrams, 0 failed, 0 rx errors, sent 0 ok / 0 failed`.
+pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
+    let uptime = info.uptime_secs;
+    let wifi = match (info.ip, info.rssi) {
+        (Some(ip), Some(rssi)) => format!("wifi {ip} {rssi} dBm"),
+        (Some(ip), None) => format!("wifi {ip}"),
+        (None, _) => String::from("wifi not connected"),
+    };
+    let signal = if info.new_bytes == 0 {
+        String::from("eBUS no signal")
+    } else {
+        let per_min = u64::from(info.new_bytes) * 60 / interval_secs.max(1);
+        format!("eBUS {per_min} bytes/min")
+    };
+    let bus = &info.bus;
+    format!(
+        "status: up {d}d {h:02}:{m:02}:{sec:02}, {wifi}, heap {heap} B, {signal}, \
+         {decoded} telegrams, {failed} failed, {rx_errors} rx errors, \
+         sent {sent_ok} ok / {sent_failed} failed",
+        d = uptime / 86400,
+        h = uptime / 3600 % 24,
+        m = uptime / 60 % 60,
+        sec = uptime % 60,
+        heap = info.free_heap,
+        decoded = bus.decoded,
+        failed = bus.failed,
+        rx_errors = bus.rx_errors,
+        sent_ok = bus.sent_ok,
+        sent_failed = bus.sent_failed,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,5 +196,31 @@ mod tests {
         let text = status_text(&info);
         assert!(text.contains("rssi:       -\n"));
         assert!(text.contains("arbitration delay:     -\n"));
+    }
+
+    #[test]
+    fn line() {
+        let mut info = StatusLine {
+            uptime_secs: 3723,
+            ip: Some(Ipv4Addr::new(10, 0, 2, 136)),
+            rssi: Some(-61),
+            free_heap: 23456,
+            bus: DriverStats {
+                bytes: 5000,
+                decoded: 84,
+                ..Default::default()
+            },
+            new_bytes: 1520,
+        };
+        assert_eq!(
+            status_line(&info, 60),
+            "status: up 0d 01:02:03, wifi 10.0.2.136 -61 dBm, heap 23456 B, \
+             eBUS 1520 bytes/min, 84 telegrams, 0 failed, 0 rx errors, sent 0 ok / 0 failed"
+        );
+        info.ip = None;
+        info.new_bytes = 0;
+        let text = status_line(&info, 60);
+        assert!(text.contains("wifi not connected, "), "{text}");
+        assert!(text.contains("eBUS no signal, "), "{text}");
     }
 }

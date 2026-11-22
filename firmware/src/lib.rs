@@ -7,6 +7,7 @@ pub mod bus;
 pub mod config;
 pub mod http;
 pub mod netlog;
+pub mod status_log;
 pub mod ws;
 
 /// Flash access for OTA updates.
