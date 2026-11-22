@@ -648,8 +648,57 @@ fn standard_identification() {
             response: Some(&response),
         })
         .unwrap();
-    let get = |n: &str| d.readings.iter().find(|r| r.name == n).unwrap().value.clone();
+    let get = |n: &str| {
+        d.readings
+            .iter()
+            .find(|r| r.name == n)
+            .unwrap()
+            .value
+            .clone()
+    };
     assert_eq!(get("manufacturer"), Value::Number(25.0));
     assert_eq!(get("sw_version"), Value::Number(2.0));
     assert_eq!(get("sw_revision"), Value::Number(4.0));
+}
+
+#[test]
+fn texts_in_languages() {
+    let defs = Definitions::from_toml(
+        r#"
+[[category]]
+name = "op"
+title = { en = "Operation", de = "Betrieb" }
+[[category]]
+name = "plain"
+title = "Plain"
+
+[[registers]]
+name = "params"
+pb = 0x50
+sb = 0x22
+prefix = "cc"
+key = "u16"
+category = "op"
+entries = [{ key = 12391, name = "mode", text = { en = "Mode", de = "Betriebsart" }, values = { 10 = { en = "heating", de = "Heizen" }, 15 = "standby" } }]
+"#,
+    )
+    .unwrap();
+    let c = &defs.categories()[0];
+    assert_eq!(
+        (c.title.as_str(), c.titles["de"].as_str()),
+        ("Operation", "Betrieb")
+    );
+    assert_eq!(defs.categories()[1].titles.get("de"), None);
+    let r = &decode(&defs, "3008502203cc6730 / 020a00").unwrap().readings[0];
+    assert_eq!(r.label.as_deref(), Some("heating"));
+    assert_eq!(r.label_texts.as_ref().unwrap()["de"], "Heizen");
+    assert_eq!(r.text.as_ref().unwrap()["de"], "Betriebsart");
+    let r = &decode(&defs, "3008502203cc6730 / 020f00").unwrap().readings[0];
+    assert_eq!(r.label.as_deref(), Some("standby"));
+    assert_eq!(r.label_texts.as_ref().unwrap().get("de"), None);
+    // English is required
+    let err = Definitions::from_toml("[[category]]\nname = \"x\"\ntitle = { de = \"X\" }")
+        .unwrap_err()
+        .0;
+    assert!(err.contains("default language"), "{err}");
 }

@@ -65,8 +65,13 @@
 //!
 //! Numeric values can carry labels, e.g. `values = { 0 = "off", 1 = "on" }`;
 //! the label of the raw value (before `factor`) is given with the reading.
-//! `text = { en = "...", de = "..." }` describes a value in other words or
-//! languages (documentation only).
+//! `text = { en = "...", de = "..." }` describes a value in words.
+//!
+//! Texts shown to people (`text`, labels, category `title`) are either a
+//! string (English) or a table by language, e.g.
+//! `values = { 0 = { en = "off", de = "aus" } }`. English is the default:
+//! `Reading::label` and `Category::title` are English, the other languages
+//! come with [`Texts`].
 //!
 //! ## Device library
 //!
@@ -105,6 +110,7 @@ mod types;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use ebus_protocol::symbols::{BROADCAST, is_master};
 use serde::Deserialize;
@@ -128,14 +134,24 @@ impl Frame<'_> {
     }
 }
 
+/// A text in several languages, by language code (`en`, `de`, ...).
+pub type Texts = BTreeMap<String, String>;
+
+/// Language of the plain texts (`Reading::label`, `Category::title`).
+pub const DEFAULT_LANGUAGE: &str = "en";
+
 /// One decoded value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
     pub name: String,
     pub value: Value,
     pub unit: Option<String>,
-    /// Label of the value (`values` in the definition), if any.
+    /// Label of the value (`values` in the definition), if any; English.
     pub label: Option<String>,
+    /// The label in all languages given.
+    pub label_texts: Option<Arc<Texts>>,
+    /// Description of the value (`text`) in all languages given.
+    pub text: Option<Arc<Texts>>,
     /// Display category (see [`Definitions::categories`]).
     pub category: Option<String>,
 }
@@ -145,8 +161,10 @@ pub struct Reading {
 pub struct Category {
     /// Identifier used by `category = "..."`.
     pub name: String,
-    /// Display title; default: the name.
+    /// Display title, English; default: the name.
     pub title: String,
+    /// The title in all languages given.
+    pub titles: Texts,
     /// Shown collapsed by default (e.g. unknown values).
     pub collapsed: bool,
 }
@@ -222,11 +240,31 @@ enum DeviceRef {
 #[serde(deny_unknown_fields)]
 struct CategoryDef {
     name: String,
-    title: Option<String>,
+    title: Option<Text>,
     collapsed: Option<bool>,
 }
 
-type Labels = BTreeMap<String, String>;
+/// A text as written in a file: English only, or by language.
+#[derive(Deserialize, Clone, Debug)]
+#[serde(untagged)]
+enum Text {
+    Plain(String),
+    Languages(Texts),
+}
+
+impl Text {
+    fn into_texts(self) -> Result<Texts, String> {
+        match self {
+            Text::Plain(s) => Ok(Texts::from([(DEFAULT_LANGUAGE.to_string(), s)])),
+            Text::Languages(t) if t.contains_key(DEFAULT_LANGUAGE) => Ok(t),
+            Text::Languages(t) => Err(format!(
+                "text {t:?} lacks the default language {DEFAULT_LANGUAGE}"
+            )),
+        }
+    }
+}
+
+type Labels = BTreeMap<String, Text>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -273,9 +311,8 @@ struct FieldDef {
     invalid: Option<u32>,
     category: Option<String>,
     values: Option<Labels>,
-    /// Descriptions by language (`en`, `de`, ...); documentation only.
-    #[allow(dead_code)]
-    text: Option<BTreeMap<String, String>>,
+    /// Description, by language (`en`, `de`, ...).
+    text: Option<Text>,
 }
 
 /// Options shared by message fields and register values.
@@ -288,6 +325,7 @@ struct FieldOpts {
     invalid: Option<u32>,
     category: Option<String>,
     labels: Option<Labels>,
+    text: Option<Text>,
 }
 
 #[derive(Deserialize)]
@@ -393,9 +431,8 @@ struct RegisterDef {
     bit: Option<u8>,
     category: Option<String>,
     values: Option<Labels>,
-    /// Descriptions by language (`en`, `de`, ...); documentation only.
-    #[allow(dead_code)]
-    text: Option<BTreeMap<String, String>>,
+    /// Description, by language (`en`, `de`, ...).
+    text: Option<Text>,
 }
 
 // ---------------------------------------------------------------- compiled form
@@ -413,7 +450,8 @@ struct Field {
     invalid: Option<u32>,
     category: Option<String>,
     /// Labels by raw value.
-    labels: Vec<(f64, String)>,
+    labels: Vec<(f64, Arc<Texts>)>,
+    text: Option<Arc<Texts>>,
 }
 
 impl Field {
@@ -451,8 +489,17 @@ impl Field {
             let raw: i64 = raw
                 .parse()
                 .map_err(|_| format!("{name}: values: {raw:?} is not an integer"))?;
-            labels.push((raw as f64, label));
+            let label = label
+                .into_texts()
+                .map_err(|e| format!("{name}: values: {raw}: {e}"))?;
+            labels.push((raw as f64, Arc::new(label)));
         }
+        let text = match opts.text {
+            Some(t) => Some(Arc::new(
+                t.into_texts().map_err(|e| format!("{name}: {e}"))?,
+            )),
+            None => None,
+        };
         Ok(Self {
             name,
             kind,
@@ -465,6 +512,7 @@ impl Field {
             invalid: opts.invalid,
             category: opts.category,
             labels,
+            text,
         })
     }
 
@@ -480,7 +528,7 @@ impl Field {
             return None;
         }
         let value = self.kind.decode(bytes, self.bit)?;
-        let label = match &value {
+        let label_texts = match &value {
             Value::Number(n) => self
                 .labels
                 .iter()
@@ -496,7 +544,11 @@ impl Field {
             name: self.name.clone(),
             value,
             unit: self.unit.clone(),
-            label,
+            label: label_texts
+                .as_ref()
+                .and_then(|l| l.get(DEFAULT_LANGUAGE).cloned()),
+            label_texts,
+            text: self.text.clone(),
             category: self.category.clone(),
         })
     }
@@ -775,10 +827,17 @@ impl Definitions {
                         format!("category {} defined twice", c.name),
                     ));
                 }
+                let titles = match &c.title {
+                    Some(t) => Some(t.clone().into_texts().map_err(|e| {
+                        in_file(&source.origin, format!("category {}: {e}", c.name))
+                    })?),
+                    None => None,
+                };
                 match categories.iter_mut().find(|x| x.name == c.name) {
                     Some(x) => {
-                        if let Some(t) = &c.title {
-                            x.title = t.clone();
+                        if let Some(t) = titles {
+                            x.title = t[DEFAULT_LANGUAGE].clone();
+                            x.titles = t;
                         }
                         if let Some(b) = c.collapsed {
                             x.collapsed = b;
@@ -786,7 +845,12 @@ impl Definitions {
                     }
                     None => categories.push(Category {
                         name: c.name.clone(),
-                        title: c.title.clone().unwrap_or_else(|| c.name.clone()),
+                        title: titles
+                            .as_ref()
+                            .map_or_else(|| c.name.clone(), |t| t[DEFAULT_LANGUAGE].clone()),
+                        titles: titles.unwrap_or_else(|| {
+                            Texts::from([(DEFAULT_LANGUAGE.to_string(), c.name.clone())])
+                        }),
                         collapsed: c.collapsed.unwrap_or(false),
                     }),
                 }
@@ -820,6 +884,7 @@ impl Definitions {
                         invalid: f.invalid,
                         category: check(&f.category.or_else(|| m.category.clone())).map_err(ctx)?,
                         labels: f.values,
+                        text: f.text,
                     };
                     fields.push(Field::new(f.name, f.kind, f.at, f.part, opts).map_err(ctx)?);
                 }
@@ -861,6 +926,7 @@ impl Definitions {
                         category: check(&e.category.clone().or_else(|| r.category.clone()))
                             .map_err(ctx)?,
                         labels: e.values.clone(),
+                        text: e.text.clone(),
                         ..FieldOpts::default()
                     };
                     let field = Field::new(

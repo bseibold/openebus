@@ -23,7 +23,7 @@ commands = [
 value = { type = "i16", invalid = 0x8000 }
 entries = [
   # confirmed on a real installation ("display": seen on the controller display)
-  { key = 2603, name = "flow_temp", factor = 0.1, unit = "°C", category = "heating_circuit" },  # display
+  { key = 2603, name = "flow_temp", factor = 0.1, unit = "°C", category = "heating_circuit", text = { en = "Flow temperature", de = "Vorlauftemperatur" } },  # display
   # imported from Wolf's list, not verified
   { key = 3, name = "set_dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "Set DHW temperature", de = "Warmwassersolltemperatur" } },
   { key = 4, name = "mixer_set_temperature", factor = 0.1, unit = "°C", category = "heating_circuit", text = { en = "Mixer set temperature", de = "Mischersolltemperatur" } },
@@ -31,7 +31,7 @@ entries = [
   { key = 36, name = "charging_pump_blocking", type = "u16", category = "settings", text = { en = "Charging pump blocking", de = "Ladepumpensperre" } },
   { key = 40, name = "maximum_limit_mixer_circuit_tv_max", factor = 0.1, unit = "°C", category = "settings", text = { en = "Maximum limit, mixer circuit TV-max", de = "Maximalbegrenzung Mischerkreis TV-max" } },
   { key = 45, name = "boiler_excess_temperature_during_buffer_cylinder_charging", factor = 0.1, unit = "K", category = "settings", text = { en = "Boiler excess temperature during buffer cylinder charging", de = "Kesselübertemperatur bei Speicherladung" } },
-  { key = 82, name = "output_mixer_pump", type = "u16", category = "heating_circuit", text = { en = "Output MKP", de = "Ausgang MKP" }, values = { "0" = "OFF", "1" = "ON" } },  # also: mixer_circuit_pump
+  { key = 82, name = "output_mixer_pump", type = "u16", category = "heating_circuit", text = { en = "Output MKP", de = "Ausgang MKP" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },  # also: mixer_circuit_pump
   { key = 86, name = "mixer_motor_open", type = "u16", category = "heating_circuit", text = { en = "Mixer motor open", de = "Mischermotor auf" } },
   { key = 87, name = "mixer_motor_close", type = "u16", category = "heating_circuit", text = { en = "Mixer motor close", de = "Mischermotor zu" } },
   { key = 101, name = "mixer_circuit_operating_status", type = "u16", category = "heating_circuit", text = { en = "Mixer circuit operating status", de = "Betriebsstatus Mischerkreis" } },  # also: operating_status_output_a1
@@ -50,12 +50,12 @@ entries = [
   { key = 711, name = "constant_temperature", factor = 0.1, unit = "°C", category = "settings", text = { en = "Constant temperature", de = "Konstanttemperatur" } },
   { key = 839, name = "burner_blocked_in_return_temperature_raising", type = "u16", unit = "s", category = "settings", text = { en = "Burner blocked in return temperature raising", de = "Sperrung Brenner bei Rücklaufanhebung" } },
   { key = 2593, name = "configuration", type = "u16", category = "settings", text = { en = "Configuration", de = "Konfiguration" } },
-  { key = 2601, name = "input_e1", type = "u16", category = "heating_circuit", text = { en = "Input E1", de = "Eingang E1" }, values = { "64936" = "Open", "65036" = "Closed" } },  # also: analogue_input_e1_digital
+  { key = 2601, name = "input_e1", type = "u16", category = "heating_circuit", text = { en = "Input E1", de = "Eingang E1" }, values = { "64936" = { en = "Open", de = "offen" }, "65036" = { en = "Closed", de = "geschlossen" } } },  # also: analogue_input_e1_digital
   { key = 2601, name = "dhw_temperature", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "DHW temperature", de = "Warmwassertemperatur" } },  # also: analogue_input_e1
   { key = 2602, name = "analogue_input_e2", factor = 0.1, unit = "°C", category = "heating_circuit", text = { en = "Analogue input E2", de = "Analogeingang E2" } },
-  { key = 2701, name = "output_a1", type = "u16", category = "heating_circuit", text = { en = "Output A1", de = "Ausgang A1" }, values = { "0" = "OFF", "1" = "ON" } },  # also: cylinder_charging_pump, charging_pump, heating_circuit_pump
+  { key = 2701, name = "output_a1", type = "u16", category = "heating_circuit", text = { en = "Output A1", de = "Ausgang A1" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },  # also: cylinder_charging_pump, charging_pump, heating_circuit_pump
   { key = 20035, name = "frost_protection_lh_circuit_external_heat_demand", factor = 0.1, unit = "°C", category = "settings", text = { en = "Frost protection LH circuit, external heat demand", de = "Frostschutz LH-Kreis, ext. Wärmeanforderung" } },
-  { key = 65019, name = "ebus_feed", type = "u16", category = "heating_circuit", text = { en = "eBUS feed", de = "eBus Einspeisung" }, values = { "0" = "OFF", "1" = "ON", "2" = "Auto" } },
+  { key = 65019, name = "ebus_feed", type = "u16", category = "heating_circuit", text = { en = "eBUS feed", de = "eBus Einspeisung" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" }, "2" = "Auto" } },
 ]
 
 # 70 -> 51, 50 14: target to the mixer module, which answers with its state
@@ -65,7 +65,7 @@ name = "circuit_5014"
 pb = 0x50
 sb = 0x14
 fields = [
-  { name = "target_flow_temp", at = 2, type = "u8", unit = "°C", category = "heating_circuit" },
-  { name = "flow_temp_5014", part = "response", at = 2, type = "data2b", unit = "°C", category = "heating_circuit" },
-  { name = "pump", part = "response", at = 1, type = "bit", bit = 0, category = "heating_circuit" },  # guess: mixer pump; other bits of this byte unknown
+  { name = "target_flow_temp", at = 2, type = "u8", unit = "°C", category = "heating_circuit", text = { en = "Target flow temperature", de = "Vorlauf-Solltemperatur" } },
+  { name = "flow_temp_5014", part = "response", at = 2, type = "data2b", unit = "°C", category = "heating_circuit", text = { en = "Flow temperature (50 14)", de = "Vorlauftemperatur (50 14)" } },
+  { name = "pump", part = "response", at = 1, type = "bit", bit = 0, category = "heating_circuit", text = { en = "Mixer circuit pump", de = "Mischerkreispumpe" } },  # guess: mixer pump; other bits of this byte unknown
 ]

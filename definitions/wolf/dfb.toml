@@ -23,10 +23,10 @@ commands = [
 ]
 value = { type = "i16", invalid = 0x8000 }
 entries = [
-  { key = 5266, name = "controller_type", type = "u16", category = "operation", text = { en = "controller type", de = "Reglertyp" }, values = { "0" = "Notbetrieb", "1" = "Witterungsgeführt", "2" = "Pure room controller", "3" = "Witterungsgeführt mit Raumeinfluss", "4" = "Erweiterter Raumeinfuss" } },
-  { key = 9024, name = "current_circuit_type", type = "u16", category = "operation", text = { en = "Current circuit type", de = "aktuelle Kreisart" }, values = { "0" = "Heating circuit", "1" = "Heating circuit + cooling circuit", "2" = "Cooling circuit" } },
+  { key = 5266, name = "controller_type", type = "u16", category = "operation", text = { en = "controller type", de = "Reglertyp" }, values = { "0" = "Notbetrieb", "1" = "Witterungsgeführt", "2" = { en = "Pure room controller", de = "Reiner Raumregler" }, "3" = "Witterungsgeführt mit Raumeinfluss", "4" = "Erweiterter Raumeinfuss" } },
+  { key = 9024, name = "current_circuit_type", type = "u16", category = "operation", text = { en = "Current circuit type", de = "aktuelle Kreisart" }, values = { "0" = { en = "Heating circuit", de = "Heizkreis" }, "1" = { en = "Heating circuit + cooling circuit", de = "Heizkreis + Kühlkreis" }, "2" = { en = "Cooling circuit", de = "Kühlkreis" } } },
   { key = 9029, name = "dfb0", type = "u16", category = "operation", text = { en = "DFB0", de = "DFB0" } },
-  { key = 9030, name = "program_selection_remote_control", type = "u16", category = "settings", text = { en = "Program selection, remote control", de = "Programmwahl Fernbedienung" }, values = { "0" = "Standby", "1" = "Auto", "2" = "Summer" } },
+  { key = 9030, name = "program_selection_remote_control", type = "u16", category = "settings", text = { en = "Program selection, remote control", de = "Programmwahl Fernbedienung" }, values = { "0" = "Standby", "1" = "Auto", "2" = { en = "Summer", de = "Sommer" } } },
   { key = 10109, name = "day_temperature_heating_remote_control", factor = 0.1, unit = "°C", category = "settings", text = { en = "Day temperature, heating, remote control", de = "Tagtemperatur Heizen Fernbedienung" } },
   { key = 10164, name = "room_temperature", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Room temperature", de = "Raumtemperatur" } },  # also: room_temperature_remote_control, room_temperature_remote_control_0, room_temperature_remote_control
   { key = 10165, name = "set_value_correction_remote_control", factor = 0.1, category = "settings", text = { en = "Set value correction, remote control", de = "Sollwertkorrektur Fernbedienung" } },

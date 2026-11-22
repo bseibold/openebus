@@ -3,52 +3,52 @@
 
 [[category]]
 name = "outside"
-title = "Outside"
+title = { en = "Outside", de = "Außen" }
 [[category]]
 name = "water_side"
-title = "Heat generator water side"
+title = { en = "Heat generator water side", de = "Wärmeerzeuger wasserseitig" }
 [[category]]
 name = "heating_circuit"
-title = "Heating circuits"
+title = { en = "Heating circuits", de = "Heizkreise" }
 [[category]]
 name = "hot_water"
-title = "Hot water"
+title = { en = "Hot water", de = "Warmwasser" }
 [[category]]
 name = "solar"
-title = "Solar"
+title = { en = "Solar", de = "Solar" }
 [[category]]
 name = "ventilation"
-title = "Ventilation"
+title = { en = "Ventilation", de = "Lüftung" }
 [[category]]
 name = "operation"
-title = "Operation"
+title = { en = "Operation", de = "Betrieb" }
 [[category]]
 name = "burner"
-title = "Burner"
+title = { en = "Burner", de = "Brenner" }
 [[category]]
 name = "power"
-title = "Power"
+title = { en = "Power", de = "Leistung" }
 [[category]]
 name = "refrigerant"
-title = "Refrigerant circuit"
+title = { en = "Refrigerant circuit", de = "Kältekreis" }
 [[category]]
 name = "energy"
-title = "Energy and counters"
+title = { en = "Energy and counters", de = "Energie und Zähler" }
 [[category]]
 name = "settings"
-title = "Settings"
+title = { en = "Settings", de = "Einstellungen" }
 [[category]]
 name = "device"
-title = "Device info"
+title = { en = "Device info", de = "Geräteinfo" }
 [[category]]
 name = "secondary"
-title = "Rarely needed (counter high words, values needing extra hardware)"
+title = { en = "Rarely needed (counter high words, values needing extra hardware)", de = "Selten benötigt (Zähler-High-Words, Werte mit Zusatzhardware)" }
 collapsed = true
 [[category]]
 name = "duplicates"
-title = "Duplicates (same quantity from other messages)"
+title = { en = "Duplicates (same quantity from other messages)", de = "Duplikate (gleiche Größe aus anderen Telegrammen)" }
 collapsed = true
 [[category]]
 name = "unknown"
-title = "Unknown"
+title = { en = "Unknown", de = "Unbekannt" }
 collapsed = true
