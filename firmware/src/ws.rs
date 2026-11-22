@@ -78,6 +78,11 @@ pub async fn session(socket: &mut TcpSocket<'_>, key: &str, mut authorized: bool
     if send(socket, &hello).await.is_err() {
         return;
     }
+    // the signal is only published on changes: tell a new client the current state
+    let signal = bus::stats().0.signal;
+    if send(socket, &FromDevice::Status { signal }).await.is_err() {
+        return;
+    }
 
     let mut buf = vec![0u8; MAX_MESSAGE];
     let mut close_check = Ticker::every(CLOSE_CHECK);

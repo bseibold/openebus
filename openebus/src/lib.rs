@@ -40,6 +40,11 @@ pub use openebus_api::{Byte, Config, ConfigUpdate, ErrorCode};
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to wait for a reply from the device.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+/// A ping goes to the device this often; it answers with a pong.
+const PING_INTERVAL: Duration = Duration::from_secs(10);
+/// Without any message for this long, the connection counts as dead (a
+/// device that restarts or loses its network sends no close).
+const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Errors of the client.
 #[derive(Debug, thiserror::Error)]
@@ -131,11 +136,23 @@ impl Client {
         let (outgoing, mut outgoing_rx) = mpsc::channel::<ToDevice>(16);
 
         tokio::spawn(async move {
-            while let Some(msg) = outgoing_rx.recv().await {
-                let Ok(text) = serde_json::to_string(&msg) else {
-                    continue;
+            let mut ping = tokio::time::interval_at(
+                tokio::time::Instant::now() + PING_INTERVAL,
+                PING_INTERVAL,
+            );
+            ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                let message = tokio::select! {
+                    msg = outgoing_rx.recv() => match msg {
+                        Some(msg) => match serde_json::to_string(&msg) {
+                            Ok(text) => Message::text(text),
+                            Err(_) => continue,
+                        },
+                        None => break,
+                    },
+                    _ = ping.tick() => Message::Ping(Vec::new().into()),
                 };
-                if sink.send(Message::text(text)).await.is_err() {
+                if sink.send(message).await.is_err() {
                     break;
                 }
             }
@@ -148,7 +165,10 @@ impl Client {
             replies: replies.clone(),
         };
         tokio::spawn(async move {
-            while let Some(Ok(message)) = stream.next().await {
+            // any message (also the pong to our ping) shows the connection lives
+            while let Ok(Some(Ok(message))) =
+                tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await
+            {
                 match message {
                     Message::Text(text) => match parse(text.as_str()) {
                         Ok(msg) => reader.dispatch(msg),

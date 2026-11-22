@@ -30,7 +30,11 @@ async fn fake_device() -> String {
         .await
         .unwrap();
 
-        while let Some(Ok(Message::Text(text))) = ws.next().await {
+        while let Some(Ok(message)) = ws.next().await {
+            // pings are answered by tungstenite; like the firmware, only text counts
+            let Message::Text(text) = message else {
+                continue;
+            };
             let replies = match serde_json::from_str::<ToDevice>(text.as_str()).unwrap() {
                 ToDevice::Send { id, .. } if !config.tx_enabled => {
                     vec![FromDevice::Result(ResultMsg::err(
