@@ -15,10 +15,12 @@ use esp_hal::gpio::Level;
 
 pub const NAME: &str = "eBUS Adapter Shield v5 (ESP32-C3)";
 
-// TODO(verify on hardware): signal polarity of the eBUS transceiver.
-// With the wrong setting, no SYN (0xAA) symbols will be decoded.
-pub const EBUS_RX_INVERTED: bool = false;
-pub const EBUS_TX_INVERTED: bool = false;
+// Signal polarity of the eBUS transceiver: both lines are inverted on this
+// board (GPIO7 low = bus HIGH; GPIO10 high pulls the bus LOW). Not yet
+// verified with this firmware: with the wrong setting, no SYN (0xAA) symbols
+// are decoded.
+pub const EBUS_RX_INVERTED: bool = true;
+pub const EBUS_TX_INVERTED: bool = true;
 
 // TODO(verify on hardware): signal delays of the transceiver (§10.9) plus UART
 // TX start latency. The address is written this much earlier than tZmin after

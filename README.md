@@ -209,7 +209,7 @@ adapter itself also appear as `telegram` messages.
 
 ## Open points
 
-- [ ] Verify on hardware: eBUS RX/TX polarity and LED polarity (`TODO(verify)` in `board/ebus_v5.rs`).
+- [ ] Verify on hardware: eBUS RX/TX polarity (set to inverted for the v5 board) and LED polarity (`TODO(verify)` in `board/ebus_v5.rs`).
 - [ ] Verify OTA rollback with the bundled bootloader.
 - [ ] Verify sending on hardware: arbitration delay statistics, `ARBITRATION_ADVANCE_US`.
 - [ ] Slave answering (requests to the adapter's slave address) and ACK for master-master telegrams to it.
