@@ -135,6 +135,10 @@ impl Client {
         let (replies, _) = broadcast::channel(16);
         let (outgoing, mut outgoing_rx) = mpsc::channel::<ToDevice>(16);
 
+        // set once this side starts closing (the client is dropped), so the
+        // device's answering close is not reported as a lost connection
+        let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer_closing = closing.clone();
         tokio::spawn(async move {
             let mut ping = tokio::time::interval_at(
                 tokio::time::Instant::now() + PING_INTERVAL,
@@ -148,7 +152,11 @@ impl Client {
                             Ok(text) => Message::text(text),
                             Err(_) => continue,
                         },
-                        None => break,
+                        None => {
+                            // the client was dropped: this side closes
+                            writer_closing.store(true, std::sync::atomic::Ordering::Relaxed);
+                            break;
+                        }
                     },
                     _ = ping.tick() => Message::Ping(Vec::new().into()),
                 };
@@ -182,7 +190,11 @@ impl Client {
                     Ok(Some(Ok(_))) => {}
                 }
             };
-            log::warn!("openebus connection lost: {reason}");
+            if closing.load(std::sync::atomic::Ordering::Relaxed) {
+                log::info!("openebus connection closed");
+            } else {
+                log::warn!("openebus connection lost: {reason}");
+            }
             reader.disconnected();
         });
 
