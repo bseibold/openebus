@@ -628,3 +628,28 @@ commands = [
             .contains("either pb")
     );
 }
+
+#[test]
+fn standard_identification() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../definitions/standard/ebus.toml"
+    ))
+    .unwrap();
+    let defs = Definitions::from_toml(&text).unwrap();
+    let response = [0x19, 0x00, 0x20, 0x00, 0x00, 0xc0, 0x02, 0x04, 0x01, 0x00];
+    let d = defs
+        .decode(&Frame {
+            src: 0x31,
+            dst: 0x35,
+            pb: 0x07,
+            sb: 0x04,
+            data: &[],
+            response: Some(&response),
+        })
+        .unwrap();
+    let get = |n: &str| d.readings.iter().find(|r| r.name == n).unwrap().value.clone();
+    assert_eq!(get("manufacturer"), Value::Number(25.0));
+    assert_eq!(get("sw_version"), Value::Number(2.0));
+    assert_eq!(get("sw_revision"), Value::Number(4.0));
+}

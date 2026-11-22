@@ -49,14 +49,14 @@ fields = [
 name = "identification_0704"
 pb = 0x07
 sb = 0x04
-len = 10
+len = 0          # request without data; the 10 bytes are the response
 fields = [
-  { name = "manufacturer", at = 0, type = "u8", category = "device" },
-  { name = "unit_id", at = 1, type = "hex", len = 5, category = "device" },
-  { name = "sw_version", at = 6, type = "bcd", category = "device" },
-  { name = "sw_revision", at = 7, type = "bcd", category = "device" },
-  { name = "hw_version", at = 8, type = "bcd", category = "device" },
-  { name = "hw_revision", at = 9, type = "bcd", category = "device" },
+  { name = "manufacturer", at = 0, type = "u8", part = "response", category = "device" },
+  { name = "unit_id", at = 1, type = "hex", len = 5, part = "response", category = "device" },
+  { name = "sw_version", at = 6, type = "bcd", part = "response", category = "device" },
+  { name = "sw_revision", at = 7, type = "bcd", part = "response", category = "device" },
+  { name = "hw_version", at = 8, type = "bcd", part = "response", category = "device" },
+  { name = "hw_revision", at = 9, type = "bcd", part = "response", category = "device" },
 ]
 
 # 08 00: target values of a controller to other controllers (§3.4.1)

@@ -88,3 +88,15 @@ fields = [
   { name = "collector_temp_0503", at = 4, type = "data1c", unit = "°C", category = "duplicates" },
   { name = "outside_temp_avg", at = 7, type = "i8", invalid = 0x3f, unit = "°C", category = "outside" },
 ]
+
+# 03 01 broadcast every 30 s (observed, 14 data bytes, e.g.
+# 55 00 00 80 00 00 00 04 02 00 00 00 00 00): bytes 0-1 match the outside
+# temperature x 10 (checked against register 12 over 17 h); bytes 2-3 are
+# 0x8000 ("no value"), probably a second sensor. The rest is unknown.
+[[message]]
+name = "broadcast_0301"
+pb = 0x03
+sb = 0x01
+fields = [
+  { name = "outside_temp_0301", at = 0, type = "i16", factor = 0.1, invalid = 0x8000, unit = "°C", category = "duplicates" },
+]
