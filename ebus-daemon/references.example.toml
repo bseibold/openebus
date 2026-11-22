@@ -1,0 +1,17 @@
+# Known measurements for `ebus-influx-tools correlate`: other sensors in
+# InfluxDB to compare unknown eBUS values with. Copy it next to
+# ebus-daemon.toml as references.toml. All decoded eBUS fields without the
+# reg_ prefix are used as references as well.
+
+[[reference]]
+name = "tank_top"                # name shown in the results
+database = "sensors"             # InfluxDB database
+measurement = "temps"
+field = "temp"
+where = "id = '28-000000000001'" # optional InfluxQL condition
+
+[[reference]]
+name = "outside_weather_station"
+database = "weather"
+measurement = "synoptic"
+field = "temp_2m"

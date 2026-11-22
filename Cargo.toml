@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members  = ["ebus-protocol", "ebus-decode", "openebus-api", "openebus-device", "openebus", "openebus-cli"]
+members  = ["ebus-protocol", "ebus-decode", "openebus-api", "openebus-device", "openebus", "openebus-cli", "ebus-daemon"]
 # The firmware builds for the ESP target (see firmware/.cargo/config.toml).
 exclude  = ["firmware"]
 

@@ -1,0 +1,98 @@
+# ebus-daemon configuration. Copy to ebus-daemon.toml and adapt.
+
+# Message definitions, relative to this file.
+definitions = "definitions.toml"
+
+# The adapter: an openebus adapter's WebSocket API.
+adapter = { kind = "openebus", url = "ws://openebus-xxxxxx/ws" }
+
+[api]
+# HTTP API and web UI. No TLS: keep it on localhost (SSH tunnel), or put a
+# reverse proxy with TLS in front of it; Basic auth sends passwords in clear.
+listen = "127.0.0.1"
+port = 8090
+# What needs no login ("read": values, telegrams, status; "send": telegrams
+# on the bus).
+anonymous = ["read"]
+# Users; create the hash with `ebus-daemon hash-password`.
+# [[api.user]]
+# name = "admin"
+# password_hash = "$argon2id$v=19$..."
+# permissions = ["read", "send"]
+
+# ---------------------------------------------------------------------------
+# Plugins: what happens with the decoded data besides the web UI. Each runs
+# in its own task; its state shows on the System page (/api/v1/plugins).
+# `enabled = false` keeps an entry without running it. Check the settings
+# with `ebus-daemon check-config`.
+
+# Events queued per plugin; a plugin that falls further behind loses the
+# oldest ones (counted as dropped).
+# plugin_queue = 10000
+
+# InfluxDB 1.x: one measurement per device. The InfluxDB tools
+# (ebus-influx-tools: redecode, correlate) use these settings too.
+[[plugin]]
+name = "influxdb"
+[plugin.config]
+url = "http://localhost:8086"
+database = "ebus"
+# username = ""
+# password_env = "EBUS_INFLUX_PASSWORD"   # or password = "..."
+
+# Also store every telegram undecoded (measurement "telegram" with tags
+# src/dst/pb/sb and hex fields data/response), e.g. to decode the history
+# again after improving the definitions.
+raw = true
+raw_database = "ebus_raw"
+# raw_retention_policy = "one_year"   # create it first in InfluxDB
+
+# Points kept in memory while InfluxDB is unreachable.
+buffer = 1000000
+# A value is written when it changes, and otherwise every `interval` seconds.
+interval = 300
+# Adapter statistics (measurement "adapter") every N seconds; 0 = off.
+stats_interval = 60
+
+# MQTT: every value on ebus/<device>/<name> (retained), with Home Assistant
+# discovery. Publish only.
+[[plugin]]
+name = "mqtt"
+enabled = false
+[plugin.config]
+host = "localhost"
+port = 1883
+username = "ebus"
+password_env = "EBUS_MQTT_PASSWORD"   # or password = "..."
+# base_topic = "ebus"
+# discovery = true
+# discovery_prefix = "homeassistant"
+# No Home Assistant entity for these categories (topics are still published):
+# discovery_exclude_categories = ["unknown", "duplicates"]
+# Entities marked "diagnostic":
+# diagnostic_categories = ["device", "settings", "secondary"]
+
+# Periodic reads of values the bus does not carry often enough. Listening is
+# preferred: a value is only read when no matching telegram (from any
+# sender) was seen for `interval` seconds. Needs an adapter that can send.
+# Only reads; register writes (50 23) are refused.
+[[plugin]]
+name = "poll"
+enabled = false
+[plugin.config]
+# interval = 3600        # default per read
+# startup_delay = 300    # listen first after a start
+# gap = 2                # seconds between own requests at least ...
+# max_gap = 30           # ... doubled after each failure, up to this
+# quiet_ms = 250         # wait for this pause without traffic before sending
+# jitter = 0.1           # spread the next read by up to 10 % of its interval
+# retry = 60             # after a failed read
+[[plugin.config.read]]
+dst = 0x08               # Wolf register read (50 22)
+register = 13033         # e.g. bivalence point electric heater
+interval = 86400
+[[plugin.config.read]]
+dst = 0x08               # any read request: pb, sb, data (hex)
+pb = 0x07
+sb = 0x04
+interval = 86400

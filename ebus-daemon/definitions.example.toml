@@ -1,0 +1,39 @@
+# Definitions of an installation: which device type (from the library, one
+# file per device, a folder per manufacturer) is at which bus address.
+# Format: see ../ebus-decode/src/lib.rs. Copy it next to ebus-daemon.toml.
+#
+# Each device becomes one InfluxDB measurement. When the same quantity
+# comes from several messages of one device, the field name carries the
+# command as suffix (e.g. outside_temp_0503), so the sources stay apart.
+
+# The device library of the openebus repository (relative to this file, or
+# absolute).
+library = "/path/to/openebus/definitions"
+include = ["categories", "standard/ebus"]
+
+# Example: a Wolf heat pump with system controller and mixer module.
+[devices]
+03 = { name = "heatpump", type = "wolf/cha" }       # master address of the heat pump (slave 08 = 03 + 5)
+08 = { name = "heatpump", type = "wolf/cha" }       # heat pump CHA
+30 = { name = "controller", type = "wolf/bm-2" }    # system controller BM-2
+35 = { name = "controller", type = "wolf/bm-2" }    # its slave address
+51 = { name = "heating_circuit", type = "wolf/mm" } # mixer module MM
+f1 = { name = "system", type = "wolf/bm-2" }        # controller's system part
+
+[[category]]
+name = "heating_circuit"
+title = { en = "Mixer circuit", de = "Mischerkreis" }
+
+# Register reads (50 22) and writes/broadcasts (50 23) of the Wolf devices.
+# Registers without an entry in the device files are stored as
+# reg_<decimal number>.
+[[registers]]
+name = "register"
+key = "u16"
+commands = [
+  { pb = 0x50, sb = 0x22, prefix = "xx" },
+  { pb = 0x50, sb = 0x23, prefix = "xx", part = "request" },
+]
+value = { type = "i16", invalid = 0x8000 }
+unknown = "reg_{key}"
+unknown_category = "unknown"
