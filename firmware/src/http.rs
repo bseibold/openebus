@@ -16,6 +16,7 @@ use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::Write;
+use embedded_storage::ReadStorage;
 use esp_hal_wifimanager::WifiManager;
 use log::{info, warn};
 use openebus_device::http::{self, MAX_HEAD, Route, response_head};
@@ -132,7 +133,9 @@ async fn respond(
 fn status(wifi: &WifiManager) -> String {
     let (bus, arbitration) = bus::stats();
     status_text(&StatusInfo {
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::VERSION,
+        commit: crate::COMMIT,
+        build: crate::BUILD,
         board: board::NAME,
         uptime_secs: Instant::now().as_secs(),
         ip: wifi.ip(),
@@ -146,7 +149,7 @@ fn status(wifi: &WifiManager) -> String {
 }
 
 /// The inactive app slot, via esp-hal-ota.
-struct FlashSink(esp_hal_ota::Ota<esp_storage::FlashStorage<'static>>);
+struct FlashSink(esp_hal_ota::Ota<crate::Flash>);
 
 impl OtaSink for FlashSink {
     type Error = esp_hal_ota::Error;
@@ -183,10 +186,10 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
             // esp-hal-ota hides the cause; read the partition table directly
             let mut flash = crate::flash();
             let mut head = [0u8; 4];
-            let read = flash.read(0x8000, &mut head);
+            let read = ReadStorage::read(&mut flash, 0x8000, &mut head);
             warn!(
                 "OTA init failed: {e:?} (flash size {} bytes, partition table at 0x8000: {read:?} {head:02x?})",
-                flash.capacity()
+                ReadStorage::capacity(&flash)
             );
             let _ = respond(
                 socket,

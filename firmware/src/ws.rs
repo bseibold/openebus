@@ -60,7 +60,7 @@ pub async fn session(socket: &mut TcpSocket<'_>, key: &str) {
         socket.remote_endpoint()
     );
 
-    let hello = api::hello(env!("CARGO_PKG_VERSION"), board::NAME, config::get());
+    let hello = api::hello(crate::FULL_VERSION, board::NAME, config::get());
     if send(socket, &hello).await.is_err() {
         return;
     }

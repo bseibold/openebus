@@ -50,11 +50,12 @@ async fn main(spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
 
     let board = take_board!(peripherals);
+    let flash_size = openebus_firmware::init_flash();
     info!(
         "openebus-firmware {} on {}, flash {} KB",
-        env!("CARGO_PKG_VERSION"),
+        openebus_firmware::FULL_VERSION,
         board::NAME,
-        openebus_firmware::flash().capacity() / 1024
+        flash_size / 1024
     );
 
     // --- settings (NVS is shared with the WiFi setup) ---
@@ -111,13 +112,8 @@ async fn main(spawner: Spawner) -> ! {
 
     static WIFI: StaticCell<WifiManager> = StaticCell::new();
     let mut status = status_log::StatusLog::default();
-    let connect = esp_hal_wifimanager::init_wm_with(
-        settings,
-        &spawner,
-        nvs,
-        peripherals.WIFI,
-        resources,
-    );
+    let connect =
+        esp_hal_wifimanager::init_wm_with(settings, &spawner, nvs, peripherals.WIFI, resources);
     // status lines also while waiting for WiFi (or for the setup via the AP)
     let connected = match select(connect, status.without_wifi()).await {
         Either::First(result) => result,

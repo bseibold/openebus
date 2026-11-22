@@ -13,6 +13,10 @@ use crate::timing::{ArbitrationStats, T_VMAX_US, T_ZMIN_US};
 /// Everything shown on the status page.
 pub struct StatusInfo<'a> {
     pub version: &'a str,
+    /// Git commit of the build (`-dirty` for uncommitted changes).
+    pub commit: &'a str,
+    /// Build ID (build time).
+    pub build: &'a str,
     pub board: &'a str,
     pub uptime_secs: u64,
     pub ip: Ipv4Addr,
@@ -41,6 +45,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
     let _ = write!(
         s,
         "openebus-firmware {version}\n\
+         commit:     {commit}\n\
+         build:      {build}\n\
          board:      {board}\n\
          uptime:     {d}d {h:02}:{m:02}:{sec:02}\n\
          ip:         {ip}\n\
@@ -64,6 +70,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          log:    nc {ip} {log_port}\n\
          update: http://{ip}/update\n",
         version = info.version,
+        commit = info.commit,
+        build = info.build,
         board = info.board,
         d = uptime / 86400,
         h = uptime / 3600 % 24,
@@ -150,6 +158,8 @@ mod tests {
         arbitration.record_delay(0, 4320);
         let info = StatusInfo {
             version: "1.2.3",
+            commit: "63e1e97a-dirty",
+            build: "20261122-121530",
             board: "test board",
             uptime_secs: 90061, // 1d 01:01:01
             ip: Ipv4Addr::new(192, 168, 1, 50),
@@ -166,6 +176,8 @@ mod tests {
         let text = status_text(&info);
         for expected in [
             "openebus-firmware 1.2.3\n",
+            "commit:     63e1e97a-dirty\n",
+            "build:      20261122-121530\n",
             "uptime:     1d 01:01:01\n",
             "rssi:       -61 dBm\n",
             "address:    ff\n",
@@ -183,6 +195,8 @@ mod tests {
     fn unknown_values() {
         let info = StatusInfo {
             version: "1",
+            commit: "c",
+            build: "b",
             board: "b",
             uptime_secs: 0,
             ip: Ipv4Addr::UNSPECIFIED,
