@@ -60,6 +60,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          \n\
          eBUS bytes received:   {bytes}\n\
          telegrams decoded:     {decoded}\n\
+         telegrams unanswered:  {unanswered}\n\
          telegrams failed:      {failed}\n\
          receive errors:        {rx_errors}\n\
          sent ok / failed:      {sent_ok} / {sent_failed}\n\
@@ -89,6 +90,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         retries = config.retries,
         bytes = bus.bytes,
         decoded = bus.decoded,
+        unanswered = bus.unanswered,
         failed = bus.failed,
         rx_errors = bus.rx_errors,
         sent_ok = bus.sent_ok,
@@ -131,7 +133,7 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
     let bus = &info.bus;
     format!(
         "status: up {d}d {h:02}:{m:02}:{sec:02}, {wifi}, heap {heap} B, {signal}, \
-         {decoded} telegrams, {failed} failed, {rx_errors} rx errors, \
+         {decoded} telegrams, {unanswered} unanswered, {failed} failed, {rx_errors} rx errors, \
          sent {sent_ok} ok / {sent_failed} failed",
         d = uptime / 86400,
         h = uptime / 3600 % 24,
@@ -139,6 +141,7 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
         sec = uptime % 60,
         heap = info.free_heap,
         decoded = bus.decoded,
+        unanswered = bus.unanswered,
         failed = bus.failed,
         rx_errors = bus.rx_errors,
         sent_ok = bus.sent_ok,
@@ -229,7 +232,8 @@ mod tests {
         assert_eq!(
             status_line(&info, 60),
             "status: up 0d 01:02:03, wifi 10.0.2.136 -61 dBm, heap 23456 B, \
-             eBUS 1520 bytes/min, 84 telegrams, 0 failed, 0 rx errors, sent 0 ok / 0 failed"
+             eBUS 1520 bytes/min, 84 telegrams, 0 unanswered, 0 failed, 0 rx errors, \
+             sent 0 ok / 0 failed"
         );
         info.ip = None;
         info.new_bytes = 0;

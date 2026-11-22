@@ -274,6 +274,7 @@ fn telegram(t: TelegramMsg, time: SystemTime) -> Telegram {
         sb: t.sb.0,
         data: t.data.0,
         response: t.response.map(|r| r.0),
+        unanswered: t.unanswered,
     }
 }
 

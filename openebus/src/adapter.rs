@@ -64,8 +64,11 @@ pub struct Telegram {
     pub pb: u8,
     pub sb: u8,
     pub data: Vec<u8>,
-    /// Slave response (master-slave telegrams only).
+    /// Response data (master-slave telegrams; also accepted from a master
+    /// that answers like a slave).
     pub response: Option<Vec<u8>>,
+    /// Nobody acknowledged the command (the destination is absent).
+    pub unanswered: bool,
 }
 
 impl Telegram {
@@ -79,6 +82,7 @@ impl Telegram {
             sb: telegram.sb,
             data: telegram.data.as_slice().to_vec(),
             response: telegram.response.map(|r| r.as_slice().to_vec()),
+            unanswered: telegram.unanswered,
         }
     }
 }
@@ -203,6 +207,7 @@ mod tests {
                 sb: 0x22,
                 data: vec![0xcc, 0x0c, 0x00],
                 response: Some(vec![0x17, 0x00]),
+                unanswered: false,
             })
         );
         assert!(

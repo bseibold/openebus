@@ -21,6 +21,8 @@ pub const SIGNAL_TIMEOUT_US: u64 = 1_000_000;
 pub struct DriverStats {
     pub bytes: u32,
     pub decoded: u32,
+    /// Complete telegrams nobody acknowledged (absent destination).
+    pub unanswered: u32,
     pub failed: u32,
     pub rx_errors: u32,
     pub sent_ok: u32,
@@ -231,8 +233,13 @@ impl Driver {
         match self.framer.push(byte) {
             None => {}
             Some(Ok(telegram)) => {
-                self.stats.decoded += 1;
-                log::info!("{:?} {telegram}", telegram.kind());
+                if telegram.unanswered {
+                    self.stats.unanswered += 1;
+                    log::info!("{:?} {telegram} (unanswered)", telegram.kind());
+                } else {
+                    self.stats.decoded += 1;
+                    log::info!("{:?} {telegram}", telegram.kind());
+                }
                 self.publish(None, FromDevice::Telegram(TelegramMsg::new(&telegram, ts)));
             }
             Some(Err(DecodeError::ArbitrationOnly(addr))) => {

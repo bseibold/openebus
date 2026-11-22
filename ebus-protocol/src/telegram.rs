@@ -98,6 +98,10 @@ pub struct Telegram {
     pub command_repeated: bool,
     /// The response was NAKed once and repeated (§7.4).
     pub response_repeated: bool,
+    /// The command was complete (CRC correct) but nobody acknowledged it:
+    /// the frame ended where the `ACK` was due, usually because no device has
+    /// the destination address. The sender typically repeats it a few times.
+    pub unanswered: bool,
 }
 
 impl Telegram {
@@ -264,6 +268,31 @@ impl<'a> Cursor<'a> {
         Ok((calculated, received))
     }
 
+    /// A response `NN DB1..DBn CRC ACK`, repeated once on NAK; returns the
+    /// data and whether it was repeated.
+    fn response(&mut self) -> Result<(Payload, bool), DecodeError> {
+        let mut repeated = false;
+        loop {
+            self.crc = 0;
+            let len = self.data()?;
+            let payload = self.payload(len)?;
+            let (calculated, received) = self.check_crc()?;
+            if self.ack()? {
+                if calculated != received {
+                    return Err(DecodeError::ResponseCrc {
+                        calculated,
+                        received,
+                    });
+                }
+                return Ok((payload, repeated));
+            }
+            if repeated {
+                return Err(DecodeError::ResponseNak);
+            }
+            repeated = true;
+        }
+    }
+
     fn ack(&mut self) -> Result<bool, DecodeError> {
         match self.raw_byte()? {
             ACK => Ok(true),
@@ -317,6 +346,20 @@ pub fn decode_frame(raw: &[u8]) -> Result<Telegram, DecodeError> {
             }
             break (src, dst, pb, sb, data);
         }
+        if cur.pos == raw.len() && crc_ok {
+            // nobody acknowledged the complete command
+            return Ok(Telegram {
+                src,
+                dst,
+                pb,
+                sb,
+                data,
+                response: None,
+                command_repeated,
+                response_repeated: false,
+                unanswered: true,
+            });
+        }
         if cur.ack()? {
             if !crc_ok {
                 return Err(DecodeError::CommandCrc {
@@ -336,25 +379,21 @@ pub fn decode_frame(raw: &[u8]) -> Result<Telegram, DecodeError> {
     let mut response = None;
     let mut response_repeated = false;
     if dst != BROADCAST && !is_master(dst) {
-        response = Some(loop {
-            cur.crc = 0;
-            let len = cur.data()?;
-            let payload = cur.payload(len)?;
-            let (calculated, received) = cur.check_crc()?;
-            if cur.ack()? {
-                if calculated != received {
-                    return Err(DecodeError::ResponseCrc {
-                        calculated,
-                        received,
-                    });
-                }
-                break payload;
-            }
-            if response_repeated {
-                return Err(DecodeError::ResponseNak);
-            }
-            response_repeated = true;
-        });
+        let (payload, repeated) = cur.response()?;
+        response = Some(payload);
+        response_repeated = repeated;
+    } else if dst != BROADCAST && cur.pos < raw.len() {
+        // Not in the standard, but seen on real buses (e.g. Wolf devices): a
+        // master answers a telegram to its master address with a response
+        // like a slave. Accept it only if it is a complete, valid response.
+        let mut attempt = Cursor { ..cur };
+        if let Ok((payload, repeated)) = attempt.response()
+            && attempt.pos == raw.len()
+        {
+            cur = attempt;
+            response = Some(payload);
+            response_repeated = repeated;
+        }
     }
 
     let trailing = raw.len() - cur.pos;
@@ -370,6 +409,7 @@ pub fn decode_frame(raw: &[u8]) -> Result<Telegram, DecodeError> {
         response,
         command_repeated,
         response_repeated,
+        unanswered: false,
     })
 }
 
@@ -410,6 +450,42 @@ mod tests {
         assert_eq!(t.data.as_slice(), &[0xa9, 0x15, 0xaa]);
         assert_eq!(t.response, None);
         assert_eq!(format!("{t}"), "10fe070003a915aa");
+    }
+
+    #[test]
+    fn unanswered_command() {
+        // recorded: 30 polls the absent master FF, nobody acknowledges
+        let raw = [0x30, 0xff, 0x50, 0x22, 0x03, 0xcc, 0xa8, 0x2a, 0x2b];
+        let t = decode_frame(&raw).unwrap();
+        assert!(t.unanswered);
+        assert_eq!((t.src, t.dst, t.pb, t.sb), (0x30, 0xff, 0x50, 0x22));
+        assert_eq!(t.data.as_slice(), &[0xcc, 0xa8, 0x2a]);
+        assert_eq!(t.response, None);
+        // a wrong CRC there is still a broken frame
+        assert_eq!(decode_frame(&raw[..8]).unwrap_err(), DecodeError::Truncated);
+        let mut bad = raw;
+        bad[8] ^= 1;
+        assert_eq!(decode_frame(&bad).unwrap_err(), DecodeError::Truncated);
+    }
+
+    #[test]
+    fn master_answering_like_a_slave() {
+        // recorded: 30 reads a register from master 03, which answers like a slave
+        let raw = [
+            0x30, 0x03, 0x50, 0x22, 0x03, 0xcc, 0x01, 0x00, 0xe0, 0x00, 0x02, 0x00, 0x00, 0x2c,
+            0x00,
+        ];
+        let t = decode_frame(&raw).unwrap();
+        assert!(!t.unanswered);
+        assert_eq!(t.kind(), TelegramKind::MasterMaster);
+        assert_eq!(t.response.unwrap().as_slice(), &[0x00, 0x00]);
+        // anything else after the acknowledge is still an error
+        let mut bad = raw;
+        bad[13] ^= 1;
+        assert_eq!(
+            decode_frame(&bad).unwrap_err(),
+            DecodeError::TrailingBytes(5)
+        );
     }
 
     #[test]

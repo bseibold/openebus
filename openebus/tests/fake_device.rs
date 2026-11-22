@@ -56,6 +56,7 @@ async fn fake_device() -> String {
                             sb,
                             data,
                             response: Some(Hex(response.clone())),
+                            unanswered: false,
                         }),
                         FromDevice::Result(ResultMsg {
                             id,
@@ -196,6 +197,7 @@ async fn adapter_reports_telegrams_and_end() {
                 sb: Byte(0x00),
                 data: Hex(vec![0x01]),
                 response: None,
+                unanswered: false,
             }),
         ] {
             ws.send(send(msg)).await.unwrap();

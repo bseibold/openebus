@@ -226,9 +226,17 @@ pub struct TelegramMsg {
     pub pb: Byte,
     pub sb: Byte,
     pub data: Hex,
-    /// Slave response (master-slave telegrams only).
+    /// Response data (master-slave telegrams; also accepted from a master
+    /// that answers like a slave).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response: Option<Hex>,
+    /// Nobody acknowledged the command (the destination is absent).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unanswered: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl TelegramMsg {
@@ -241,6 +249,7 @@ impl TelegramMsg {
             sb: Byte(telegram.sb),
             data: Hex::from(&telegram.data),
             response: telegram.response.as_ref().map(Hex::from),
+            unanswered: telegram.unanswered,
         }
     }
 }
