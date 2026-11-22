@@ -1,4 +1,4 @@
-//! ebus-daemon: collects eBUS telegrams, decodes them, serves the web UI and
+//! openebus-daemon: collects eBUS telegrams, decodes them, serves the web UI and
 //! API, and runs the plugins (InfluxDB, MQTT).
 
 use std::path::PathBuf;
@@ -7,10 +7,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use ebus_daemon::adapter::{connect, connect_ready};
-use ebus_daemon::config::Config;
-use ebus_daemon::util::{hex_bytes, millis, parse_utc};
-use ebus_daemon::{bus, client, clock, plugin, plugins, web, wolf};
+use openebus_daemon::adapter::{connect, connect_ready};
+use openebus_daemon::config::Config;
+use openebus_daemon::util::{hex_bytes, millis, parse_utc};
+use openebus_daemon::{bus, client, clock, plugin, plugins, web, wolf};
 use ebus_decode::{Definitions, Frame};
 use openebus::{Adapter, Event};
 
@@ -18,7 +18,7 @@ use openebus::{Adapter, Event};
 #[command(version, about)]
 struct Cli {
     /// Configuration file
-    #[arg(short, long, default_value = "ebus-daemon.toml")]
+    #[arg(short, long, default_value = "openebus-daemon.toml")]
     config: PathBuf,
     #[command(subcommand)]
     command: Command,

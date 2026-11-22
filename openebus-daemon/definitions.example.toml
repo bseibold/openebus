@@ -1,6 +1,6 @@
 # Definitions of an installation: which device type (from the library, one
 # file per device, a folder per manufacturer) is at which bus address.
-# Format: see ../ebus-decode/src/lib.rs. Copy it next to ebus-daemon.toml.
+# Format: see ../ebus-decode/src/lib.rs. Copy it next to openebus-daemon.toml.
 #
 # Each device becomes one InfluxDB measurement. When the same quantity
 # comes from several messages of one device, the field name carries the

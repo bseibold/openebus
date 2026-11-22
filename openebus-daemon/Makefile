@@ -17,4 +17,4 @@ check:  ## format, lints, tests, frontend checks
 	cd frontend && npm run check && npm test
 
 install: build  ## restart the user service with the new binary
-	systemctl --user restart ebus-daemon
+	systemctl --user restart openebus-daemon

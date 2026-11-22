@@ -1,4 +1,4 @@
-# ebus-daemon configuration. Copy to ebus-daemon.toml and adapt.
+# openebus-daemon configuration. Copy to openebus-daemon.toml and adapt.
 
 # Message definitions, relative to this file.
 definitions = "definitions.toml"
@@ -14,7 +14,7 @@ port = 8090
 # What needs no login ("read": values, telegrams, status; "send": telegrams
 # on the bus).
 anonymous = ["read"]
-# Users; create the hash with `ebus-daemon hash-password`.
+# Users; create the hash with `openebus-daemon hash-password`.
 # [[api.user]]
 # name = "admin"
 # password_hash = "$argon2id$v=19$..."
@@ -24,7 +24,7 @@ anonymous = ["read"]
 # Plugins: what happens with the decoded data besides the web UI. Each runs
 # in its own task; its state shows on the System page (/api/v1/plugins).
 # `enabled = false` keeps an entry without running it. Check the settings
-# with `ebus-daemon check-config`.
+# with `openebus-daemon check-config`.
 
 # Events queued per plugin; a plugin that falls further behind loses the
 # oldest ones (counted as dropped).

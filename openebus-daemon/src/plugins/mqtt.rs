@@ -74,7 +74,7 @@ fn default_port() -> u16 {
     1883
 }
 fn default_client_id() -> String {
-    "ebus-daemon".into()
+    "openebus-daemon".into()
 }
 fn default_base_topic() -> String {
     "ebus".into()
@@ -141,7 +141,7 @@ impl MqttConfig {
                 "name": format!("eBUS {}", pretty(device)),
                 "model": device,
             },
-            "origin": {"name": "ebus-daemon", "sw_version": env!("CARGO_PKG_VERSION")},
+            "origin": {"name": "openebus-daemon", "sw_version": env!("CARGO_PKG_VERSION")},
         });
         if r.label.is_some() {
             // the label is the state; the number is in the plain topic

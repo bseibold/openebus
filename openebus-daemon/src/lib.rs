@@ -1,4 +1,4 @@
-//! ebus-daemon: collects eBUS telegrams from an adapter, decodes them with
+//! openebus-daemon: collects eBUS telegrams from an adapter, decodes them with
 //! the device definitions, shows them in a web UI and API, and hands them to
 //! plugins (InfluxDB, MQTT).
 

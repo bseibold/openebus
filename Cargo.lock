@@ -346,36 +346,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ebus-daemon"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "axum",
- "base64 0.22.1",
- "clap",
- "ebus-decode",
- "env_logger",
- "futures-util",
- "log",
- "mime_guess",
- "openebus",
- "password-hash",
- "reqwest",
- "rpassword",
- "rumqttc",
- "rust-embed",
- "serde",
- "serde_json",
- "tokio",
- "tokio-stream",
- "toml",
- "tower",
- "tower-http",
- "utoipa",
-]
-
-[[package]]
 name = "ebus-decode"
 version = "0.1.0"
 dependencies = [
@@ -960,6 +930,36 @@ dependencies = [
  "openebus",
  "openebus-api",
  "tokio",
+]
+
+[[package]]
+name = "openebus-daemon"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "ebus-decode",
+ "env_logger",
+ "futures-util",
+ "log",
+ "mime_guess",
+ "openebus",
+ "password-hash",
+ "reqwest",
+ "rpassword",
+ "rumqttc",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "toml",
+ "tower",
+ "tower-http",
+ "utoipa",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 # Known measurements for `ebus-influx-tools correlate`: other sensors in
 # InfluxDB to compare unknown eBUS values with. Copy it next to
-# ebus-daemon.toml as references.toml. All decoded eBUS fields without the
+# openebus-daemon.toml as references.toml. All decoded eBUS fields without the
 # reg_ prefix are used as references as well.
 
 [[reference]]

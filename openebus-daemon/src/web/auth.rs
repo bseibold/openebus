@@ -49,7 +49,7 @@ impl Denied {
     }
 }
 
-pub const REALM: &str = "Basic realm=\"ebus-daemon\", charset=\"UTF-8\"";
+pub const REALM: &str = "Basic realm=\"openebus-daemon\", charset=\"UTF-8\"";
 
 struct User {
     password_hash: String,

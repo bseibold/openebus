@@ -1,4 +1,4 @@
-# ebus-daemon
+# openebus-daemon
 
 Collects the telegrams on the heating system's eBUS, decodes them with the
 device definitions and serves the values in an HTTP API and a web UI
@@ -14,47 +14,47 @@ openebus adapter over its WebSocket API.
 
 The binaries land in the workspace's `target/release/` (`../target/release`
 from here). The configuration lives outside the repository, e.g. in
-`~/.config/ebus-daemon/`:
+`~/.config/openebus-daemon/`:
 
 ```sh
 make build                                         # web UI (needs Node 20+), then cargo build --release
-mkdir -p ~/.config/ebus-daemon && cd ~/.config/ebus-daemon
-cp <repo>/ebus-daemon/ebus-daemon.example.toml ebus-daemon.toml       # adapt
-cp <repo>/ebus-daemon/definitions.example.toml definitions.toml       # your devices; set `library`
-ebus-daemon check-config          # configuration, definitions, plugin settings
-ebus-daemon run                   # the daemon, API + UI on http://127.0.0.1:8090/
-ebus-daemon monitor               # show telegrams + decoded values, nothing else
-ebus-daemon decode "3008502203cc0c00 / 025300"
-ebus-daemon send --user admin 08 07 04   # through the running daemon
-ebus-daemon wolf-read --user admin 08 12 # Wolf register read (50 22)
-ebus-daemon wolf-write --user admin 35 388 24   # Wolf register write (50 23), read back
-ebus-daemon set-time --user admin        # 07 01 to the controller, then check its clock
-ebus-daemon hash-password         # for an [[api.user]]
+mkdir -p ~/.config/openebus-daemon && cd ~/.config/openebus-daemon
+cp <repo>/openebus-daemon/openebus-daemon.example.toml openebus-daemon.toml       # adapt
+cp <repo>/openebus-daemon/definitions.example.toml definitions.toml       # your devices; set `library`
+openebus-daemon check-config          # configuration, definitions, plugin settings
+openebus-daemon run                   # the daemon, API + UI on http://127.0.0.1:8090/
+openebus-daemon monitor               # show telegrams + decoded values, nothing else
+openebus-daemon decode "3008502203cc0c00 / 025300"
+openebus-daemon send --user admin 08 07 04   # through the running daemon
+openebus-daemon wolf-read --user admin 08 12 # Wolf register read (50 22)
+openebus-daemon wolf-write --user admin 35 388 24   # Wolf register write (50 23), read back
+openebus-daemon set-time --user admin        # 07 01 to the controller, then check its clock
+openebus-daemon hash-password         # for an [[api.user]]
 ```
 
-(`ebus-daemon` is `<repo>/target/release/ebus-daemon`; it reads
-`ebus-daemon.toml` from the current directory unless `-c` says otherwise.)
+(`openebus-daemon` is `<repo>/target/release/openebus-daemon`; it reads
+`openebus-daemon.toml` from the current directory unless `-c` says otherwise.)
 
 `send`, `wolf-*` and `set-time` go through the running daemon's API
-(password from `EBUS_DAEMON_PASSWORD` or asked for); with `--direct` they
+(password from `OPENEBUS_DAEMON_PASSWORD` or asked for); with `--direct` they
 open their own adapter connection instead (stop the daemon first).
 
 The InfluxDB work outside the daemon is a separate tool, using the settings
-of the `influxdb` plugin in `ebus-daemon.toml`:
+of the `influxdb` plugin in `openebus-daemon.toml`:
 
 ```sh
 ebus-influx-tools redecode --replace   # decode the stored raw telegrams again
 ebus-influx-tools correlate            # suggest meanings for reg_* values
 ```
 
-`ebus-daemon.service` is a systemd user unit template (installation: see the
-comments in it; logs: `journalctl --user -u ebus-daemon`). Plugin passwords go into
-`~/.config/ebus-daemon/env` (e.g. `EBUS_MQTT_PASSWORD=...`, chmod 600), which
+`openebus-daemon.service` is a systemd user unit template (installation: see the
+comments in it; logs: `journalctl --user -u openebus-daemon`). Plugin passwords go into
+`~/.config/openebus-daemon/env` (e.g. `EBUS_MQTT_PASSWORD=...`, chmod 600), which
 the unit loads. Log level: `RUST_LOG=debug`.
 
 ## Plugins
 
-`[[plugin]]` entries in `ebus-daemon.toml` (`name`, optional `id`,
+`[[plugin]]` entries in `openebus-daemon.toml` (`name`, optional `id`,
 `enabled`, and the plugin's settings in `[plugin.config]`). The bus task
 decodes every telegram once and hands it to all plugins; each runs in its
 own task and gets the telegrams in order. A plugin that falls behind by more
@@ -150,7 +150,7 @@ TypeScript + Vite, embedded into the binary; without it `/` shows a note).
 
 Access control: every route needs a permission (`read`, `send`). Requests
 without credentials get `[api] anonymous` (default: read); users
-(`[[api.user]]`, password as Argon2 hash from `ebus-daemon hash-password`) log
+(`[[api.user]]`, password as Argon2 hash from `openebus-daemon hash-password`) log
 in with HTTP Basic auth. Finer rules can be added as further permissions.
 
 **Security:** there is no TLS, and Basic auth sends the password with every
@@ -205,5 +205,5 @@ The installation's `definitions.toml` uses the `ebus-decode` format
 `../definitions` (one file per device, a folder per manufacturer) to the bus
 addresses of the installation; what the telegrams of a device mean is in its
 library file. Meanings marked "guess" are not verified. After changing a
-definition, restart the daemon (`systemctl --user restart ebus-daemon`) and
+definition, restart the daemon (`systemctl --user restart openebus-daemon`) and
 run `ebus-influx-tools redecode --replace` to apply it to the history.

@@ -1,7 +1,7 @@
 /** The chosen interface language, reactive; remembered in the browser. */
 import { detectLanguage, translate, type Language, type MessageKey, type Params } from "./i18n";
 
-const STORAGE_KEY = "ebus-daemon.language";
+const STORAGE_KEY = "openebus-daemon.language";
 
 function stored(): string | null {
   try {

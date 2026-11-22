@@ -11,7 +11,7 @@ pub struct ApiArgs {
     /// Base URL of the daemon's API; default from the [api] configuration
     #[arg(long)]
     pub api: Option<String>,
-    /// User name for sending; the password comes from EBUS_DAEMON_PASSWORD or
+    /// User name for sending; the password comes from OPENEBUS_DAEMON_PASSWORD or
     /// is asked for
     #[arg(long)]
     pub user: Option<String>,
@@ -64,7 +64,7 @@ impl Client {
             .to_string();
         let credentials = match &args.user {
             Some(user) => {
-                let password = match std::env::var("EBUS_DAEMON_PASSWORD") {
+                let password = match std::env::var("OPENEBUS_DAEMON_PASSWORD") {
                     Ok(p) => p,
                     Err(_) => rpassword::prompt_password(format!("password for {user}: "))?,
                 };

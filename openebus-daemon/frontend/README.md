@@ -1,4 +1,4 @@
-# ebus-daemon web UI
+# openebus-daemon web UI
 
 Svelte 5 + TypeScript + Vite. `npm run build` writes `dist/`, which the daemon
 embeds into its binary (`cargo build` after the UI build).

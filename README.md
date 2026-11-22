@@ -21,7 +21,7 @@ Open-source eBUS stack in Rust: firmware for ESP32-based eBUS adapters
 | `ebus-decode/` | Decoding of telegram data: eBUS data types and message definitions in TOML (messages, register sets), into named values per device. | host |
 | `openebus/` | Host library: the `Adapter` interface (bus events, sending) that other adapter implementations can provide, `RawDecoder` for adapters that deliver raw bus bytes, and the async WebSocket client (tokio) as its implementation for openebus devices. | host |
 | `openebus-cli/` | Command line tool `openebus` (monitor / send / config). | host |
-| `ebus-daemon/` | Daemon for a host: decodes the telegrams with the device library, web UI and HTTP API, plugins for InfluxDB, MQTT (Home Assistant) and polling. See its README. | host |
+| `openebus-daemon/` | Daemon for a host: decodes the telegrams with the device library, web UI and HTTP API, plugins for InfluxDB, MQTT (Home Assistant) and polling. See its README. | host |
 | `firmware/` | Embassy application (esp-hal, esp-rtos): interrupts, UART/GPIO, network and flash glue around `openebus-device`; board support in `src/board/`. | the adapter |
 | `firmware-ui/` | The adapter's web interface: Svelte 5 + TypeScript + Vite. `firmware/build.rs` embeds its build (`dist/`) gzipped. | the browser |
 | `firmware/patches/esp-hal-wifimanager/` | Patched copy of [esp-hal-wifimanager](https://github.com/filipton/esp-hal-wifimanager) 0.6.7 (see below). | |

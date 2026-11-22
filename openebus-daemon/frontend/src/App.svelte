@@ -22,7 +22,7 @@
   });
 
   $effect(() => {
-    document.title = `${routeLabel(router.route.name)} · ebus-daemon`;
+    document.title = `${routeLabel(router.route.name)} · openebus-daemon`;
   });
 
   let main: HTMLElement;
@@ -39,7 +39,7 @@
 
 <header class="top">
   <div class="inner">
-    <span class="brand">ebus-<strong>daemon</strong></span>
+    <span class="brand">openebus-<strong>daemon</strong></span>
     <nav aria-label={t("nav.main")}>
       <ul>
         {#each ROUTES as r (r)}

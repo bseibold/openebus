@@ -1,0 +1,22 @@
+# systemd user unit for openebus-daemon (template: adapt the paths).
+#   cp openebus-daemon.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now openebus-daemon
+# Runs without a login session only with lingering (loginctl enable-linger).
+# Logs: journalctl --user -u openebus-daemon
+#
+# The configuration (openebus-daemon.toml, definitions.toml) is in
+# ~/.config/openebus-daemon; passwords for plugins (e.g. EBUS_MQTT_PASSWORD=...)
+# go into ~/.config/openebus-daemon/env (chmod 600).
+[Unit]
+Description=eBUS daemon (decoding, web UI, InfluxDB and MQTT plugins)
+
+[Service]
+WorkingDirectory=%h/.config/openebus-daemon
+EnvironmentFile=-%h/.config/openebus-daemon/env
+# the release binary of the openebus workspace
+ExecStart=%h/dev/openebus/target/release/openebus-daemon -c openebus-daemon.toml run
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -255,7 +255,7 @@ async fn send(
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "ebus-daemon",
+        title = "openebus-daemon",
         description = "Decoded eBUS data, plugins and sending"
     ),
     paths(health, values, plugins, categories, telegrams, events, me, send)
@@ -307,7 +307,7 @@ mod ui {
                 (
                     StatusCode::OK,
                     [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                    "ebus-daemon: the web UI is not built into this binary \
+                    "openebus-daemon: the web UI is not built into this binary \
                      (cd frontend && npm ci && npm run build, then cargo build). \
                      The API is at /api/v1/.\n",
                 )

@@ -1,12 +1,12 @@
 [package]
-name         = "ebus-daemon"
+name         = "openebus-daemon"
 description  = "eBUS daemon: decodes telegrams, web UI and API, plugins for InfluxDB and MQTT"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
 license.workspace      = true
 publish      = false
-default-run  = "ebus-daemon"
+default-run  = "openebus-daemon"
 
 [dependencies]
 openebus          = { path = "../openebus" }

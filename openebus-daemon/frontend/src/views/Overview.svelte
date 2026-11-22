@@ -13,7 +13,7 @@
   const singleDevice = (items: { device: string }[]) => items.every((i) => i.device === items[0]?.device);
 
   /** Open/closed state chosen by the user per category; the category default applies otherwise. */
-  const STORAGE_KEY = "ebus-daemon.overview.open";
+  const STORAGE_KEY = "openebus-daemon.overview.open";
   function loadOpen(): Record<string, boolean> {
     try {
       const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");

@@ -81,7 +81,7 @@ pub enum Permission {
 #[serde(deny_unknown_fields)]
 pub struct ApiUser {
     pub name: String,
-    /// Argon2 hash (PHC string) of the password; see `ebus-daemon hash-password`.
+    /// Argon2 hash (PHC string) of the password; see `openebus-daemon hash-password`.
     pub password_hash: String,
     pub permissions: Vec<Permission>,
 }
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn parses_example() {
-        let config: Config = toml::from_str(include_str!("../ebus-daemon.example.toml")).unwrap();
+        let config: Config = toml::from_str(include_str!("../openebus-daemon.example.toml")).unwrap();
         assert!(matches!(config.adapter, AdapterConfig::Openebus { .. }));
         assert_eq!(config.api.port, 8090);
         assert_eq!(config.api.anonymous, [Permission::Read]);

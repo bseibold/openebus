@@ -7,24 +7,24 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use ebus_daemon::clock;
-use ebus_daemon::config::Config;
-use ebus_daemon::plugins::influxdb::sink::{RAW_MEASUREMENT, Sink};
-use ebus_daemon::plugins::influxdb::stored::RawHistory;
-use ebus_daemon::plugins::influxdb::write::{Endpoint, Full, Target, Writer};
-use ebus_daemon::plugins::influxdb::{InfluxConfig, correlate};
-use ebus_daemon::util::{millis, parse_utc};
+use openebus_daemon::clock;
+use openebus_daemon::config::Config;
+use openebus_daemon::plugins::influxdb::sink::{RAW_MEASUREMENT, Sink};
+use openebus_daemon::plugins::influxdb::stored::RawHistory;
+use openebus_daemon::plugins::influxdb::write::{Endpoint, Full, Target, Writer};
+use openebus_daemon::plugins::influxdb::{InfluxConfig, correlate};
+use openebus_daemon::util::{millis, parse_utc};
 use ebus_decode::{Definitions, Frame};
 use openebus::{Adapter, Event};
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "InfluxDB tools for ebus-daemon: decode stored telegrams again, correlate unknown values"
+    about = "InfluxDB tools for openebus-daemon: decode stored telegrams again, correlate unknown values"
 )]
 struct Cli {
     /// Configuration file of the daemon
-    #[arg(short, long, default_value = "ebus-daemon.toml")]
+    #[arg(short, long, default_value = "openebus-daemon.toml")]
     config: PathBuf,
     /// The `[[plugin]]` entry with the InfluxDB settings (its id)
     #[arg(long, default_value = "influxdb")]
