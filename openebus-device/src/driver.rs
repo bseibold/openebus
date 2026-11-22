@@ -37,6 +37,8 @@ pub struct DriverStats {
     pub decoded: u32,
     /// Complete telegrams nobody acknowledged (absent destination).
     pub unanswered: u32,
+    /// Complete telegrams the receiver rejected (NAK, not repeated).
+    pub rejected: u32,
     pub failed: u32,
     pub rx_errors: u32,
     pub sent_ok: u32,
@@ -344,6 +346,9 @@ impl Driver {
                 if telegram.unanswered {
                     self.stats.unanswered += 1;
                     log::info!("{:?} {telegram} (unanswered)", telegram.kind());
+                } else if telegram.rejected {
+                    self.stats.rejected += 1;
+                    log::info!("{:?} {telegram} (rejected)", telegram.kind());
                 } else {
                     self.stats.decoded += 1;
                     log::info!("{:?} {telegram}", telegram.kind());

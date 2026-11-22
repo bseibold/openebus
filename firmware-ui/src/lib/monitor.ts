@@ -11,6 +11,7 @@ export interface Entry {
   data?: string;
   response?: string | null;
   unanswered?: boolean;
+  rejected?: boolean;
   error?: string;
   /** Raw bytes of a bus error (hex). */
   raw?: string;
@@ -31,6 +32,7 @@ export function entryOf(message: unknown, time: number): Entry | null {
       data: String(m.data ?? ""),
       response: typeof m.response === "string" ? m.response : null,
       unanswered: m.unanswered === true,
+      rejected: m.rejected === true,
     };
   }
   if (m.type === "bus_error") {

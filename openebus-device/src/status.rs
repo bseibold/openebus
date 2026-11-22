@@ -80,6 +80,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          eBUS bytes received:   {bytes}\n\
          telegrams decoded:     {decoded}\n\
          telegrams unanswered:  {unanswered}\n\
+         telegrams rejected:    {rejected}\n\
          telegrams failed:      {failed}\n\
          receive errors:        {rx_errors}\n\
          sent ok / failed:      {sent_ok} / {sent_failed}\n\
@@ -121,6 +122,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         bytes = bus.bytes,
         decoded = bus.decoded,
         unanswered = bus.unanswered,
+        rejected = bus.rejected,
         failed = bus.failed,
         rx_errors = bus.rx_errors,
         sent_ok = bus.sent_ok,
@@ -186,6 +188,7 @@ struct JsonBus {
     bytes: u32,
     decoded: u32,
     unanswered: u32,
+    rejected: u32,
     failed: u32,
     rx_errors: u32,
     sent_ok: u32,
@@ -228,6 +231,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             bytes: bus.bytes,
             decoded: bus.decoded,
             unanswered: bus.unanswered,
+            rejected: bus.rejected,
             failed: bus.failed,
             rx_errors: bus.rx_errors,
             sent_ok: bus.sent_ok,

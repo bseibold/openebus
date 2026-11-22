@@ -102,6 +102,10 @@ pub struct Telegram {
     /// the frame ended where the `ACK` was due, usually because no device has
     /// the destination address. The sender typically repeats it a few times.
     pub unanswered: bool,
+    /// The command was complete (CRC correct) but the receiver answered NAK
+    /// and the sender did not repeat it in the same telegram (or the repeat
+    /// was NAKed too): the receiver rejects it, e.g. an unsupported write.
+    pub rejected: bool,
 }
 
 impl Telegram {
@@ -358,6 +362,7 @@ pub fn decode_frame(raw: &[u8]) -> Result<Telegram, DecodeError> {
                 command_repeated,
                 response_repeated: false,
                 unanswered: true,
+                rejected: false,
             });
         }
         if cur.ack()? {
@@ -368,6 +373,22 @@ pub fn decode_frame(raw: &[u8]) -> Result<Telegram, DecodeError> {
                 });
             }
             break (src, dst, pb, sb, data);
+        }
+        // NAKed: the frame may end here (the sender gives up or starts a new
+        // telegram), else the command is repeated once (§7.4)
+        if crc_ok && cur.pos == raw.len() {
+            return Ok(Telegram {
+                src,
+                dst,
+                pb,
+                sb,
+                data,
+                response: None,
+                command_repeated,
+                response_repeated: false,
+                unanswered: false,
+                rejected: true,
+            });
         }
         if command_repeated {
             return Err(DecodeError::CommandNak);
@@ -410,6 +431,7 @@ pub fn decode_frame(raw: &[u8]) -> Result<Telegram, DecodeError> {
         command_repeated,
         response_repeated,
         unanswered: false,
+        rejected: false,
     })
 }
 
@@ -465,6 +487,30 @@ mod tests {
         assert_eq!(decode_frame(&raw[..8]).unwrap_err(), DecodeError::Truncated);
         let mut bad = raw;
         bad[8] ^= 1;
+        assert_eq!(decode_frame(&bad).unwrap_err(), DecodeError::Truncated);
+    }
+
+    #[test]
+    fn rejected_command() {
+        // recorded: 30 writes a register to 03, which rejects it with NAK;
+        // 30 does not repeat it in the same telegram
+        let raw = [
+            0x30, 0x03, 0x50, 0x23, 0x05, 0x4f, 0xf4, 0x02, 0x00, 0x03, 0x2b, 0xff,
+        ];
+        let t = decode_frame(&raw).unwrap();
+        assert!(t.rejected && !t.unanswered && !t.command_repeated);
+        assert_eq!((t.src, t.dst, t.pb, t.sb), (0x30, 0x03, 0x50, 0x23));
+        assert_eq!(t.data.as_slice(), &[0x4f, 0xf4, 0x02, 0x00, 0x03]);
+
+        // repeated after the NAK and rejected again
+        let mut twice = raw.to_vec();
+        twice.extend_from_slice(&raw);
+        let t = decode_frame(&twice).unwrap();
+        assert!(t.rejected && t.command_repeated);
+
+        // a NAK after a wrong CRC is a transmission error
+        let mut bad = raw;
+        bad[10] ^= 1;
         assert_eq!(decode_frame(&bad).unwrap_err(), DecodeError::Truncated);
     }
 
@@ -545,13 +591,17 @@ mod tests {
     }
 
     #[test]
-    fn nak_twice_fails() {
+    fn nak_twice_is_rejected() {
         let command = [0x31, 0x08, 0x07, 0x04, 0x00];
         let mut raw = Vec::new();
         for _ in 0..2 {
             push_part(&mut raw, &command);
             raw.push(NAK);
         }
+        let t = decode_frame(&raw).unwrap();
+        assert!(t.rejected && t.command_repeated);
+        // anything after the second NAK is an error
+        raw.push(0x00);
         assert_eq!(decode_frame(&raw), Err(DecodeError::CommandNak));
     }
 

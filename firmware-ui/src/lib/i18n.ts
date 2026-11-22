@@ -58,6 +58,8 @@ const en = {
   "status.telegrams": "Telegrams",
   "status.unanswered": "Unanswered",
   "status.unanswered_hint": "Complete telegrams nobody acknowledged, usually because no device has the destination address",
+  "status.rejected": "Rejected",
+  "status.rejected_hint": "Complete telegrams the receiver answered with NAK (not accepted), e.g. a write it does not support",
   "status.failed": "Bus errors",
   "status.rx_errors": "Receive errors",
   "status.sent": "Sent (ok / failed)",
@@ -81,6 +83,7 @@ const en = {
   "monitor.data_response": "Data / response",
   "monitor.note": "Note",
   "monitor.unanswered": "no answer",
+  "monitor.rejected": "rejected",
   "monitor.error": "bus error",
 
   "settings.ebus": "eBUS",
@@ -180,6 +183,8 @@ const de: Record<MessageKey, string> = {
   "status.telegrams": "Telegramme",
   "status.unanswered": "Unbeantwortet",
   "status.unanswered_hint": "Vollständige Telegramme, die niemand bestätigt hat, meist weil kein Gerät die Zieladresse hat",
+  "status.rejected": "Abgelehnt",
+  "status.rejected_hint": "Vollständige Telegramme, die der Empfänger mit NAK beantwortet hat (nicht angenommen), z. B. ein Schreibzugriff, den er nicht unterstützt",
   "status.failed": "Busfehler",
   "status.rx_errors": "Empfangsfehler",
   "status.sent": "Gesendet (ok / fehlgeschlagen)",
@@ -203,6 +208,7 @@ const de: Record<MessageKey, string> = {
   "monitor.data_response": "Daten / Antwort",
   "monitor.note": "Hinweis",
   "monitor.unanswered": "keine Antwort",
+  "monitor.rejected": "abgelehnt",
   "monitor.error": "Busfehler",
 
   "settings.ebus": "eBUS",

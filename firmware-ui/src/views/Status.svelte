@@ -74,6 +74,8 @@
         <dd class="num">{s.bus.decoded}</dd>
         <dt title={t("status.unanswered_hint")}>{t("status.unanswered")}</dt>
         <dd class="num">{s.bus.unanswered}</dd>
+        <dt title={t("status.rejected_hint")}>{t("status.rejected")}</dt>
+        <dd class="num">{s.bus.rejected}</dd>
         <dt>{t("status.failed")}</dt>
         <dd class="num">{s.bus.failed}</dd>
         <dt>{t("status.rx_errors")}</dt>

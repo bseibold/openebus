@@ -69,6 +69,8 @@ pub struct Telegram {
     pub response: Option<Vec<u8>>,
     /// Nobody acknowledged the command (the destination is absent).
     pub unanswered: bool,
+    /// The receiver rejected the command (NAK, not repeated).
+    pub rejected: bool,
 }
 
 impl Telegram {
@@ -83,6 +85,7 @@ impl Telegram {
             data: telegram.data.as_slice().to_vec(),
             response: telegram.response.map(|r| r.as_slice().to_vec()),
             unanswered: telegram.unanswered,
+            rejected: telegram.rejected,
         }
     }
 }
@@ -208,6 +211,7 @@ mod tests {
                 data: vec![0xcc, 0x0c, 0x00],
                 response: Some(vec![0x17, 0x00]),
                 unanswered: false,
+                rejected: false,
             })
         );
         assert!(

@@ -28,6 +28,7 @@ export interface Status {
     bytes: number;
     decoded: number;
     unanswered: number;
+    rejected: number;
     failed: number;
     rx_errors: number;
     sent_ok: number;

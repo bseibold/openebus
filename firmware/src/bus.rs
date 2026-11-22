@@ -69,6 +69,7 @@ static DRIVER_STATS: Mutex<Cell<DriverStats>> = Mutex::new(Cell::new(DriverStats
     bytes: 0,
     decoded: 0,
     unanswered: 0,
+    rejected: 0,
     failed: 0,
     rx_errors: 0,
     sent_ok: 0,

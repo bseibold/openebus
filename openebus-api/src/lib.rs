@@ -252,6 +252,9 @@ pub struct TelegramMsg {
     /// Nobody acknowledged the command (the destination is absent).
     #[serde(default, skip_serializing_if = "is_false")]
     pub unanswered: bool,
+    /// The receiver rejected the command (NAK, not repeated).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub rejected: bool,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -269,6 +272,7 @@ impl TelegramMsg {
             data: Hex::from(&telegram.data),
             response: telegram.response.as_ref().map(Hex::from),
             unanswered: telegram.unanswered,
+            rejected: telegram.rejected,
         }
     }
 }
