@@ -23,9 +23,11 @@ pub const TX_CHECK_US: u64 = 500_000;
 /// A `SYN` counts for the check only this long after connecting the pin (one
 /// already on its way does not prove anything).
 const TX_CHECK_MIN_US: u64 = 10_000;
-/// The TX pin is connected only on a stable bus signal: this many `SYN`s
-/// within [`STABLE_WINDOW_US`] (not a bouncing contact or noise).
-pub const STABLE_SYNS: usize = 10;
+/// The bus signal counts as present (and the TX pin is connected) only when
+/// stable: this many `SYN`s within [`STABLE_WINDOW_US`] (not a bouncing
+/// contact or noise). Some SYN generators send a `SYN` only every ~90 ms
+/// (9..13 per second seen), so this stays well below that.
+pub const STABLE_SYNS: usize = 5;
 pub const STABLE_WINDOW_US: u64 = 1_000_000;
 
 /// Counters for the status page.
@@ -39,6 +41,8 @@ pub struct DriverStats {
     pub rx_errors: u32,
     pub sent_ok: u32,
     pub sent_failed: u32,
+    /// Bus signal present (stable `SYN`s, see [`STABLE_SYNS`]).
+    pub signal: bool,
 }
 
 /// Events for the driver. Times are microseconds of one monotonic clock.
@@ -149,7 +153,10 @@ impl Driver {
     }
 
     pub fn stats(&self) -> DriverStats {
-        self.stats
+        DriverStats {
+            signal: self.signal,
+            ..self.stats
+        }
     }
 
     /// Whether sending works now: enabled, TX pin connected and confirmed.
@@ -213,6 +220,23 @@ impl Driver {
         }
     }
 
+    /// Signal present once SYNs are stable (not noise or a bouncing plug),
+    /// lost after [`SIGNAL_TIMEOUT_US`] without any. Checked after every input
+    /// (ticks only come when nothing else happens).
+    fn update_signal(&mut self, now: u64) {
+        let signal = if self.signal {
+            self.last_syn
+                .is_some_and(|t| now.saturating_sub(t) < SIGNAL_TIMEOUT_US)
+        } else {
+            self.stable_signal(now)
+        };
+        if signal != self.signal {
+            self.signal = signal;
+            log::info!("eBUS signal {}", if signal { "present" } else { "lost" });
+            self.publish(None, FromDevice::Status { signal });
+        }
+    }
+
     /// At least [`STABLE_SYNS`] `SYN`s within [`STABLE_WINDOW_US`] up to now.
     fn stable_signal(&self, now: u64) -> bool {
         if self.syn_count < STABLE_SYNS {
@@ -265,17 +289,7 @@ impl Driver {
                     self.publish(Some(conn), FromDevice::Result(ResultMsg::err(id, error)));
                 }
             }
-            Input::Tick => {
-                self.master.on_timeout(now);
-                let signal = self
-                    .last_syn
-                    .is_some_and(|t| now.saturating_sub(t) < SIGNAL_TIMEOUT_US);
-                if signal != self.signal {
-                    self.signal = signal;
-                    log::info!("eBUS signal {}", if signal { "present" } else { "lost" });
-                    self.publish(None, FromDevice::Status { signal });
-                }
-            }
+            Input::Tick => self.master.on_timeout(now),
             Input::ConfigChanged(config) => self.pending_config = Some(config),
         }
 
@@ -290,6 +304,7 @@ impl Driver {
             }
             let _ = self.master.set_config(master_config(&config));
         }
+        self.update_signal(now);
         self.update_tx(now);
 
         while let Some(action) = self.master.poll_action() {

@@ -343,6 +343,7 @@ fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
         image_size,
         slot_size,
         flash_size: ReadStorage::capacity(&crate::flash()),
+        tx_rest_ok: bus::tx_rest_ok(),
         config: config::get(),
         bus,
         arbitration,

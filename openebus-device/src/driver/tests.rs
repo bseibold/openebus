@@ -363,12 +363,17 @@ fn signal_detection() {
     bus.tick_after(10);
     assert!(bus.take_published().is_empty()); // no signal from the start: no change
 
+    // a single SYN (noise) is not a signal yet
     bus.bus(&[SYN]);
+    bus.tick_after(10);
+    assert!(bus.take_published().is_empty());
+    bus.bus(&[SYN; STABLE_SYNS]);
     bus.tick_after(10);
     assert_eq!(
         bus.take_published(),
         [(None, FromDevice::Status { signal: true })]
     );
+    assert!(bus.d.stats().signal);
 
     bus.tick_after(SIGNAL_TIMEOUT_US);
     assert_eq!(
@@ -402,4 +407,18 @@ fn wait_time() {
     bus.bus(&[SYN]); // now waiting for the ACK (25 ms)
     let wait = bus.d.wait_us(bus.now);
     assert!(wait > 0 && wait <= 25_000, "{wait}");
+}
+
+#[test]
+fn signal_without_ticks() {
+    // a busy bus: bytes arrive all the time, so no tick ever fires
+    let mut bus = Bus::new(DEFAULT);
+    for _ in 0..STABLE_SYNS {
+        bus.bus(&[SYN, 0x10, 0x08, 0xb5]);
+    }
+    assert!(bus.d.stats().signal);
+    assert!(
+        bus.take_published()
+            .contains(&(None, FromDevice::Status { signal: true }))
+    );
 }

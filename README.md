@@ -133,7 +133,7 @@ the transmitter-off level that the board file's TX polarity implies; if it
 reads otherwise, the pin is never connected and the log says so.
 
 Switching sending on connects the TX pin to the bus (once the bus signal is
-stable: 10 `SYN`s within a second, so a bouncing plug or noise does not
+stable: 5 `SYN`s within a second, so a bouncing plug or noise does not
 count) and checks that the bus keeps working: a `SYN` must arrive within
 0.5 s. Only then is "sending on" saved; until then a restart switches it off
 again. Without a `SYN` (the pin holds the bus down, e.g. wrong TX polarity

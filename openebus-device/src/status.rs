@@ -30,6 +30,9 @@ pub struct StatusInfo<'a> {
     pub image_size: Option<u32>,
     pub slot_size: Option<u32>,
     pub flash_size: usize,
+    /// The TX line rested at the transmitter-off level at boot (`None`: not
+    /// checked); sending is impossible otherwise.
+    pub tx_rest_ok: Option<bool>,
     pub config: Config,
     pub bus: DriverStats,
     pub arbitration: ArbitrationStats,
@@ -69,9 +72,11 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          \n\
          address:    {address:02x}\n\
          sending:    {tx}\n\
+         TX at rest: {tx_rest}\n\
          lockout:    {lockout}\n\
          retries:    {retries}\n\
          \n\
+         eBUS signal:           {signal}\n\
          eBUS bytes received:   {bytes}\n\
          telegrams decoded:     {decoded}\n\
          telegrams unanswered:  {unanswered}\n\
@@ -105,8 +110,14 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         } else {
             "disabled"
         },
+        tx_rest = match info.tx_rest_ok {
+            Some(true) => "ok (transmitter off)",
+            Some(false) => "WRONG level: sending blocked (TX polarity?)",
+            None => "-",
+        },
         lockout = config.lockout,
         retries = config.retries,
+        signal = if bus.signal { "present" } else { "none" },
         bytes = bus.bytes,
         decoded = bus.decoded,
         unanswered = bus.unanswered,
@@ -143,6 +154,7 @@ struct Json<'a> {
     password_set: bool,
     authorized: bool,
     log_port: u16,
+    tx_rest_ok: Option<bool>,
 }
 
 #[derive(serde::Serialize)]
@@ -178,6 +190,8 @@ struct JsonBus {
     rx_errors: u32,
     sent_ok: u32,
     sent_failed: u32,
+    /// Bus signal present (stable SYNs).
+    signal: bool,
     arbitrations: u32,
     syn_missed: u32,
     /// Measured arbitration delay range in µs, `null` before the first.
@@ -218,6 +232,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             rx_errors: bus.rx_errors,
             sent_ok: bus.sent_ok,
             sent_failed: bus.sent_failed,
+            signal: bus.signal,
             arbitrations: info.arbitration.attempts,
             syn_missed: info.arbitration.missed,
             arbitration_delay_us: info.arbitration.delay_range_us(),
@@ -226,6 +241,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
         password_set: extra.password_set,
         authorized: extra.authorized,
         log_port: info.log_port,
+        tx_rest_ok: info.tx_rest_ok,
     };
     serde_json::to_string(&json).unwrap_or_default()
 }
@@ -238,7 +254,7 @@ pub struct StatusLine {
     pub rssi: Option<i8>,
     pub free_heap: usize,
     pub bus: DriverStats,
-    /// eBUS bytes received since the previous line; 0 means no bus signal.
+    /// eBUS bytes received since the previous line.
     pub new_bytes: u32,
 }
 
@@ -252,7 +268,7 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
         (Some(ip), None) => format!("wifi {ip}"),
         (None, _) => String::from("wifi not connected"),
     };
-    let signal = if info.new_bytes == 0 {
+    let signal = if !info.bus.signal {
         String::from("eBUS no signal")
     } else {
         let per_min = u64::from(info.new_bytes) * 60 / interval_secs.max(1);
@@ -301,6 +317,7 @@ mod tests {
             image_size: Some(831_000),
             slot_size: Some(0x1f0000),
             flash_size: 4 << 20,
+            tx_rest_ok: Some(true),
             config: DEFAULT,
             bus: DriverStats {
                 decoded: 5,
@@ -320,6 +337,7 @@ mod tests {
             "firmware:   812 KB of 1984 KB (flash 4096 KB)\n",
             "address:    ff\n",
             "sending:    disabled\n",
+            "TX at rest: ok (transmitter off)\n",
             "telegrams decoded:     5\n",
             "arbitration delay:     4320 … 4320 µs (target 4300 … 4360)\n",
             "api:    ws://192.168.1.50/ws\n",
@@ -345,6 +363,7 @@ mod tests {
             image_size: None,
             slot_size: None,
             flash_size: 0,
+            tx_rest_ok: None,
             config: DEFAULT,
             bus: DriverStats::default(),
             arbitration: ArbitrationStats::new(),
@@ -366,6 +385,7 @@ mod tests {
             bus: DriverStats {
                 bytes: 5000,
                 decoded: 84,
+                signal: true,
                 ..Default::default()
             },
             new_bytes: 1520,
@@ -377,7 +397,7 @@ mod tests {
              sent 0 ok / 0 failed"
         );
         info.ip = None;
-        info.new_bytes = 0;
+        info.bus.signal = false;
         let text = status_line(&info, 60);
         assert!(text.contains("wifi not connected, "), "{text}");
         assert!(text.contains("eBUS no signal, "), "{text}");
@@ -399,6 +419,7 @@ mod tests {
             image_size: Some(1000),
             slot_size: Some(2000),
             flash_size: 4 << 20,
+            tx_rest_ok: Some(true),
             config: DEFAULT,
             bus: DriverStats {
                 unanswered: 4,

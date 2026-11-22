@@ -60,6 +60,14 @@
         <dd class="mono">{s.config.address}</dd>
         <dt>{t("status.sending")}</dt>
         <dd>{t(s.config.tx_enabled ? "status.enabled" : "status.disabled")}</dd>
+        <dt>{t("status.tx_rest")}</dt>
+        <dd>
+          {#if s.tx_rest_ok === null}–{:else if s.tx_rest_ok}{t("status.tx_rest_ok")}{:else}<span class="bad-text"
+              >{t("status.tx_rest_wrong")}</span
+            >{/if}
+        </dd>
+        <dt>{t("status.signal")}</dt>
+        <dd>{t(s.bus.signal ? "status.signal_present" : "status.signal_none")}</dd>
         <dt>{t("status.bytes")}</dt>
         <dd class="num">{s.bus.bytes}</dd>
         <dt>{t("status.telegrams")}</dt>
@@ -85,3 +93,9 @@
     </Card>
   </div>
 {/if}
+
+<style>
+  .bad-text {
+    color: var(--bad);
+  }
+</style>

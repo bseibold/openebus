@@ -16,7 +16,7 @@
   const nextLanguage = $derived(LANGUAGES[(LANGUAGES.indexOf(i18n.lang) + 1) % LANGUAGES.length]!);
 
   const routeLabel = (r: RouteName) => t(`route.${r}`);
-  const signal = $derived((device.status?.bus.bytes ?? 0) > 0);
+  const signal = $derived(device.status?.bus.signal ?? false);
 
   onMount(() => {
     device.start();

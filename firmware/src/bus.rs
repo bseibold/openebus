@@ -73,6 +73,7 @@ static DRIVER_STATS: Mutex<Cell<DriverStats>> = Mutex::new(Cell::new(DriverStats
     rx_errors: 0,
     sent_ok: 0,
     sent_failed: 0,
+    signal: false,
 }));
 static ARBITRATION_STATS: Mutex<Cell<ArbitrationStats>> =
     Mutex::new(Cell::new(ArbitrationStats::new()));
@@ -202,7 +203,21 @@ fn send_byte(byte: u8) {
 /// the transmitter on) a few times and compares it with
 /// [`board::TX_OFF_LEVEL`]. A floating line (no pull resistor on the board)
 /// reads at random; then the bus check after connecting still applies.
+/// Result of [`tx_rests_off`] at boot (`None`: board without TX pin).
+static TX_REST_OK: Mutex<Cell<Option<bool>>> = Mutex::new(Cell::new(None));
+
+/// Whether the TX line rested at the transmitter-off level at boot.
+pub fn tx_rest_ok() -> Option<bool> {
+    critical_section::with(|cs| TX_REST_OK.borrow(cs).get())
+}
+
 async fn tx_rests_off(pin: &mut AnyPin<'static>) -> bool {
+    let ok = check_tx_rest(pin).await;
+    critical_section::with(|cs| TX_REST_OK.borrow(cs).set(Some(ok)));
+    ok
+}
+
+async fn check_tx_rest(pin: &mut AnyPin<'static>) -> bool {
     // leaves the pin as an input without pull, like after reset
     let input = GpioInput::new(pin.reborrow(), InputConfig::default().with_pull(Pull::None));
     let mut levels = [Level::Low; 5];

@@ -32,6 +32,8 @@ export interface Status {
     rx_errors: number;
     sent_ok: number;
     sent_failed: number;
+    /** Bus signal present (stable SYNs). */
+    signal: boolean;
     arbitrations: number;
     syn_missed: number;
     arbitration_delay_us: [number, number] | null;
@@ -41,6 +43,8 @@ export interface Status {
   /** The password sent with this request was right (or none is set). */
   authorized: boolean;
   log_port: number;
+  /** The TX line rested at the transmitter-off level at boot (null: not checked). */
+  tx_rest_ok: boolean | null;
 }
 
 export class ApiError extends Error {

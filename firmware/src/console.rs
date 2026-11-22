@@ -109,7 +109,7 @@ fn status() {
         slot.map_or(0, |b| b / 1024)
     );
     print!(
-        "password:   {}\r\naddress:    {:02x}, sending {}\r\neBUS:       {} bytes, {} telegrams, {} unanswered, {} failed\r\n",
+        "password:   {}\r\naddress:    {:02x}, sending {}\r\neBUS:       signal {}, {} bytes, {} telegrams, {} unanswered, {} failed\r\n",
         if auth::password_set() {
             "set"
         } else {
@@ -121,6 +121,7 @@ fn status() {
         } else {
             "disabled"
         },
+        if stats.signal { "present" } else { "none" },
         stats.bytes,
         stats.decoded,
         stats.unanswered,
