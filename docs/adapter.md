@@ -1,0 +1,182 @@
+# The adapter
+
+Everything about operating an adapter with the openebus firmware: web
+interface, serial console, LEDs, password, sending and updates. First
+installation: see [getting-started.md](getting-started.md).
+
+## Interfaces at a glance
+
+| Interface | Address | For |
+|---|---|---|
+| Web interface | `http://<adapter>/` | status, live bus monitor, settings, firmware update |
+| WebSocket API | `ws://<adapter>/ws` | programs: telegrams, sending, settings ([websocket-api.md](websocket-api.md)) |
+| HTTP API | `http://<adapter>/api/...` | status JSON, settings, updates ([websocket-api.md](websocket-api.md#http-api)) |
+| Status text | `http://<adapter>/status` | `curl`-friendly status |
+| Log | TCP port 3333 (`nc <adapter> 3333`) | debugging |
+| Serial console | USB, any baud rate | WiFi and password without network, log |
+
+`<adapter>` is the IP address or the host name `openebus-XXXXXX`.
+
+## Web interface
+
+| Page | Shows |
+|---|---|
+| **Status** | firmware version and build, board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
+| **Monitor** | live telegrams and bus errors (with their raw bytes), filter, pause |
+| **Settings** | eBUS (sending on/off, master address, lockout, retries), WiFi network, password, restart |
+| **Update** | firmware upload |
+
+The interface is in English and German (language switch in the header). The
+header badge shows whether the bus signal is present.
+
+## LEDs (eBUS Adapter Shield v5)
+
+| LED | Meaning |
+|---|---|
+| blue | flashes on bus activity (received or sent bytes) |
+| green | flashes on network activity (HTTP, WebSocket) |
+| red | blinks once per second while something is wrong: no WiFi connection, no bus signal, or a failed transmit check. Blue and green stay off meanwhile. |
+
+## Serial console
+
+Connect USB and open the serial port with any terminal program (`picocom`,
+`screen`, PuTTY; any baud rate). The console works from boot on, also while
+the WiFi setup access point is open, and shows the log.
+
+| Command | Does |
+|---|---|
+| `status` | firmware, WiFi, password, bus counters |
+| `wifi <ssid> [password]` | save a network and restart |
+| `wifi forget` | forget the network, restart into the setup access point |
+| `password <new password>` | set the web interface password |
+| `password clear` | remove the password |
+| `reboot` | restart |
+| `help` | list the commands |
+
+Values with spaces go in double quotes: `wifi "My Network" "my pass phrase"`.
+Inside quotes, `\"` and `\\` stand for `"` and `\`.
+
+A status line is logged every minute:
+
+```text
+status: up 2d 04:12:33, wifi 192.168.1.50 -61 dBm, heap 41210 B, eBUS 4210 bytes/min, 182311 telegrams, 20517 unanswered, 3 failed, 0 rx errors, sent 412 ok / 0 failed
+```
+
+## WiFi
+
+- Without a saved network, or if it cannot be reached at boot, the adapter
+  opens the setup access point `openebus-XXXXXX` with a captive portal. While
+  it is open, the adapter restarts after 10 minutes to try the saved network
+  again (e.g. after a router outage).
+- Change the network in the web interface (Settings → WiFi) or on the console;
+  the adapter restarts and joins the new network. If that fails, it opens the
+  setup access point.
+- The adapter keeps listening on the bus while WiFi is being set up.
+
+## Password
+
+Without a password, anyone in your network can change settings, send on the
+bus (once sending is enabled) and install firmware; the web interface warns
+about this. With a password set, these need it:
+
+- in the web interface: settings, WiFi, password, firmware update, restart;
+- in the HTTP API: every `POST`, as HTTP Basic authentication with any user
+  name (`curl -u :<password> ...`);
+- in the WebSocket API: `send` and `set_config`, after a `login` message.
+  The CLI reads the password from `OPENEBUS_PASSWORD`.
+
+Reading the status and watching telegrams stays open to everyone.
+
+The adapter stores only a salted, iterated SHA-256 hash. A wrong password
+costs one second. Plain HTTP carries the password unencrypted, so use the
+adapter in your own network only. A forgotten password is removed with
+`password clear` on the serial console.
+
+## Sending
+
+Sending is **off** after installation. With sending off the TX pin is not
+even configured, so the adapter cannot disturb the bus.
+
+Enable it in the web interface (Settings → eBUS) or with
+`openebus <adapter> config --tx on`. What happens then:
+
+1. At every boot, the firmware first checks that the TX line is at the level
+   it expects with the transmitter off. If not (wrong board file), sending
+   stays unavailable and the status page says so ("TX at rest").
+2. The TX pin is connected only once the bus signal is stable (5 `SYN`s
+   within a second).
+3. A `SYN` must then arrive within 0.5 s, proving the bus still works with the
+   transmitter connected. Only then is "sending on" saved. Without a `SYN`,
+   the adapter switches sending off, saves that, and restarts to release the
+   pin.
+
+Settings:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| master address | `ff` | own address; `ff` has the lowest priority, so the adapter yields to all heating devices |
+| lockout | 3 | `SYN`s to wait after own bus access before the next (0–25) |
+| retries | 3 | new attempts after lost arbitration |
+
+Requests are processed one at a time; up to 8 wait in a queue. Each takes
+about 30–70 ms on the bus. Telegrams sent by the adapter appear in the monitor
+like all others.
+
+The adapter does not answer requests addressed to it (it has no slave
+function).
+
+### Results of a send
+
+| Result | Meaning |
+|---|---|
+| ok, with response | master-slave telegram answered |
+| ok, without response | master-master or broadcast telegram delivered |
+| `arbitration_lost` | another master won more often than `retries` allows |
+| `access_timeout` | no bus access within 2 s (busy bus or no signal) |
+| `collision` | a sent byte came back different |
+| `no_ack` | the destination did not acknowledge (absent or wrong address) |
+| `nak` | the destination rejected the command twice |
+| `no_response`, `invalid_response`, `response_crc` | the slave's response was missing or broken |
+| `tx_disabled` | sending is off |
+| `queue_full` | more than 8 requests waiting |
+
+## Firmware updates
+
+Updates go over WiFi; USB is only needed for the first installation.
+
+- **Web interface:** Update page, pick the `.bin` file.
+- **Command line:** `tools/ota-update.sh <adapter>` builds the firmware and
+  uploads it (set `OPENEBUS_PASSWORD` once a password is set).
+
+The image is written to the inactive app slot, its CRC-32 is checked, and
+only then is it activated and the adapter restarted. A new firmware marks
+itself valid after it has run for 60 s with WiFi connected.
+
+To make an image by hand: `espflash save-image --chip esp32c3
+target/riscv32imc-unknown-none-elf/release/openebus-firmware openebus.bin` in
+`firmware/`.
+
+## Counters
+
+| Counter | Meaning |
+|---|---|
+| telegrams decoded | complete, valid telegrams |
+| unanswered | commands nobody acknowledged (absent destination); normal on many buses, e.g. a controller asking for an optional module that is not installed |
+| rejected | commands the receiver answered with NAK and that were not repeated successfully |
+| failed | bytes between two `SYN`s that formed no valid telegram (collisions, noise) |
+| receive errors | UART framing errors (signal quality) |
+| sent ok / failed | own requests |
+| arbitrations, SYNs missed | own bus access attempts; how often the address could not be sent in time |
+| arbitration delay | measured time from the `SYN` start edge to the own address, target 4300–4360 µs |
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| No bus signal although connected | wiring, or the board file's RX polarity is wrong (no `SYN` decoded) |
+| Many receive errors | weak signal, loose contact, long unshielded wires near mains |
+| "TX at rest" shows a mismatch | the board file's TX polarity does not match the hardware; sending stays off |
+| Sending switched itself off after enabling | the transmit check found no `SYN` with the transmitter connected; see the log |
+| `access_timeout` on every send | no bus signal, or the arbitration delay is outside the target (status page) |
+| Web interface says it was not built into this firmware | the firmware was built without Node.js; install it and rebuild |
+| The adapter restarts every 10 minutes | the saved network is unreachable: the setup access point is open in between |

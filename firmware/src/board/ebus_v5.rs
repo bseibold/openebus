@@ -9,27 +9,26 @@
 //! | 9    | button + blue LED (pull-up, strapping pin): bus activity |
 //! | 20   | green LED (also RX on headers): network activity         |
 //! | 21   | red LED (also TX on headers): errors                     |
+//! | 18/19| USB (serial/JTAG: console and log)                       |
 //!
 //! The LEDs are active low. They are driven open-drain: "on" pulls the pin
 //! low, "off" releases it, so pressing the button (GPIO9 to ground) never
 //! shorts a driven output.
-//! | 18/19| USB (serial/JTAG, used for logging)        |
 
 use esp_hal::gpio::Level;
 
 pub const NAME: &str = "eBUS Adapter Shield v5 (ESP32-C3)";
 
 // Signal polarity of the eBUS transceiver: both lines are inverted on this
-// board (GPIO7 low = bus HIGH; GPIO10 high pulls the bus LOW). Not yet
-// verified with this firmware: with the wrong setting, no SYN (0xAA) symbols
-// are decoded.
+// board (GPIO7 low = bus HIGH; GPIO10 high pulls the bus LOW). Verified on
+// hardware (receiving, transmit check and sending work).
 pub const EBUS_RX_INVERTED: bool = true;
 pub const EBUS_TX_INVERTED: bool = true;
 
-// TODO(verify on hardware): signal delays of the transceiver (§10.9) plus UART
-// TX start latency. The address is written this much earlier than tZmin after
-// the received SYN start edge; tune with the arbitration delay statistics on
-// the status page (target: 4300…4360 µs).
+// Signal delays of the transceiver (§10.9) plus UART TX start latency: the
+// address is written this much earlier than tZmin after the received SYN
+// start edge. Tuned with the arbitration delay statistics on the status page
+// (target 4300…4360 µs; measured 4321 µs with 0 on this board).
 pub const ARBITRATION_ADVANCE_US: u64 = 0;
 
 /// LEDs light at low level (verified on hardware).

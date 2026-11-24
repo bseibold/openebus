@@ -1,0 +1,198 @@
+# Adapter API
+
+The adapter offers a WebSocket API for programs (telegrams, sending,
+settings) and a small HTTP API (status, settings, WiFi, password, updates).
+The message types are defined in `openebus-api/src/lib.rs`; the Rust host
+library `openebus` implements a client.
+
+## WebSocket API
+
+Endpoint: `ws://<adapter>/ws`, protocol version **1**.
+
+- One JSON object per text frame, with a `"type"` field.
+- Bus bytes are lowercase hex strings: a single byte as two digits (`"08"`),
+  byte sequences as consecutive pairs (`"0d0100"`; empty: `""`).
+- Timestamps (`ts`) are milliseconds since the adapter started.
+- Up to 8 connections at a time (shared with HTTP requests).
+- WebSocket pings are answered. Clients should ping regularly (the host
+  library does every 10 s) and treat 30 s without any message as a dead
+  connection: an adapter that restarts or loses WiFi cannot send a close.
+
+### Session
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as Adapter
+    C->>A: WebSocket upgrade GET /ws
+    A-->>C: hello (protocol, firmware, board, config, login_required)
+    A-->>C: status (signal)
+    opt password set and client wants to send or change settings
+        C->>A: login (password)
+        A-->>C: config (or error unauthorized)
+    end
+    loop bus traffic
+        A-->>C: telegram / bus_error / status
+    end
+    C->>A: send (id 7, dst, pb, sb, data)
+    A-->>C: telegram (own, from the echo)
+    A-->>C: result (id 7, ok, response)
+```
+
+### Client → adapter
+
+| `type` | Fields | Answer |
+|---|---|---|
+| `send` | `id` (number, chosen by the client), `dst`, `pb`, `sb`, `data` (optional) | `result` with the same `id` |
+| `get_config` | – | `config` |
+| `set_config` | any of `address`, `tx_enabled`, `lockout`, `retries` | `config` with the new settings, or `error` |
+| `login` | `password` | `config` on success, `error` `unauthorized` otherwise |
+
+```json
+{"type":"send","id":7,"dst":"08","pb":"07","sb":"04","data":""}
+{"type":"get_config"}
+{"type":"set_config","tx_enabled":true}
+{"type":"login","password":"secret"}
+```
+
+With a password set, `send` and `set_config` need a `login` first (or HTTP
+Basic authentication on the upgrade request); otherwise they are answered
+with `unauthorized`.
+
+### Adapter → client
+
+| `type` | Fields | When |
+|---|---|---|
+| `hello` | `protocol`, `firmware`, `board`, `config`, `login_required` | first message |
+| `telegram` | `ts`, `src`, `dst`, `pb`, `sb`, `data`, `response`?, `unanswered`?, `rejected`? | every valid telegram, own ones included |
+| `bus_error` | `ts`, `error`, `raw`? | bytes between two `SYN`s that formed no valid telegram |
+| `result` | `id`, `ok`, `response`?, `error`? | outcome of a `send` |
+| `config` | `address`, `tx_enabled`, `lockout`, `retries` | answer to `get_config`, `set_config`, `login`; also when settings change |
+| `status` | `signal` | after `hello`, and when the bus signal appears or disappears |
+| `error` | `error`, `message` | a client message could not be processed |
+
+Fields marked `?` are left out when empty or false.
+
+```json
+{"type":"hello","protocol":1,"firmware":"0.1.0 (a1b2c3d4, build 20261122-163212)","board":"eBUS Adapter Shield v5 (ESP32-C3)","config":{"address":"ff","tx_enabled":false,"lockout":3,"retries":3},"login_required":true}
+{"type":"status","signal":true}
+{"type":"telegram","ts":81234,"src":"30","dst":"08","pb":"50","sb":"22","data":"cc0c00","response":"5300"}
+{"type":"telegram","ts":81530,"src":"10","dst":"76","pb":"07","sb":"04","data":"","unanswered":true}
+{"type":"bus_error","ts":82011,"error":"command CRC mismatch (calculated 5e, received 99)","raw":"3008502203cc0c0099"}
+{"type":"result","id":7,"ok":true,"response":"19012900400401600000"}
+{"type":"result","id":8,"ok":false,"error":"no_ack"}
+{"type":"error","error":"unauthorized","message":"login required"}
+```
+
+### Telegram fields
+
+| Field | Meaning |
+|---|---|
+| `src` | sender (master address) |
+| `dst` | destination: slave, master, or `fe` (broadcast) |
+| `pb`, `sb` | primary and secondary command |
+| `data` | command data (without length byte and CRC) |
+| `response` | slave response data (master-slave telegrams; also accepted from a master that answers like a slave) |
+| `unanswered` | nobody acknowledged the command |
+| `rejected` | the receiver answered NAK and no repeat succeeded |
+
+### Error codes
+
+Used in `result.error` and `error.error`:
+
+| Code | Meaning |
+|---|---|
+| `arbitration_lost` | lost arbitration more often than `retries` allows |
+| `access_timeout` | no bus access within 2 s |
+| `collision` | a sent byte came back different |
+| `echo_timeout` | no echo of a sent byte |
+| `no_ack` | no acknowledge from the destination |
+| `nak` | the destination rejected the command (also after the repeat) |
+| `invalid_ack` | neither ACK nor NAK received |
+| `no_response` | no slave response |
+| `invalid_response` | malformed slave response |
+| `response_crc` | CRC error in the slave response |
+| `tx_disabled` | sending is disabled in the settings |
+| `queue_full` | more than 8 requests waiting |
+| `own_address` | the destination is the adapter's own address |
+| `invalid` | malformed message or invalid value |
+| `unauthorized` | needs a login |
+
+### Behaviour
+
+- Requests are processed one at a time, in order, from a queue of 8 shared by
+  all connections. Results go only to the connection that sent the request;
+  telegrams, status and settings changes go to all.
+- A client that does not read fast enough loses messages (the adapter does
+  not block the bus for slow clients).
+- `set_config` with `tx_enabled: true` returns at once; the transmit check
+  runs afterwards. If it fails, the adapter saves `tx_enabled: false` and
+  restarts; after reconnecting, the `hello` shows sending disabled.
+- Settings: `address` must be a master address; `lockout` 0–25.
+
+## HTTP API
+
+| Method | Path | Password | Body / answer |
+|---|---|---|---|
+| GET | `/` and `/assets/...` | – | web interface |
+| GET | `/status` | – | status as text |
+| GET | `/api/status` | – | status as JSON (below) |
+| POST | `/api/login` | yes | checks the password: 200 or 401 |
+| POST | `/api/config` | yes | `{"tx_enabled": true, ...}` as in `set_config`; answers the new config |
+| POST | `/api/wifi` | yes | `{"ssid": "...", "password": "..."}`; saves and restarts |
+| POST | `/api/wifi/forget` | yes | restarts into the setup access point |
+| POST | `/api/password` | yes | `{"password": "new"}` or `{"password": null}` to remove it |
+| POST | `/api/reboot` | yes | restarts |
+| POST | `/update?size=<bytes>&crc=<crc32>` | yes | firmware image as body (below) |
+| GET | `/ws` | – | WebSocket API |
+
+"Password: yes" applies once a password is set: HTTP Basic authentication
+with any user name, e.g. `curl -u :secret -X POST http://<adapter>/api/reboot`.
+
+### Status JSON
+
+```json
+{
+  "firmware": {"version": "0.1.0", "commit": "a1b2c3d4", "build": "20261122-163212"},
+  "board": "eBUS Adapter Shield v5 (ESP32-C3)",
+  "uptime_secs": 86400,
+  "wifi": {"ssid": "home", "ip": "192.168.1.50", "rssi": -61},
+  "memory": {"heap_free": 41210, "heap_total": 140048, "ram_total": 327680,
+             "image_size": 1240000, "slot_size": 2031616, "flash_size": 4194304},
+  "config": {"address": "ff", "tx_enabled": true, "lockout": 3, "retries": 3},
+  "bus": {"bytes": 4810233, "decoded": 182311, "unanswered": 20517, "rejected": 12,
+          "failed": 3, "rx_errors": 0, "sent_ok": 412, "sent_failed": 0, "signal": true,
+          "arbitrations": 415, "syn_missed": 0,
+          "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360]},
+  "password_set": true,
+  "authorized": false,
+  "log_port": 3333,
+  "tx_rest_ok": true
+}
+```
+
+### Firmware upload
+
+`POST /update?size=<bytes>&crc=<zlib CRC-32 of the image>` with the image
+(`espflash save-image` output) as body. The answer is streamed as text lines:
+`PROGRESS:<received>,<total>` while writing, then `DONE:...` or
+`ERROR:...`. After `DONE`, the adapter restarts into the new firmware.
+`tools/ota-update.sh` does all of this.
+
+## Host library
+
+```rust
+use openebus::{Client, Request};
+
+let client = Client::connect("ws://openebus-a1b2c3/ws").await?;
+// client.login("secret").await?;   // if a password is set
+let response = client.send(Request::new(0x08, 0x07, 0x04, &[])?).await?;
+
+let mut telegrams = client.telegrams();
+while let Some(telegram) = telegrams.recv().await {
+    println!("{telegram}");
+}
+```
+
+`Client` also implements the `openebus::Adapter` trait, the interface
+`openebus-daemon` uses (see [architecture.md](architecture.md#host-library-openebus)).

@@ -1,0 +1,241 @@
+# Development
+
+Building, testing and changing openebus. For how the parts fit together, read
+[architecture.md](architecture.md) first.
+
+## Prerequisites
+
+| For | Needs |
+|---|---|
+| host crates, tests | Rust 1.95 or newer (`rustup`) |
+| firmware | `rustup target add riscv32imc-unknown-none-elf`, `cargo install espflash --locked` |
+| web interfaces | Node.js 20 or newer with npm |
+| hardware designs | KiCad 9, Python 3 |
+
+## Repository layout
+
+```text
+openebus/
+├── Cargo.toml            workspace with all host-side crates
+├── ebus-protocol/        eBUS layer 2 (no_std, no alloc, no dependencies)
+├── openebus-api/         WebSocket message types (no_std + alloc)
+├── openebus-device/      firmware logic, tested on the host (no_std + alloc)
+├── firmware/             ESP32 application (own workspace, ESP target)
+│   ├── src/board/        one file per adapter board
+│   └── patches/          patched copies of two dependencies
+├── firmware-ui/          the adapter's web interface (Svelte)
+├── openebus/             host library (tokio)
+├── openebus-cli/         command line tool `openebus`
+├── ebus-decode/          decoding with TOML definitions
+├── definitions/          device definition library
+├── openebus-daemon/      daemon: API, web UI (frontend/), plugins
+├── hardware/             KiCad schematic sketches
+├── tools/ota-update.sh   build and upload firmware over WiFi
+└── docs/                 this documentation
+```
+
+## Host crates
+
+```sh
+cargo build                       # everything in the workspace
+cargo test                        # all host tests, firmware logic included
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+```
+
+`openebus-device` and `ebus-protocol` are `no_std` but build and test on the
+host like any crate. Most firmware behaviour (bus driver, master, arbitration
+decisions, HTTP routing, OTA upload, password, console) is tested here,
+without hardware.
+
+## Firmware
+
+```sh
+cd firmware
+cargo build --release             # build
+cargo run --release               # build, flash over USB, show the log
+../tools/ota-update.sh <adapter>  # build and upload over WiFi
+```
+
+- `firmware/` is not part of the root workspace: it builds for
+  `riscv32imc-unknown-none-elf` with its own `.cargo/config.toml`.
+- `cargo run` flashes bootloader, partition table and app into `ota_0`, and
+  erases `otadata` so the adapter boots `ota_0` even after OTA updates. NVS
+  (WiFi network, settings, password) is kept.
+- Log level: `ESP_LOG` in `firmware/.cargo/esp-config.toml` (`debug` also
+  shows arbitration-only frames).
+- `firmware/build.rs` embeds the version (`OPENEBUS_COMMIT`, with `-dirty`
+  for uncommitted changes, and `OPENEBUS_BUILD`, the build time) and the web
+  interface.
+
+### Web interface of the adapter
+
+`firmware/build.rs` builds `firmware-ui/` when needed: `npm ci` when
+`node_modules` is missing, `npm run build` when a source file is newer than
+`dist/`. The result is embedded gzipped. Without npm, or with
+`OPENEBUS_SKIP_UI` set, the existing build is embedded; without any, the
+firmware serves a short note instead.
+
+For UI development:
+
+```sh
+cd firmware-ui
+npm ci
+npm run dev       # Vite dev server
+npm run check     # type check
+npm test          # unit tests
+```
+
+### Adding a board
+
+```mermaid
+flowchart LR
+    a["copy src/board/ebus_v5.rs<br/>to src/board/my_board.rs"] --> b["set pins in take_board!,<br/>NAME, polarities, LEDs"]
+    b --> c["register in board/mod.rs"]
+    c --> d["feature board-my-board<br/>in Cargo.toml"]
+    d --> e["check partitions.csv<br/>against the flash size"]
+    e --> f["build with<br/>--no-default-features<br/>--features board-my-board"]
+```
+
+1. Copy `firmware/src/board/ebus_v5.rs` to `firmware/src/board/<board>.rs`
+   and adjust the pins in `take_board!` and the constants:
+
+   | Constant | Meaning |
+   |---|---|
+   | `NAME` | shown in the status and API |
+   | `EBUS_RX_INVERTED` | RX pin low means bus HIGH |
+   | `EBUS_TX_INVERTED` | TX pin high pulls the bus LOW |
+   | `ARBITRATION_ADVANCE_US` | send the arbitration address this much earlier to compensate transceiver and UART delays |
+   | `LED_ON`, `LED_OPEN_DRAIN` | LED polarity and drive |
+
+2. Register it in `firmware/src/board/mod.rs` (`#[cfg(feature = ...)] mod ...;
+   pub use ...::*;` and in the `compile_error!` guard).
+3. In `firmware/Cargo.toml`, add `board-<board> = ["<chip>"]`, and a chip
+   feature like `esp32c3` if the chip is new.
+4. Check `firmware/partitions.csv` against the flash size.
+5. Build with `cargo build --release --no-default-features --features
+   board-<board> --target <target>`:
+
+   | Chip | Target | Toolchain |
+   |---|---|---|
+   | ESP32-C2, C3 | `riscv32imc-unknown-none-elf` | stable |
+   | ESP32-C5, C6, C61, H2 | `riscv32imac-unknown-none-elf` | stable |
+   | ESP32-P4 | `riscv32imafc-unknown-none-elf` | stable |
+   | ESP32, S2, S3 | `xtensa-*-none-elf` | `esp` (install with `espup`) |
+
+Getting the polarities right on a new board:
+
+- **RX:** with the wrong setting, no `SYN` is decoded and the bus signal
+  stays absent. Flip `EBUS_RX_INVERTED`.
+- **TX:** leave sending off, and look at "TX at rest" on the status page. It
+  reads the TX line at boot (input, no pull) and compares it with the level
+  the setting implies for "transmitter off". Only enable sending once it
+  matches; the transmit check catches the remaining cases.
+- **Arbitration timing:** after enabling sending, send a few requests and
+  check the measured arbitration delay on the status page; adjust
+  `ARBITRATION_ADVANCE_US` until it is within 4300–4360 µs.
+
+### Patched dependencies
+
+Two dependencies are used as patched copies in `firmware/patches/` (see
+`[patch.crates-io]` in `firmware/Cargo.toml`). Drop them once upstream fixes
+the issues.
+
+- **esp-hal-wifimanager 0.6.7**
+  ([upstream](https://github.com/filipton/esp-hal-wifimanager)) declares a
+  nightly-only `#![feature(...)]` it does not use on stable; the copy removes
+  that line.
+- **esp-storage 0.10.0** ([upstream](https://github.com/esp-rs/esp-hal))
+  detects the flash size from the chip ID each time a `FlashStorage` is
+  created. On the ESP32-C3 that detection returns 0 once flash has been read,
+  after which every flash access fails (unavailable settings, failing
+  updates). The copy keeps the size detected first.
+
+## openebus-daemon
+
+```sh
+cd openebus-daemon
+make build        # frontend (npm ci && npm run build), then cargo build --release
+make check        # fmt, clippy, tests, frontend checks
+make install      # build, then restart the systemd user service
+```
+
+Frontend development: `cd frontend && npm ci && npm run dev` (proxies `/api`
+to a daemon on port 8090). After API changes, `npm run gen:api` regenerates
+the TypeScript types from the daemon's OpenAPI description. See
+[openebus-daemon/README.md](../openebus-daemon/README.md).
+
+## Hardware designs
+
+`hardware/` holds two adapter variants as generated KiCad projects. Each
+`gen.py` defines the circuit in Python; `hardware/check.sh <directory>`
+regenerates the project, runs KiCad's rule check, compares netlists and
+exports the PDF. Edits made in KiCad are lost on the next generation. These
+are untested sketches; see [hardware/README.md](../hardware/README.md).
+
+## Conventions
+
+- **Language:** English for all names, comments, log messages and
+  documentation; German appears only as translations in UI texts and
+  definitions.
+- **Spec references:** section numbers (§) in comments refer to the eBUS
+  specification "Physikalische Schicht – OSI 1, Verbindungsschicht – OSI 2",
+  V1.3.1.
+- **Sans-IO:** protocol and device logic take time and input as arguments and
+  return actions; hardware access stays in `firmware/`. New logic goes into
+  `openebus-device` with tests where possible.
+- **Safety first on the bus:** anything that can send must be off by default
+  and fail towards not sending.
+- **Commits:** small, with a message that says what changed and why.
+
+## Open points
+
+- [ ] Verify OTA rollback with the bundled bootloader: the new firmware boots
+  as "pending" and confirms itself after 60 s, but whether a broken update is
+  rolled back depends on the bootloader's rollback support. Without it, a
+  firmware that crashes at boot needs USB to recover. Test updates on the
+  bench first.
+- [ ] Slave function: answering requests to the adapter's slave address, and
+  ACK for master-master telegrams to it.
+- [ ] Python bindings for the host library.
+- [ ] Firmware integration tests in Espressif's emulator
+  ([esp-emulator](https://github.com/espressif/esp-emulator)): a Rust harness
+  would play the bus on UART1 (`--uart1-tcp`) and check what the firmware
+  decodes. Open: whether the RX edge interrupt fires (arbitration may need pin
+  stimulus via `--cosim-tcp`), and whether the WebSocket API is reachable over
+  the emulated WiFi. Timing cannot be checked this way.
+
+Done: RX/TX polarity, LED polarity and sending on the v5 board (arbitration
+delay 4321 µs with `ARBITRATION_ADVANCE_US = 0`).
+
+## Idea: a standalone adapter
+
+Decoding, MQTT and polling on the adapter itself, so it needs no host.
+Checked, not started:
+
+```mermaid
+flowchart LR
+    bus(["eBUS"]) --> fw["adapter firmware<br/>+ decoding tables in flash<br/>+ latest values in RAM<br/>+ MQTT client + polling"]
+    fw -- MQTT --> broker["MQTT broker"] --> ha["Home Assistant"]
+```
+
+- **Decoding:** port `ebus-decode` to `no_std` + alloc (file loading stays an
+  optional feature for hosts) and generate fixed tables from the definition
+  library at build time. Names, units, labels and texts then live in flash;
+  the whole library (590 KB of TOML, 41 device files) is estimated at
+  150–250 KB of tables. Which device type is at which address becomes a
+  setting.
+- **Latest values:** no strings in RAM. Per value an index into the tables
+  (2 bytes), the value (4), the time (4) and flags (changed, discovery sent):
+  about 12 bytes, ~5 KB for 400 values. A fixed array with one slot per
+  field of the configured devices needs no allocation.
+- **MQTT:** an embedded async MQTT client as one more task and socket:
+  retained per-value topics and Home Assistant discovery. A few KB of
+  buffers.
+- **Polling:** read list as a setting; requests go straight into the bus
+  driver's queue, paced as on the host.
+- **Shared code:** the poll and MQTT logic in `no_std` crates used by both the
+  firmware and host programs.
+- **Budget:** firmware about 1.2 of 1.98 MB per app slot; about 75–80 KB of
+  the ~90 KB free heap left (to be checked under load). History and databases
+  stay on a host (fed from MQTT if needed).
