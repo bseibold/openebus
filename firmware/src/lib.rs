@@ -24,6 +24,8 @@ pub mod rollback;
 pub mod rtcmem;
 pub mod secure_boot;
 pub mod status_log;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod ui;
 pub mod updates;
 pub mod values;

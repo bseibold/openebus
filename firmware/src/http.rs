@@ -45,6 +45,9 @@ pub const WORKERS: usize = bus::MAX_CLIENTS;
 
 /// Largest accepted JSON request body.
 const MAX_BODY: usize = 512;
+/// Longest body of the requests that carry lists or certificates
+/// (`/api/devices`, `/api/mqtt` with a CA certificate in PEM).
+const MAX_LARGE_BODY: usize = 8192;
 
 const JSON: &str = "application/json";
 
@@ -274,8 +277,12 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let _ = respond_json(socket, "200 OK", &json).await;
         }
         Route::DevicesSet => {
-            let Some(body) =
-                json_body::<Vec<openebus_device::values::DeviceSetting>>(socket, &request).await
+            let Some(body) = json_body_max::<Vec<openebus_device::values::DeviceSetting>>(
+                socket,
+                &request,
+                MAX_LARGE_BODY,
+            )
+            .await
             else {
                 return;
             };
@@ -302,8 +309,12 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let _ = respond_json(socket, "200 OK", &json).await;
         }
         Route::MqttSet => {
-            let Some(body) =
-                json_body::<openebus_device::mqtt::MqttSettingsUpdate>(socket, &request).await
+            let Some(body) = json_body_max::<openebus_device::mqtt::MqttSettingsUpdate>(
+                socket,
+                &request,
+                MAX_LARGE_BODY,
+            )
+            .await
             else {
                 return;
             };
@@ -437,7 +448,16 @@ async fn json_body<T: serde::de::DeserializeOwned>(
     socket: &mut TcpSocket<'_>,
     request: &Request<'_>,
 ) -> Option<T> {
-    let Some(body) = read_body(socket, request).await else {
+    json_body_max(socket, request, MAX_BODY).await
+}
+
+/// [`json_body`] with a body of at most `max` bytes.
+async fn json_body_max<T: serde::de::DeserializeOwned>(
+    socket: &mut TcpSocket<'_>,
+    request: &Request<'_>,
+    max: usize,
+) -> Option<T> {
+    let Some(body) = read_body(socket, request, max).await else {
         error(socket, "400 Bad Request", "missing or too large body").await;
         return None;
     };
@@ -455,9 +475,13 @@ async fn json_body<T: serde::de::DeserializeOwned>(
     }
 }
 
-async fn read_body(socket: &mut TcpSocket<'_>, request: &Request<'_>) -> Option<Vec<u8>> {
+async fn read_body(
+    socket: &mut TcpSocket<'_>,
+    request: &Request<'_>,
+    max: usize,
+) -> Option<Vec<u8>> {
     let len = request.content_length?;
-    if len > MAX_BODY || request.body.len() > len {
+    if len > max || request.body.len() > len {
         return None;
     }
     let mut body = Vec::with_capacity(len);

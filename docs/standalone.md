@@ -21,7 +21,7 @@ flowchart LR
 | Step | What | State |
 |---|---|---|
 | 1 | Decoder without `std`, compiled-in definitions, device bindings, values page, replay test | done |
-| 2 | MQTT client, retained value topics, Home Assistant discovery | done (plain MQTT, no TLS yet) |
+| 2 | MQTT client, retained value topics, Home Assistant discovery | done (with TLS) |
 | 3 | Polling (read list as a setting) | open |
 
 ## Definitions on the adapter
@@ -84,10 +84,16 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
 
 - Settings (`GET /api/mqtt`, `POST /api/mqtt`, both with the password,
   any subset of fields; the password is never returned, `"password": ""`
-  removes it): `enabled`, `host` (name or IPv4), `port` (1883), `username`,
+  removes it): `enabled`, `host` (name or IPv4), `port` (1883), `tls`
+  (off), `ca_cert` (write only: a CA certificate in PEM, `""` removes it),
+  `username`,
   `password`, `base_topic` (`ebus`), `discovery` (on), `discovery_prefix`
   (`homeassistant`), `client_id` (empty: `openebus-<last 3 MAC bytes>`).
-  Saved as JSON in NVS (`oe_mqtt`); a change reconnects at once. The status
+  Saved as JSON in NVS (`oe_mqtt`, the CA certificate as DER in
+  `oe_mqtt_ca`); a change reconnects at once (saving unchanged settings
+  keeps the connection). The status adds `ca_fingerprint` (SHA-256 of the
+  stored CA certificate, as `openssl x509 -noout -fingerprint -sha256`
+  prints it),
   adds `state` (`off`, `connecting`, `connected`, `error`), `last_error`,
   `published` (messages since start) and `connected_s`. The web interface
   has an *MQTT* card under *Settings*.
@@ -97,7 +103,7 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
   (`online`; `offline` as last will and before a clean disconnect),
   `<prefix>/sensor/ebus_<device>/<name>/config`. All retained.
 - The client (`firmware/src/mqtt.rs`, packets: `openebus_mqtt::packet`) is
-  MQTT 3.1.1 over plain TCP, publish only, QoS 0: over a working TCP
+  MQTT 3.1.1 over TCP, or over TLS 1.3 with `tls`, publish only, QoS 0: over a working TCP
   connection the messages arrive, and after every (re)connect all values
   and discovery messages are published again, so no acknowledgements are
   kept. Changed values are taken from the store (a changed/discovered flag
@@ -107,14 +113,53 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
 - Differences to the daemon: a field with labels always uses the label
   topic as Home Assistant state (the daemon decides per value), and unknown
   register keys are not published (not stored on the adapter).
-- No TLS yet: the traffic, the broker password included, is unencrypted on
-  the network. MQTT over TLS can reuse the TLS client of the updates (heap
-  about 20 KB while connected).
+- Reading and writing run concurrently on the split connection (a TLS
+  read cancelled halfway through a record would break the session).
+
+### TLS
+
+- TLS 1.3 only (embedded-tls, cipher suite AES-128-GCM-SHA256, key exchange
+  P-256), shared with the update client (`firmware/src/tls.rs`). About 19 KB
+  of heap while connected (the 16 KB record buffer).
+- With a CA certificate the broker is checked (embedded-tls `CertVerifier`):
+  the chain the broker sends must lead to the CA (the CA signed the topmost
+  certificate sent), every certificate signed by the one above (ECDSA
+  P-256/P-384, RSA), the handshake signed with the broker's key, and the
+  host name in the certificate (CN or DNS SAN). The CA is the *issuer's*
+  certificate, not the broker's own and not a chain; for Let's Encrypt ISRG
+  Root X1 (RSA chains) or ISRG Root X2 (ECDSA chains).
+- Not checked: validity dates (no clock), revocation, and the name when the
+  host is an IP address (no SNI; the certificate's IP SANs are not parsed,
+  so `firmware/patches/embedded-tls` skips the name check then, where
+  upstream refuses every certificate). By IP address, use your own CA,
+  which only issues for your broker; with a public CA connect by name.
+- Without a CA certificate the connection is encrypted but the broker is not
+  verified (an attacker in the network could pose as it and learn the
+  password). The web interface warns.
+- The certificate check is slow and blocks the thread-mode executor:
+  about 0.6 s for an RSA chain, 5.5 s for an ECDSA chain with P-384
+  signatures (two P-384 checks of 2.5 s each; software arithmetic). The
+  eBUS protocol driver therefore runs in an interrupt-mode executor
+  (`main.rs`, software interrupt 1, priority 1) above it; reception and
+  arbitration were in interrupts already. HTTP, the WebSocket API and the
+  decoder pause meanwhile (the decoder may miss telegrams, logged as
+  lagged).
+- Image size: TLS verification (P-384, RSA, X.509 parsing) adds about
+  200 KB (the image is 1.62 MB of the 1.94 MB slot, with the compacted
+  definitions).
 
 Tested on the XIAO with the replay build against a local mosquitto with
 user and password: discovery and values arrive, changed values only on
 change, label topics, wrong password (`broker refused: not authorized`),
-broker restart (reconnect, everything published again).
+broker restart (reconnect, everything published again). TLS (mosquitto
+2.0.22, `tls_version tlsv1.3`, by IP address): an ECDSA chain like Let's
+Encrypt's (P-384 root and intermediate, P-256 broker key) and an RSA chain
+(4096-bit root, 2048-bit intermediate and broker) verified with their
+root; an unrelated CA and the CA of the other chain refused (`broker
+certificate not accepted`); without CA connected (unverified); the plain
+listener still works. Not tested: the name check (the test host's DNS name
+resolved to a stale address first), and the driver under bus load during a
+handshake (the XIAO has no bus).
 
 ## Testing without a bus
 
@@ -131,6 +176,7 @@ curl 'http://<adapter>/api/values?lang=de'
 
 ## Next steps
 
-- **MQTT over TLS** (optional).
+Open items, including the TLS certificate plan: [todo.md](todo.md).
+
 - **Polling**: the read list as a setting; requests into the bus driver's
   queue, paced as the daemon's poll plugin; the scheduling shared with it.

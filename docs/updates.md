@@ -173,7 +173,8 @@ TLS is the firmware feature `tls` (default on): embedded-tls 0.19 (TLS 1.3
 only, client only, AES-128-GCM-SHA256, P-256, no allocator), by decision TLS
 1.3 only: a server without it gives "TLS handshake failed (the server must
 support TLS 1.3)" and needs `http://` or a mirror. The certificate chain is
-not verified (`UnsecureProvider`), but the server name is sent (SNI; not for
+not verified (`tls::Provider` without a CA; the image signature is what
+authenticates an update), but the server name is sent (SNI; not for
 an IP address as host). Random numbers come from the hardware RNG (a true RNG
 while WiFi runs). The TLS buffers (16 KB + 256 B record read buffer, 2 KB write
 buffer) are allocated when an `https://` connection opens and freed with the

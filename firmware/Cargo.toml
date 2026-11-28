@@ -86,7 +86,7 @@ embedded-io-async = "0.7.0"
 esp-hal-ota = "0.7.2"
 esp-storage = "0.10.0"
 embedded-storage = "0.3.2"
-embedded-tls = { version = "0.19.0", default-features = false, optional = true }
+embedded-tls = { version = "0.19.0", default-features = false, features = ["rsa", "p384"], optional = true }
 rand_core = { version = "0.6.4", default-features = false, optional = true }
 openebus-api = { version = "0.1.0", path = "../openebus-api" }
 serde_json = { version = "1.0.154", default-features = false, features = ["alloc"] }
@@ -131,3 +131,8 @@ esp-hal-wifimanager = { path = "patches/esp-hal-wifimanager" }
 # detection (after flash reads) returns 0, which broke NVS and OTA. Drop this
 # once upstream caches the size.
 esp-storage = { path = "patches/esp-storage" }
+# Local copy of embedded-tls 0.19.0 whose certificate check skips the host
+# name when none is given (MQTT to a broker by IP address with a CA
+# certificate); upstream refuses every certificate that carries a name then.
+# Drop this once upstream does the same (src/pki.rs, tls_hostname_match).
+embedded-tls = { path = "patches/embedded-tls" }

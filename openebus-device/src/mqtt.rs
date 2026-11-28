@@ -3,6 +3,11 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use sha2::{Digest, Sha256};
 
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +19,8 @@ pub const MAX_CREDENTIAL_LEN: usize = 64;
 pub const MAX_TOPIC_LEN: usize = 64;
 /// Longest client id (MQTT 3.1 limit).
 pub const MAX_CLIENT_ID_LEN: usize = 23;
+/// Longest CA certificate (DER bytes).
+pub const MAX_CA_LEN: usize = 4096;
 
 /// Settings of the MQTT client, saved as JSON (password included).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +32,8 @@ pub struct MqttSettings {
     pub host: String,
     /// Broker port.
     pub port: u16,
+    /// Connect with TLS (MQTT over TLS 1.3, usually port 8883).
+    pub tls: bool,
     /// User name (empty: none).
     pub username: String,
     /// Password (empty: none).
@@ -45,6 +54,7 @@ impl Default for MqttSettings {
             enabled: false,
             host: String::new(),
             port: 1883,
+            tls: false,
             username: String::new(),
             password: String::new(),
             base_topic: "ebus".to_string(),
@@ -66,6 +76,11 @@ pub struct MqttSettingsUpdate {
     pub host: Option<String>,
     /// New [`MqttSettings::port`].
     pub port: Option<u16>,
+    /// New [`MqttSettings::tls`].
+    pub tls: Option<bool>,
+    /// CA certificate in PEM; `""` removes it. Not part of [`MqttSettings`]
+    /// (the firmware stores it separately as DER), see [`ca_change`].
+    pub ca_cert: Option<String>,
     /// New [`MqttSettings::username`].
     pub username: Option<String>,
     /// New [`MqttSettings::password`].
@@ -95,6 +110,8 @@ pub enum MqttSettingsError {
     ClientId,
     /// Field is longer than allowed; the field name.
     TooLong(&'static str),
+    /// `ca_cert` is not exactly one valid PEM certificate within [`MAX_CA_LEN`].
+    CaCert,
 }
 
 impl MqttSettingsError {
@@ -114,6 +131,7 @@ impl MqttSettingsError {
                     .to_string()
             }
             Self::TooLong(f) => format!("{f} must be at most 64 bytes"),
+            Self::CaCert => "ca_cert must be one PEM certificate (-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----) of at most 4096 bytes".to_string(),
         }
     }
 }
@@ -142,6 +160,9 @@ impl MqttSettings {
         }
         if let Some(v) = update.port {
             s.port = v;
+        }
+        if let Some(v) = update.tls {
+            s.tls = v;
         }
         if let Some(v) = &update.username {
             s.username = v.clone();
@@ -229,6 +250,11 @@ pub struct MqttStatus {
     pub host: String,
     /// See [`MqttSettings::port`].
     pub port: u16,
+    /// See [`MqttSettings::tls`].
+    pub tls: bool,
+    /// SHA-256 fingerprint of the CA certificate, see [`fingerprint`] (None: no CA).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ca_fingerprint: Option<String>,
     /// See [`MqttSettings::username`].
     pub username: String,
     /// A password is set (the password itself is never returned).
@@ -261,11 +287,14 @@ impl MqttStatus {
         last_error: Option<String>,
         published: u32,
         connected_s: Option<u32>,
+        ca_fingerprint: Option<String>,
     ) -> Self {
         Self {
             enabled: settings.enabled,
             host: settings.host.clone(),
             port: settings.port,
+            tls: settings.tls,
+            ca_fingerprint,
             username: settings.username.clone(),
             password_set: !settings.password.is_empty(),
             base_topic: settings.base_topic.clone(),
@@ -278,6 +307,66 @@ impl MqttStatus {
             connected_s,
         }
     }
+}
+
+const PEM_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+const PEM_END: &str = "-----END CERTIFICATE-----";
+
+/// The DER bytes of the one certificate in `pem`. Text before BEGIN and after
+/// END is ignored; whitespace in the base64 is ignored; more than one
+/// certificate is refused.
+pub fn parse_ca_pem(pem: &str) -> Result<Vec<u8>, MqttSettingsError> {
+    let err = MqttSettingsError::CaCert;
+    let start = pem.find(PEM_BEGIN).ok_or(err.clone())? + PEM_BEGIN.len();
+    let end = start + pem[start..].find(PEM_END).ok_or(err.clone())?;
+    if pem[end + PEM_END.len()..].contains(PEM_BEGIN) || pem[start..end].contains(PEM_BEGIN) {
+        return Err(err);
+    }
+    let b64: String = pem[start..end]
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    // 4 base64 characters per 3 bytes: refuse before decoding.
+    if b64.len() > MAX_CA_LEN.div_ceil(3) * 4 {
+        return Err(err);
+    }
+    let der = STANDARD.decode(b64.as_bytes()).map_err(|_| err.clone())?;
+    let total = match der.as_slice() {
+        [0x30, l, ..] if *l < 0x80 => 2 + usize::from(*l),
+        [0x30, 0x81, l, ..] => 3 + usize::from(*l),
+        [0x30, 0x82, h, l, ..] => 4 + (usize::from(*h) << 8 | usize::from(*l)),
+        _ => return Err(err),
+    };
+    if total != der.len() || total > MAX_CA_LEN {
+        return Err(err);
+    }
+    Ok(der)
+}
+
+/// What `update` does with the CA certificate: `None` no change (field
+/// absent), `Some(None)` remove (`""` or whitespace only), `Some(Some(der))` a
+/// new certificate.
+pub fn ca_change(
+    update: &MqttSettingsUpdate,
+) -> Result<Option<Option<Vec<u8>>>, MqttSettingsError> {
+    match &update.ca_cert {
+        None => Ok(None),
+        Some(pem) if pem.trim().is_empty() => Ok(Some(None)),
+        Some(pem) => parse_ca_pem(pem).map(|der| Some(Some(der))),
+    }
+}
+
+/// SHA-256 of `der` as uppercase hex bytes separated by `:`, like
+/// `openssl x509 -noout -fingerprint -sha256`.
+pub fn fingerprint(der: &[u8]) -> String {
+    let mut out = String::new();
+    for (i, b) in Sha256::digest(der).iter().enumerate() {
+        if i > 0 {
+            out.push(':');
+        }
+        out.push_str(&format!("{b:02X}"));
+    }
+    out
 }
 
 /// Seconds to wait before reconnect attempt number `failures` (1-based):
@@ -330,6 +419,7 @@ mod tests {
             enabled: true,
             host: "broker.local".into(),
             port: 8883,
+            tls: true,
             username: "u".into(),
             password: "p".into(),
             base_topic: "a/b".into(),
@@ -518,12 +608,12 @@ mod tests {
             password: "secret".into(),
             ..Default::default()
         };
-        let st = MqttStatus::new(&s, MqttState::Connected, None, 42, Some(7));
+        let st = MqttStatus::new(&s, MqttState::Connected, None, 42, Some(7), None);
         assert!(st.password_set);
         let json = serde_json::to_string(&st).unwrap();
         assert_eq!(
             json,
-            r#"{"enabled":true,"host":"broker","port":1883,"username":"me","password_set":true,"base_topic":"ebus","discovery":true,"discovery_prefix":"homeassistant","client_id":"","state":"connected","published":42,"connected_s":7}"#
+            r#"{"enabled":true,"host":"broker","port":1883,"tls":false,"username":"me","password_set":true,"base_topic":"ebus","discovery":true,"discovery_prefix":"homeassistant","client_id":"","state":"connected","published":42,"connected_s":7}"#
         );
         assert!(!json.contains("secret"));
         assert!(!json.contains("\"password\""));
@@ -534,15 +624,122 @@ mod tests {
             Some("refused".into()),
             0,
             None,
+            Some("AA".into()),
         );
         assert!(!st.password_set);
         let json = serde_json::to_string(&st).unwrap();
         assert!(json.contains(r#""state":"error","last_error":"refused","published":0}"#));
         assert!(!json.contains("connected_s"));
+        assert!(json.contains(r#""tls":false,"ca_fingerprint":"AA","username""#));
         assert_eq!(serde_json::to_string(&MqttState::Off).unwrap(), "\"off\"");
         assert_eq!(
             serde_json::to_string(&MqttState::Connecting).unwrap(),
             "\"connecting\""
+        );
+    }
+
+    const CA_PEM: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBeDCCAR+gAwIBAgIUIEYx16fPdzACwpbtJYMzmlyn+jwwCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHdGVzdC1jYTAeFw0yNjExMjgxOTMzMzdaFw0yNjExMjkxOTMz
+MzdaMBIxEDAOBgNVBAMMB3Rlc3QtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AAS1U29FJkIWtdBhNT24eUO4GmsCgYDpVU0WsAIMMKhBz+l45OetrHgqhxcpSrBV
+vZJYFNfR1e+wlpC7/JueObK8o1MwUTAdBgNVHQ4EFgQUaO4a0Fw9O1DtwBKg8zJS
+HqmRYMUwHwYDVR0jBBgwFoAUaO4a0Fw9O1DtwBKg8zJSHqmRYMUwDwYDVR0TAQH/
+BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiABbP78yMkjOG6xkIqObSMDNH/YIEAL
+HGxbYN+LPkxfvQIgMmZfIdj1ny6fLNQru25EPbKd6RrksTDS+5IvLgTMwsA=
+-----END CERTIFICATE-----
+";
+    const CA_FP: &str = "72:D0:0F:3F:9C:33:1F:73:BA:45:AA:CA:D2:AD:77:22:B9:EF:7C:00:B8:9D:2B:8D:2B:2B:CB:91:18:2D:C8:F0";
+
+    fn pem_of(der: &[u8]) -> String {
+        format!("{PEM_BEGIN}\n{}\n{PEM_END}\n", STANDARD.encode(der))
+    }
+
+    #[test]
+    fn tls_setting() {
+        assert!(!MqttSettings::default().tls);
+        assert!(apply(r#"{"tls":true}"#).unwrap().tls);
+        let on = apply(r#"{"tls":true}"#).unwrap();
+        assert!(on.apply(&MqttSettingsUpdate::default()).unwrap().tls);
+        assert!(!on.apply(&upd(r#"{"tls":false}"#)).unwrap().tls);
+        let old: MqttSettings = serde_json::from_str(r#"{"host":"h","port":1883}"#).unwrap();
+        assert!(!old.tls);
+        // ca_cert is not part of the settings.
+        let s = apply(r#"{"ca_cert":"junk"}"#).unwrap();
+        assert_eq!(s, MqttSettings::default());
+    }
+
+    #[test]
+    fn ca_pem_parse() {
+        let der = parse_ca_pem(CA_PEM).unwrap();
+        assert_eq!(der[0], 0x30);
+        assert_eq!(fingerprint(&der), CA_FP);
+        assert!(der.len() <= MAX_CA_LEN);
+
+        let crlf = CA_PEM.replace('\n', "\r\n");
+        assert_eq!(parse_ca_pem(&crlf).unwrap(), der);
+        let text = format!("subject=CN = test-ca\n{CA_PEM}trailing text\n");
+        assert_eq!(parse_ca_pem(&text).unwrap(), der);
+        let spaced = CA_PEM.replace('\n', " \t\r\n  ");
+        assert_eq!(parse_ca_pem(&spaced).unwrap(), der);
+    }
+
+    #[test]
+    fn ca_pem_refused() {
+        let err = Err(MqttSettingsError::CaCert);
+        assert_eq!(parse_ca_pem(""), err);
+        assert_eq!(parse_ca_pem("hello"), err);
+        // Two certificates (a chain).
+        assert_eq!(parse_ca_pem(&format!("{CA_PEM}{CA_PEM}")), err);
+        // No END.
+        assert_eq!(parse_ca_pem(&CA_PEM.replace(PEM_END, "")), err);
+        // Garbage base64.
+        assert_eq!(parse_ca_pem(&format!("{PEM_BEGIN}\n!!!!\n{PEM_END}")), err);
+        assert_eq!(parse_ca_pem(&format!("{PEM_BEGIN}\n{PEM_END}")), err);
+        // Truncated and extended DER.
+        let der = parse_ca_pem(CA_PEM).unwrap();
+        assert_eq!(parse_ca_pem(&pem_of(&der[..der.len() - 1])), err);
+        let mut longer = der.clone();
+        longer.push(0);
+        assert_eq!(parse_ca_pem(&pem_of(&longer)), err);
+        // Not a SEQUENCE.
+        let mut other = der.clone();
+        other[0] = 0x31;
+        assert_eq!(parse_ca_pem(&pem_of(&other)), err);
+        // Too long: valid framing, one byte over the limit.
+        let mut big = alloc::vec![0x30, 0x82, 0x0F, 0xFD];
+        big.resize(MAX_CA_LEN + 1, 0);
+        assert_eq!(parse_ca_pem(&pem_of(&big)), err);
+        // Exactly at the limit is fine.
+        let mut max = alloc::vec![0x30, 0x82, 0x0F, 0xFC];
+        max.resize(MAX_CA_LEN, 0);
+        assert_eq!(parse_ca_pem(&pem_of(&max)).unwrap(), max);
+    }
+
+    #[test]
+    fn ca_change_cases() {
+        assert_eq!(ca_change(&MqttSettingsUpdate::default()), Ok(None));
+        assert_eq!(ca_change(&upd(r#"{"ca_cert":""}"#)), Ok(Some(None)));
+        assert_eq!(ca_change(&upd(r#"{"ca_cert":" \n "}"#)), Ok(Some(None)));
+        let u = MqttSettingsUpdate {
+            ca_cert: Some(CA_PEM.into()),
+            ..Default::default()
+        };
+        let der = parse_ca_pem(CA_PEM).unwrap();
+        assert_eq!(ca_change(&u), Ok(Some(Some(der))));
+        assert_eq!(
+            ca_change(&upd(r#"{"ca_cert":"nope"}"#)),
+            Err(MqttSettingsError::CaCert)
+        );
+    }
+
+    #[test]
+    fn ca_message() {
+        assert!(
+            MqttSettingsError::CaCert
+                .message()
+                .starts_with("ca_cert must be one PEM")
         );
     }
 

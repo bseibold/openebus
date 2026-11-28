@@ -84,6 +84,9 @@ export interface Mqtt {
   discovery: boolean;
   discovery_prefix: string;
   client_id: string;
+  tls: boolean;
+  /** SHA-256 of the stored CA certificate (`AB:CD:…`); absent if none. */
+  ca_fingerprint?: string;
   state: "off" | "connecting" | "connected" | "error";
   last_error?: string;
   published: number;
@@ -93,8 +96,8 @@ export interface Mqtt {
 
 /** `password: ""` removes the password; leave it out to keep it. */
 export type MqttUpdate = Partial<
-  Pick<Mqtt, "enabled" | "host" | "port" | "username" | "base_topic" | "discovery" | "discovery_prefix" | "client_id">
-> & { password?: string };
+  Pick<Mqtt, "enabled" | "host" | "port" | "username" | "base_topic" | "discovery" | "discovery_prefix" | "client_id" | "tls">
+> & { password?: string; /** PEM; `""` removes the stored one, absent keeps it. */ ca_cert?: string };
 
 export interface Status {
   firmware: {

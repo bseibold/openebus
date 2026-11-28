@@ -154,7 +154,7 @@ Used in `result.error` and `error.error`:
 | GET | `/api/devices` | – | which device type is at which address: `[{"address": "08", "name": "heatpump", "type": "wolf/cha"}]` |
 | POST | `/api/devices` | yes | the same, replaces all; 400 `{"error": ...}` if invalid |
 | GET | `/api/mqtt` | yes | MQTT settings (without password) and state; see [standalone.md](standalone.md#mqtt) |
-| POST | `/api/mqtt` | yes | any subset of the settings; answers the same as GET, or 400 `{"error": ...}` |
+| POST | `/api/mqtt` | yes | any subset of the settings, `ca_cert` (PEM) included; body up to 8 KB; answers the same as GET, or 400 `{"error": ...}` |
 | GET | `/ws` | – | WebSocket API |
 
 "Password: yes" applies once a password is set: HTTP Basic authentication

@@ -4,7 +4,7 @@
   import { onMount } from "svelte";
   import Badge from "../components/Badge.svelte";
   import { api, ApiError, type Mqtt, type MqttUpdate } from "../lib/api";
-  import { validClientId, validHost, validPort, validTopic } from "../lib/mqtt";
+  import { validCaCert, validClientId, validHost, validPort, validTopic } from "../lib/mqtt";
   import { uptime } from "../lib/format";
   import { i18n } from "../lib/i18n.svelte";
   import { device } from "../lib/device.svelte";
@@ -58,6 +58,8 @@
   let mqttDiscovery = $state(true);
   let mqttPrefix = $state("");
   let mqttClientId = $state("");
+  let mqttTls = $state(false);
+  let mqttCa = $state("");
   let mqttMessage = $state<Message>(null);
   let mqttBusy = $state(false);
   const mqttHostOk = $derived(validHost(mqttHost) && (!mqttEnabled || mqttHost !== ""));
@@ -67,8 +69,9 @@
   const mqttBaseOk = $derived(validTopic(mqttBase));
   const mqttPrefixOk = $derived(validTopic(mqttPrefix));
   const mqttClientOk = $derived(validClientId(mqttClientId));
+  const mqttCaOk = $derived(validCaCert(mqttCa));
   const mqttOk = $derived(
-    mqttHostOk && mqttPortOk && mqttUserOk && mqttPasswordOk && mqttBaseOk && mqttPrefixOk && mqttClientOk,
+    mqttCaOk && mqttHostOk && mqttPortOk && mqttUserOk && mqttPasswordOk && mqttBaseOk && mqttPrefixOk && mqttClientOk,
   );
 
   function fillMqtt(m: Mqtt) {
@@ -80,6 +83,8 @@
     mqttDiscovery = m.discovery;
     mqttPrefix = m.discovery_prefix;
     mqttClientId = m.client_id;
+    mqttTls = m.tls;
+    mqttCa = "";
     mqttPassword = "";
     mqttRemovePassword = false;
   }
@@ -119,11 +124,31 @@
     if (mqttDiscovery !== m.discovery) update.discovery = mqttDiscovery;
     if (mqttPrefix !== m.discovery_prefix) update.discovery_prefix = mqttPrefix;
     if (mqttClientId !== m.client_id) update.client_id = mqttClientId;
+    if (mqttTls !== m.tls) update.tls = mqttTls;
+    if (mqttTls && mqttCa.trim() !== "") update.ca_cert = mqttCa.trim();
     mqttBusy = true;
     try {
       const saved = await api.setMqtt(session.password, update);
       mqtt = saved;
       fillMqtt(saved);
+      mqttMessage = { ok: true, text: t("settings.saved") };
+    } catch (err) {
+      mqttMessage = failure(err);
+    } finally {
+      mqttBusy = false;
+    }
+  }
+
+  function mqttTlsChanged() {
+    if (mqttTls && mqttPort === 1883) mqttPort = 8883;
+    else if (!mqttTls && mqttPort === 8883) mqttPort = 1883;
+  }
+
+  async function removeMqttCa() {
+    if (!mqtt || mqttBusy) return;
+    mqttBusy = true;
+    try {
+      mqtt = await api.setMqtt(session.password, { ca_cert: "" });
       mqttMessage = { ok: true, text: t("settings.saved") };
     } catch (err) {
       mqttMessage = failure(err);
@@ -258,6 +283,10 @@
           <input type="checkbox" bind:checked={mqttEnabled} />
           {t("mqtt.enabled")}
         </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={mqttTls} onchange={mqttTlsChanged} />
+          {t("mqtt.tls")}
+        </label>
         <label>
           {t("mqtt.host")}
           <input bind:value={mqttHost} maxlength="64" spellcheck="false" autocapitalize="none" autocomplete="off" aria-invalid={!mqttHostOk} />
@@ -311,7 +340,30 @@
             aria-invalid={!mqttClientOk}
           />
         </label>
-        {#if !mqttOk}<p class="muted hint" role="status">{mqttEnabled && mqttHost === "" ? t("mqtt.need_host") : t("mqtt.invalid")}</p>{/if}
+        {#if mqttTls}
+          <label>
+            {t("mqtt.ca_cert")}
+            <textarea
+              class="mono"
+              rows="6"
+              bind:value={mqttCa}
+              spellcheck="false"
+              autocapitalize="none"
+              autocomplete="off"
+              aria-invalid={!mqttCaOk}
+            ></textarea>
+          </label>
+          {#if mqtt?.ca_fingerprint}
+            <p class="muted hint">
+              {t("mqtt.ca_stored")} <span class="mono" style="overflow-wrap: anywhere">{mqtt.ca_fingerprint}</span>
+            </p>
+            <div><button type="button" class="danger" disabled={mqttBusy} onclick={removeMqttCa}>{t("mqtt.ca_remove")}</button></div>
+          {/if}
+          <p class="muted hint">{t("mqtt.ca_hint")}</p>
+          {#if !mqtt?.ca_fingerprint && mqttCa.trim() === ""}<p class="banner" role="status">{t("mqtt.ca_none")}</p>{/if}
+        {/if}
+        {#if !mqttCaOk}<p class="muted hint" role="status">{t("mqtt.ca_invalid")}</p>{/if}
+        {#if !mqttOk && mqttCaOk}<p class="muted hint" role="status">{mqttEnabled && mqttHost === "" ? t("mqtt.need_host") : t("mqtt.invalid")}</p>{/if}
         <div><button type="submit" class="primary" disabled={!mqtt || mqttBusy || !mqttOk}>{t("settings.save")}</button></div>
         {@render message(mqttMessage)}
       </form>
@@ -368,6 +420,20 @@
     display: flex;
     gap: 8px;
     align-items: center;
+  }
+  .form textarea {
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+  }
+  .form textarea[aria-invalid="true"] {
+    border-color: var(--bad);
   }
   .hint {
     margin: 0;

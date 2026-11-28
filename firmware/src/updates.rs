@@ -375,9 +375,9 @@ pub trait Connector {
 /// hold one (plus the record header and the AEAD tag); the write buffer only
 /// has to hold what we send (a request, the client handshake messages).
 #[cfg(feature = "tls")]
-const TLS_READ_BUF: usize = 16 * 1024 + 256;
+const TLS_READ_BUF: usize = crate::tls::READ_BUF;
 #[cfg(feature = "tls")]
-const TLS_WRITE_BUF: usize = 2048;
+const TLS_WRITE_BUF: usize = crate::tls::WRITE_BUF;
 
 /// Free heap bytes, for the log.
 fn heap_free() -> usize {
@@ -498,36 +498,6 @@ impl Write for NetStream<'_> {
     }
 }
 
-/// The hardware RNG as `rand_core` RNG for TLS (the key exchange and the
-/// client random). With WiFi running it is a true random number generator.
-#[cfg(feature = "tls")]
-struct HwRng(esp_hal::rng::Rng);
-
-#[cfg(feature = "tls")]
-impl rand_core::RngCore for HwRng {
-    fn next_u32(&mut self) -> u32 {
-        self.0.random()
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        (u64::from(self.0.random()) << 32) | u64::from(self.0.random())
-    }
-
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        for chunk in dest.chunks_mut(4) {
-            chunk.copy_from_slice(&self.0.random().to_le_bytes()[..chunk.len()]);
-        }
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-
-#[cfg(feature = "tls")]
-impl rand_core::CryptoRng for HwRng {}
-
 impl Connector for Net {
     type Stream<'a> = NetStream<'a>;
 
@@ -572,20 +542,18 @@ impl Connector for Net {
         let socket = PlainStream(socket);
         #[cfg(feature = "tls")]
         if target.https {
-            use embedded_tls::{
-                Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext, UnsecureProvider,
-            };
+            use embedded_tls::{Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext};
             info!(
                 "updates: TCP connected, TLS handshake with {} (heap free {} bytes)",
                 target.host,
                 heap_free()
             );
             let started = Instant::now();
-            // RSA signature schemes: embedded-tls offers only ECDSA/Ed25519 by
-            // default, and servers with an RSA certificate (Fastly: raw./
-            // release-assets.githubusercontent.com) then abort the handshake
-            // (seen as InvalidRecord). The signature is not verified anyway.
-            let mut config = TlsConfig::new().enable_rsa_signatures();
+            // RSA signature schemes are offered too (embedded-tls feature
+            // `rsa`): servers with an RSA certificate (Fastly: raw./
+            // release-assets.githubusercontent.com) abort the handshake
+            // without them (seen as InvalidRecord).
+            let mut config = TlsConfig::new();
             // SNI carries a name, never an address
             if target.host.parse::<core::net::Ipv4Addr>().is_err() {
                 config = config.with_server_name(&target.host);
@@ -593,10 +561,9 @@ impl Connector for Net {
             let mut tls = Box::new(TlsConnection::<_, Aes128GcmSha256>::new(
                 socket, tls_read, tls_write,
             ));
-            // no certificate verification (UnsecureProvider): the image
-            // signature is what authenticates the update
-            let provider =
-                UnsecureProvider::new::<Aes128GcmSha256>(HwRng(esp_hal::rng::Rng::new()));
+            // no certificate verification: the image signature is what
+            // authenticates the update
+            let provider = crate::tls::Provider::new(None);
             match with_timeout(IO_TIMEOUT, tls.open(TlsContext::new(&config, provider))).await {
                 Err(_) => return Err(Error::Timeout),
                 Ok(Err(e)) => {

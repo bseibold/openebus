@@ -19,3 +19,12 @@ export function validTopic(topic: string): boolean {
 export function validClientId(id: string): boolean {
   return /^[A-Za-z0-9_-]{0,23}$/.test(id);
 }
+
+/** Empty (keep the stored one) or a PEM text with exactly one BEGIN and one END line, in order. */
+export function validCaCert(pem: string): boolean {
+  if (pem.trim() === "") return true;
+  const begin = pem.match(/-----BEGIN CERTIFICATE-----/g) ?? [];
+  const end = pem.match(/-----END CERTIFICATE-----/g) ?? [];
+  if (begin.length !== 1 || end.length !== 1) return false;
+  return pem.indexOf("-----BEGIN CERTIFICATE-----") < pem.indexOf("-----END CERTIFICATE-----");
+}

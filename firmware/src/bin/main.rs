@@ -16,8 +16,10 @@ use embassy_net::StackResources;
 use embassy_time::{Duration, Timer};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
+use esp_hal::interrupt::Priority;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
+use esp_rtos::embassy::InterruptExecutor;
 use log::{error, info};
 use openebus_firmware::{
     auth, board, bus, config, console, http, leds, netlog, rollback, status_log, take_board,
@@ -100,7 +102,17 @@ async fn main(spawner: Spawner) -> ! {
 
     // The TX pin stays unconfigured (as after reset) until sending is enabled.
     bus::init(board.ebus_uart, board.ebus_rx, peripherals.IO_MUX);
-    spawner.spawn(bus::run(Some(board.ebus_tx)).expect("spawn eBUS driver"));
+    // The protocol driver runs in an interrupt-mode executor, above the
+    // thread-mode tasks: a long computation there (the TLS certificate check
+    // of MQTT, up to 6 s with P-384; the image signature check at boot)
+    // would otherwise stall it, the RX queue (64 bytes, 0.27 s of bus
+    // traffic) would overflow, and a telegram of ours could break off after
+    // winning arbitration. Reception itself is in the UART interrupt.
+    static BUS_EXECUTOR: StaticCell<InterruptExecutor<1>> = StaticCell::new();
+    let bus_spawner = BUS_EXECUTOR
+        .init(InterruptExecutor::new(peripherals.FROM_CPU_INTR1))
+        .start(Priority::Priority1);
+    bus_spawner.spawn(bus::run(Some(board.ebus_tx)).expect("spawn eBUS driver"));
     spawner.spawn(openebus_firmware::values::run().expect("spawn decoder"));
     #[cfg(feature = "test-replay")]
     spawner.spawn(openebus_firmware::replay::run().expect("spawn replay"));

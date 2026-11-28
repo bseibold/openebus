@@ -22,7 +22,7 @@ openebus/
 ├── openebus-device/      firmware logic, tested on the host (no_std + alloc)
 ├── firmware/             ESP32 application (own workspace, ESP target)
 │   ├── src/board/        one file per adapter board
-│   └── patches/          patched copies of two dependencies
+│   └── patches/          patched copies of three dependencies
 ├── firmware-ui/          the adapter's web interface (Svelte)
 ├── openebus/             host library (tokio)
 ├── openebus-cli/         command line tool `openebus`
@@ -246,7 +246,7 @@ Getting the polarities right on a new board:
 
 ### Patched dependencies
 
-Two dependencies are used as patched copies in `firmware/patches/` (see
+Three dependencies are used as patched copies in `firmware/patches/` (see
 `[patch.crates-io]` in `firmware/Cargo.toml`). Drop them once upstream fixes
 the issues.
 
@@ -259,6 +259,12 @@ the issues.
   created. On the ESP32-C3 that detection returns 0 once flash has been read,
   after which every flash access fails (unavailable settings, failing
   updates). The copy keeps the size detected first.
+- **embedded-tls 0.19.0** ([upstream](https://github.com/drogue-iot/embedded-tls))
+  refuses every certificate that carries a name when no host name is given
+  (connecting by IP address), although `set_hostname_verification` documents
+  that the name check is enabled by giving one. The copy skips the name check
+  then (`src/pki.rs`, `tls_hostname_match`); used by MQTT with a CA
+  certificate and an IP address as host ([standalone.md](standalone.md#tls)).
 
 ## openebus-daemon
 

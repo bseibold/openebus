@@ -4,7 +4,7 @@ import { bytes, isMasterAddress, parseHexByte, spacedHex, uptime } from "./forma
 import { MESSAGES, detectLanguage, translate } from "./i18n";
 import { appendBounded, entryOf, matches } from "./monitor";
 import { basicAuth, uploadResult } from "./api";
-import { validClientId, validHost, validPort, validTopic } from "./mqtt";
+import { validCaCert, validClientId, validHost, validPort, validTopic } from "./mqtt";
 import { hrefFor, parseHash } from "./router";
 import { age, groupValues, validDeviceName, valueText, type ValuesResponse } from "./values";
 
@@ -157,5 +157,17 @@ describe("mqtt validation", () => {
     expect(validClientId("open-ebus_1")).toBe(true);
     expect(validClientId("a".repeat(24))).toBe(false);
     expect(validClientId("a b")).toBe(false);
+  });
+
+  it("checks a pasted CA certificate", () => {
+    const b = "-----BEGIN CERTIFICATE-----";
+    const e = "-----END CERTIFICATE-----";
+    expect(validCaCert("")).toBe(true);
+    expect(validCaCert("  \n")).toBe(true);
+    expect(validCaCert(`${b}\nMIIB\n${e}\n`)).toBe(true);
+    expect(validCaCert("MIIB")).toBe(false);
+    expect(validCaCert(`${b}\nMIIB`)).toBe(false);
+    expect(validCaCert(`${e}\nMIIB\n${b}`)).toBe(false);
+    expect(validCaCert(`${b}\nA\n${e}\n${b}\nB\n${e}`)).toBe(false);
   });
 });
