@@ -10,6 +10,8 @@
 //! - `POST /api/wifi/forget`    restart into the setup access point
 //! - `POST /api/password`       `{"password": ".." | null}`
 //! - `POST /api/reboot`
+//! - `GET /api/updates`, `POST /api/updates`  settings of the automatic updates
+//! - `POST /api/updates/check`, `POST /api/updates/install`
 //! - `POST /update?size=<bytes>&crc=<zlib crc32>[&signature=skip]`  firmware upload (OTA)
 //! - `GET /ws`                  WebSocket API (see `openebus-api`)
 //!
@@ -30,10 +32,11 @@ use log::{info, warn};
 use openebus_api::ConfigUpdate;
 use openebus_device::http::{self, MAX_HEAD, Request, Route, response_head, response_head_with};
 use openebus_device::ota::{self, OtaOutcome, OtaParams, OtaSink, Running};
+use openebus_device::secureboot::SecureBootState;
 use openebus_device::status::{StatusExtra, StatusInfo, status_json, status_text};
 use openebus_image::SECTOR_SIZE;
 
-use crate::{auth, board, bus, config, netlog, ui, wifi, ws};
+use crate::{auth, board, bus, config, netlog, ui, updates, wifi, ws};
 
 /// Number of HTTP workers (each serves one connection at a time; a WebSocket
 /// client occupies one for as long as it is connected).
@@ -203,6 +206,37 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let _ = respond_json(socket, "200 OK", r#"{"ok":true,"restart":true}"#).await;
             restart(socket).await;
         }
+        Route::Updates => {
+            let json = serde_json::to_string(&updates::status()).unwrap_or_default();
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::UpdatesSet => {
+            let Some(update) =
+                json_body::<openebus_device::updates::SettingsUpdate>(socket, &request).await
+            else {
+                return;
+            };
+            match updates::set_settings(&update).await {
+                Ok(status) => {
+                    let json = serde_json::to_string(&status).unwrap_or_default();
+                    let _ = respond_json(socket, "200 OK", &json).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", &e).await,
+            }
+        }
+        Route::UpdatesCheck => match updates::check_now().await {
+            Ok(status) => {
+                let json = serde_json::to_string(&status).unwrap_or_default();
+                let _ = respond_json(socket, "200 OK", &json).await;
+            }
+            Err(e) => error(socket, e.status(), &e.message()).await,
+        },
+        Route::UpdatesInstall => match updates::install_now() {
+            Ok(()) => {
+                let _ = respond_json(socket, "202 Accepted", r#"{"ok":true,"started":true}"#).await;
+            }
+            Err(e) => error(socket, e.status(), &e.message()).await,
+        },
         Route::Update => {
             let initial = request.body.to_vec();
             update(socket, OtaParams::from_request(&request), &initial).await
@@ -393,11 +427,12 @@ fn status_info<'a>(
         bus,
         arbitration,
         log_port: netlog::PORT,
+        updates: updates::status(),
     }
 }
 
 /// The inactive app slot, via esp-hal-ota.
-struct FlashSink {
+pub struct FlashSink {
     ota: esp_hal_ota::Ota<crate::Flash>,
     /// offset and size of the slot written to
     slot: Option<(u32, u32)>,
@@ -425,6 +460,16 @@ impl OtaSink for FlashSink {
 }
 
 impl FlashSink {
+    /// The sink writing to the inactive slot; `None` if the OTA data cannot
+    /// be opened.
+    pub fn open() -> Result<Self, esp_hal_ota::Error> {
+        Ok(Self {
+            ota: esp_hal_ota::Ota::new(crate::flash())?,
+            slot: crate::inactive_slot(),
+            size: 0,
+        })
+    }
+
     /// Flash is only rewritten where the new image lies, so a signature
     /// sector of an earlier, longer image could survive right behind it and
     /// be taken for this image's (an unsigned upload would look signed or
@@ -442,6 +487,20 @@ impl FlashSink {
             warn!("OTA: clearing the sector after the image failed: {e:?}");
             esp_hal_ota::Error::Flash
         })
+    }
+}
+
+/// The running firmware as the reference for an update (upload or download).
+pub fn running_firmware(secure_boot: Option<&SecureBootState>) -> Running<'_> {
+    Running {
+        metadata: crate::image::block()
+            .metadata()
+            .expect("firmware block is valid"),
+        trusted_keys: &crate::image::TRUSTED_KEYS,
+        secure_boot,
+        secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
+        slot_size: crate::inactive_slot_size().unwrap_or(0),
+        now_ms: || Instant::now().as_millis(),
     }
 }
 
@@ -486,17 +545,8 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
         }
     };
     let mut chunk = vec![0u8; 4096];
-    let metadata = crate::image::block()
-        .metadata()
-        .expect("firmware block is valid");
     let secure_boot = crate::secure_boot::enforced();
-    let running = Running {
-        metadata,
-        trusted_keys: &crate::image::TRUSTED_KEYS,
-        secure_boot: secure_boot.as_ref(),
-        slot_size: crate::inactive_slot_size().unwrap_or(0),
-        now_ms: || Instant::now().as_millis(),
-    };
+    let running = running_firmware(secure_boot.as_ref());
     match ota::receive(socket, initial, params, &running, &mut sink, &mut chunk).await {
         OtaOutcome::Done => {
             info!("OTA update complete, restarting");

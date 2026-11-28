@@ -20,6 +20,7 @@ pub mod netlog;
 pub mod secure_boot;
 pub mod status_log;
 pub mod ui;
+pub mod updates;
 pub mod wifi;
 pub mod ws;
 

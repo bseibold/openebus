@@ -55,6 +55,15 @@ pub enum ImageCommand {
         /// Image to show
         image: PathBuf,
     },
+    /// Put a signed image on an update server directory (see docs/updates.md):
+    /// <dir>/<board>/<channel>/<file>.bin and manifest.json
+    Publish {
+        /// Directory the server serves (created if needed)
+        #[arg(long)]
+        server_dir: PathBuf,
+        /// Signed application image
+        image: PathBuf,
+    },
     /// Print the key id (Secure Boot public key digest) of a key file
     KeyId {
         /// Public or private key file (PEM)
@@ -101,6 +110,10 @@ pub fn run(command: ImageCommand) -> Result<i32> {
                 "{}",
                 show_report(&data, &known).with_context(|| format!("{}", image.display()))?
             );
+            Ok(0)
+        }
+        ImageCommand::Publish { server_dir, image } => {
+            print!("{}", publish(&server_dir, &image)?);
             Ok(0)
         }
         ImageCommand::KeyId { key } => {
@@ -292,6 +305,100 @@ pub fn sign_file(key: &Path, input: &Path, output: &Path) -> Result<String> {
     writeln!(s, "block:  {}", signed.index)?;
     writeln!(s, "key id: {}", hex(&signed.key_id))?;
     write_metadata(&mut s, &Metadata::parse(&signed_file)?)?;
+    Ok(s)
+}
+
+/// Publishes a signed image into an update server directory: the image as
+/// `<board>/<channel>/openebus-<board>-<version>.bin` and `manifest.json`
+/// next to it, both from the image's own metadata. Refuses an image without
+/// a valid signature block (a server only offers signed images; the adapter
+/// checks the keys). The image is written before the manifest, so the
+/// manifest never points to a file that is not there. Returns the report.
+pub fn publish(server_dir: &Path, image: &Path) -> Result<String> {
+    use openebus_device::updates::{MANIFEST_FORMAT, Manifest, validate_channel};
+    let data = read(image)?;
+    check_not_merged(&data).with_context(|| format!("{}", image.display()))?;
+    let name = image.display();
+    let (_, problem) = app_of(&data).with_context(|| format!("{name}"))?;
+    if let Some(p) = problem {
+        bail!("{name}: {p}");
+    }
+    let meta = Metadata::parse(&data).map_err(|e| {
+        anyhow::anyhow!("{name}: no usable openebus firmware block ({e}), cannot publish")
+    })?;
+    let (body, sector) = split(&data);
+    let Some(sector) = sector else {
+        bail!("{name}: image is not signed (sign it with `openebus image sign` first)");
+    };
+    let digest = digest_of(body);
+    let blocks = parse_sector(sector);
+    let valid = blocks
+        .iter()
+        .flatten()
+        .filter(|b| verify_block_signature(b, &digest).is_ok())
+        .count();
+    if valid == 0 {
+        bail!("{name}: no valid signature block, refusing to publish");
+    }
+    let secure_version = openebus_image::secure_version(&data)?;
+    let safe = |s: &str| {
+        !s.starts_with('.')
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    if !safe(meta.board) {
+        bail!("{name}: board id {:?} is not usable in a path", meta.board);
+    }
+    if validate_channel(meta.channel).is_err() {
+        bail!(
+            "{name}: channel {:?} is not a valid update channel (1 to 15 characters of a-z, 0-9, -)",
+            meta.channel
+        );
+    }
+    let file = format!("openebus-{}-{}.bin", meta.board, meta.version);
+    let manifest = Manifest {
+        format: MANIFEST_FORMAT,
+        board: meta.board.to_string(),
+        channel: meta.channel.to_string(),
+        version: meta.version.to_string(),
+        build_time: meta.build_time,
+        secure_version,
+        commit: meta.commit.to_string(),
+        size: u32::try_from(data.len()).context("image too large")?,
+        crc32: openebus_image::sector::crc32(&data),
+        file,
+    };
+    let mut json = serde_json::to_string_pretty(&manifest)?;
+    json.push('\n');
+    // what the adapter will parse: the manifest must pass its own checks
+    Manifest::parse(json.as_bytes()).map_err(|e| anyhow::anyhow!("{name}: {}", e.message()))?;
+    let dir = server_dir.join(&manifest.board).join(&manifest.channel);
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let image_path = dir.join(&manifest.file);
+    write_atomic(&image_path, &data, image)?;
+    let manifest_path = dir.join("manifest.json");
+    write_atomic(&manifest_path, json.as_bytes(), image)?;
+    // a web server must be able to read them, whatever the image's mode
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for p in [&image_path, &manifest_path] {
+            fs::set_permissions(p, fs::Permissions::from_mode(0o644))?;
+        }
+    }
+    let mut s = String::new();
+    writeln!(
+        s,
+        "published {} {} ({}, {}) built {}",
+        manifest.board,
+        manifest.version,
+        manifest.channel,
+        manifest.commit,
+        utc(manifest.build_time)
+    )?;
+    writeln!(s, "signatures: {valid} valid block(s)")?;
+    writeln!(s, "image:    {}", image_path.display())?;
+    writeln!(s, "manifest: {}", manifest_path.display())?;
     Ok(s)
 }
 

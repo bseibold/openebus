@@ -109,6 +109,7 @@ fn version_info() {
     let channel = std::env::var("OPENEBUS_CHANNEL").unwrap_or_else(|_| "dev".into());
     println!("cargo:rustc-env=OPENEBUS_CHANNEL={channel}");
     println!("cargo:rustc-env=OPENEBUS_BUILD={}", build_id(secs));
+    update_settings();
     // a path that never exists: run again on every build, so commit, dirty
     // state and build ID are always current
     println!("cargo:rerun-if-changed=.always-rebuild-version-info");
@@ -379,4 +380,32 @@ fn trusted_keys() {
         ),
     )
     .unwrap();
+}
+
+/// Compile-time defaults of the automatic updates (`docs/updates.md`):
+/// `OPENEBUS_UPDATE_SERVER` (default server URL, empty = none),
+/// `OPENEBUS_UPDATE_FIRST_CHECK_SECS` (first check after boot, default 300)
+/// and `OPENEBUS_UPDATE_HOUR_SECS` (length of the "hour" of `interval_h` in
+/// seconds, default 3600; smaller values only for testing).
+fn update_settings() {
+    for (name, default) in [
+        ("OPENEBUS_UPDATE_SERVER", ""),
+        ("OPENEBUS_UPDATE_FIRST_CHECK_SECS", "300"),
+        ("OPENEBUS_UPDATE_HOUR_SECS", "3600"),
+    ] {
+        println!("cargo:rerun-if-env-changed={name}");
+        let value = std::env::var(name).unwrap_or_else(|_| default.into());
+        if name != "OPENEBUS_UPDATE_SERVER" {
+            value
+                .parse::<u64>()
+                .unwrap_or_else(|_| panic!("{name} must be a number of seconds"));
+        } else if !value.is_empty() {
+            // same check as the firmware's settings
+            assert!(
+                value.starts_with("http://") || value.starts_with("https://"),
+                "{name} must be an http:// or https:// URL"
+            );
+        }
+        println!("cargo:rustc-env={name}={value}");
+    }
 }

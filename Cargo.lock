@@ -1025,7 +1025,9 @@ dependencies = [
  "futures-util",
  "openebus",
  "openebus-api",
+ "openebus-device",
  "openebus-image",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

@@ -47,6 +47,31 @@ export interface SecureBoot {
   jtag: { pad_disabled: boolean; usb_disabled: boolean; soft_disabled: boolean };
 }
 
+/** Automatic updates (`GET /api/updates`, `status.updates`). */
+export interface Updates {
+  auto: boolean;
+  /** The channel followed. */
+  channel: string;
+  /** The build's channel (an empty setting means this). */
+  default_channel: string;
+  /** The server used (setting or build default); empty: none. */
+  server: string;
+  /** The server setting as stored; empty: the build's default. */
+  server_setting: string;
+  default_server: string;
+  interval_h: number;
+  /** Unix seconds if `clock` is `unix`, else seconds since boot. */
+  last_check: number | null;
+  clock: "unix" | "uptime";
+  last_result: "up-to-date" | "available" | "installed" | "error" | null;
+  last_error: string | null;
+  available: { version: string; build_time: number; channel: string } | null;
+  /** `checking` or `downloading` while the adapter is busy. */
+  busy: "checking" | "downloading" | null;
+}
+
+export type UpdatesUpdate = Partial<Pick<Updates, "auto" | "channel" | "interval_h">> & { server?: string };
+
 export interface Status {
   firmware: {
     board: string;
@@ -97,6 +122,7 @@ export interface Status {
   log_port: number;
   /** The TX line rested at the transmitter-off level at boot (null: not checked). */
   tx_rest_ok: boolean | null;
+  updates: Updates;
 }
 
 export class ApiError extends Error {
@@ -150,6 +176,11 @@ export const api = {
   forgetWifi: (password: string | null) => request<unknown>("POST", "/api/wifi/forget", password, {}),
   setPassword: (password: string | null, newPassword: string | null) =>
     request<unknown>("POST", "/api/password", password, { password: newPassword }),
+  updates: () => request<Updates>("GET", "/api/updates", null),
+  setUpdates: (password: string | null, update: UpdatesUpdate) =>
+    request<Updates>("POST", "/api/updates", password, update),
+  checkUpdates: (password: string | null) => request<Updates>("POST", "/api/updates/check", password, {}),
+  installUpdates: (password: string | null) => request<unknown>("POST", "/api/updates/install", password, {}),
   reboot: (password: string | null) => request<unknown>("POST", "/api/reboot", password, {}),
 };
 

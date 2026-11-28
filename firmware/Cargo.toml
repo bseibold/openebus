@@ -60,7 +60,7 @@ static_cell      = "2.1.1"
 # Networking: WiFi with AP provisioning (captive portal) + OTA page while provisioning
 esp-hal-wifimanager = { version = "0.6.7", default-features = false, features = ["ap"] }
 esp-radio = { version = "1.0.0-beta.1", features = ["esp-alloc", "wifi", "unstable", "log-04"] }
-embassy-net = { version = "0.9.1", features = ["dhcpv4", "tcp", "udp", "medium-ethernet", "log"] }
+embassy-net = { version = "0.9.1", features = ["dhcpv4", "dns", "tcp", "udp", "medium-ethernet", "log"] }
 embassy-sync = "0.8.0"
 embassy-futures = "0.1.2"
 embedded-io-async = "0.7.0"

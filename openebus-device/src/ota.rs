@@ -18,6 +18,7 @@ use openebus_image::{Digest, HEADER_LEN, Metadata, Outcome, SECTOR_SIZE, verify_
 
 use crate::http::Request;
 use crate::secureboot::SecureBootState;
+use crate::updates::Manifest;
 
 /// Head of the streamed (close-delimited) response.
 pub const STREAM_HEAD: &[u8] =
@@ -99,6 +100,9 @@ pub struct Running<'a> {
     /// eFuse counter, whatever the [`SignatureCheck`] mode, because the
     /// bootloader would refuse it otherwise.
     pub secure_boot: Option<&'a SecureBootState>,
+    /// `secure_version` of the running firmware's app descriptor (a server
+    /// update must not lower it).
+    pub secure_version: u32,
     /// Size of the app slot the update goes into.
     pub slot_size: u32,
     /// Milliseconds since some start, to log how long the RSA verification
@@ -139,6 +143,9 @@ pub enum OtaError {
     Incomplete,
     /// Activating the verified image failed.
     Activation,
+    /// An update from the server breaks one of the extra rules for server
+    /// updates.
+    Server(ServerMismatch),
 }
 
 impl OtaError {
@@ -161,6 +168,7 @@ impl OtaError {
             OtaError::Write => "write failed",
             OtaError::Incomplete => "upload ended before image was complete (crc mismatch)",
             OtaError::Activation => "activation failed",
+            OtaError::Server(m) => m.message(),
         }
     }
 
@@ -170,6 +178,7 @@ impl OtaError {
         match self {
             OtaError::Layout(_)
             | OtaError::Policy(_)
+            | OtaError::Server(_)
             | OtaError::TooLarge
             | OtaError::SecureVersion => "400 Bad Request",
             OtaError::Unsigned
@@ -287,6 +296,128 @@ pub enum OtaOutcome {
     Failed(OtaError),
 }
 
+/// Where an update comes from; decides which rules apply.
+#[derive(Debug, Clone, Copy)]
+pub enum Source<'a> {
+    /// Uploaded by the user (`POST /update`).
+    Upload,
+    /// Downloaded from the update server because its manifest offered it.
+    /// Always needs [`SignatureCheck::Required`]; in addition the image must
+    /// be exactly what the manifest says (size, CRC, and the signed
+    /// board/channel/version/commit/build time/secure version), be for the
+    /// selected `channel`, and be newer than the running firmware (no
+    /// downgrade from a server).
+    Server {
+        manifest: &'a Manifest,
+        /// The channel the user follows.
+        channel: &'a str,
+    },
+}
+
+/// Why a server update is refused, beyond the rules of every update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerMismatch {
+    /// The signature check is not [`SignatureCheck::Required`].
+    SignatureSkipped,
+    /// Size or CRC of the download differ from the manifest.
+    Size,
+    Crc,
+    /// Signed board differs from the manifest.
+    Board,
+    /// Signed channel differs from the manifest or the selected channel.
+    Channel,
+    /// Signed version or commit differs from the manifest.
+    Version,
+    /// Signed build time differs from the manifest.
+    BuildTime,
+    /// Signed secure version differs from the manifest.
+    SecureVersion,
+    /// The image is not newer than the running firmware.
+    NotNewer,
+    /// The image's secure version is lower than the running firmware's.
+    SecureVersionLower,
+}
+
+impl ServerMismatch {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::SignatureSkipped => "server updates must be signed",
+            Self::Size => "image size differs from the manifest",
+            Self::Crc => "image checksum differs from the manifest",
+            Self::Board => "image board differs from the manifest",
+            Self::Channel => "image channel differs from the manifest or the selected channel",
+            Self::Version => "image version differs from the manifest",
+            Self::BuildTime => "image build time differs from the manifest",
+            Self::SecureVersion => "image secure version differs from the manifest",
+            Self::NotNewer => "image is not newer than the running firmware",
+            Self::SecureVersionLower => "image secure version is lower than the running firmware's",
+        }
+    }
+}
+
+impl Source<'_> {
+    /// Checks that apply before anything is written: the parameters against
+    /// the manifest.
+    fn check_params(&self, params: &OtaParams) -> Result<(), OtaError> {
+        let Source::Server { manifest, .. } = self else {
+            return Ok(());
+        };
+        let mismatch = |m| Err(OtaError::Server(m));
+        if params.signature != SignatureCheck::Required {
+            return mismatch(ServerMismatch::SignatureSkipped);
+        }
+        if params.size != manifest.size {
+            return mismatch(ServerMismatch::Size);
+        }
+        if params.crc != manifest.crc32 {
+            return mismatch(ServerMismatch::Crc);
+        }
+        Ok(())
+    }
+
+    /// Checks of the (as yet unverified, later signed) metadata in the
+    /// header. Only ever a rejection; the header is part of what the
+    /// signature covers, so what passes here is what the signature vouches
+    /// for.
+    fn check_metadata(
+        &self,
+        header: &[u8],
+        meta: Option<&Metadata<'_>>,
+        running: &Running<'_>,
+    ) -> Result<(), OtaError> {
+        let Source::Server { manifest, channel } = self else {
+            return Ok(());
+        };
+        let mismatch = |m| Err(OtaError::Server(m));
+        let Some(meta) = meta else {
+            return Err(OtaError::Layout(openebus_image::Error::TooShort));
+        };
+        if meta.board != manifest.board || meta.board != running.metadata.board {
+            return mismatch(ServerMismatch::Board);
+        }
+        if meta.channel != manifest.channel || meta.channel != *channel {
+            return mismatch(ServerMismatch::Channel);
+        }
+        if meta.version != manifest.version || meta.commit != manifest.commit {
+            return mismatch(ServerMismatch::Version);
+        }
+        if meta.build_time != manifest.build_time {
+            return mismatch(ServerMismatch::BuildTime);
+        }
+        let secure_version = openebus_image::secure_version(header).map_err(OtaError::Layout)?;
+        if secure_version != manifest.secure_version {
+            return mismatch(ServerMismatch::SecureVersion);
+        }
+        if meta.build_time <= running.metadata.build_time {
+            return mismatch(ServerMismatch::NotNewer);
+        }
+        if secure_version < running.secure_version {
+            return mismatch(ServerMismatch::SecureVersionLower);
+        }
+        Ok(())
+    }
+}
+
 /// The digest of everything before the last 4096 bytes, and those last 4096
 /// bytes (the signature sector), collected while the image streams past.
 struct Tracker {
@@ -319,6 +450,240 @@ impl Tracker {
     }
 }
 
+/// How far a session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Collecting the first bytes for the header check.
+    Header,
+    /// Header accepted, the sink not started yet.
+    Checked,
+    /// The sink is receiving the image.
+    Writing,
+}
+
+/// One firmware update: the header check, streaming into the sink, the
+/// signature check at the end. The caller moves the bytes: the upload
+/// ([`receive`]) from the request socket, a download from the server's
+/// response body.
+///
+/// ```text
+/// let mut s = OtaSession::new(params, source, &running, &mut sink)?;
+/// for each piece of the body: s.feed(piece)?;     // header check + sink.begin happen by themselves
+/// s.finish()?;                                    // signature check, then activation
+/// ```
+///
+/// Errors from `feed` before [`OtaSession::started`] are rejections (nothing
+/// was written to the sink).
+pub struct OtaSession<'a, K: OtaSink> {
+    params: OtaParams,
+    source: Source<'a>,
+    running: &'a Running<'a>,
+    sink: &'a mut K,
+    skip: bool,
+    foreign: bool,
+    phase: Phase,
+    /// Bytes of the header needed for the check.
+    need: usize,
+    header: [u8; HEADER_LEN],
+    header_len: usize,
+    tracker: Option<Tracker>,
+    received: usize,
+    complete: bool,
+}
+
+impl<'a, K: OtaSink> OtaSession<'a, K> {
+    /// Checks what is known before the first byte: the size against the slot
+    /// and, for a server update, the parameters against the manifest.
+    pub fn new(
+        params: OtaParams,
+        source: Source<'a>,
+        running: &'a Running<'a>,
+        sink: &'a mut K,
+    ) -> Result<Self, OtaError> {
+        let total_len = params.size as usize;
+        source.check_params(&params)?;
+        if params.size > running.slot_size {
+            return Err(OtaError::TooLarge);
+        }
+        // The header: a skipped check accepts foreign images, which may be
+        // shorter.
+        let skip = params.signature == SignatureCheck::Skip;
+        let need = if skip {
+            if total_len < ESP_HEADER_LEN {
+                return Err(OtaError::Layout(openebus_image::Error::TooShort));
+            }
+            total_len.min(HEADER_LEN)
+        } else {
+            if total_len < HEADER_LEN {
+                return Err(OtaError::Layout(openebus_image::Error::TooShort));
+            }
+            HEADER_LEN
+        };
+        Ok(Self {
+            params,
+            source,
+            running,
+            sink,
+            skip,
+            foreign: false,
+            phase: Phase::Header,
+            need,
+            header: [0; HEADER_LEN],
+            header_len: 0,
+            tracker: None,
+            received: 0,
+            complete: false,
+        })
+    }
+
+    /// Whether the header check passed (so the next error is not a plain
+    /// rejection).
+    pub fn started(&self) -> bool {
+        self.phase != Phase::Header
+    }
+
+    /// Bytes of the image written to the sink so far.
+    pub fn received(&self) -> usize {
+        self.received
+    }
+
+    /// Size of the whole image.
+    pub fn total(&self) -> usize {
+        self.params.size as usize
+    }
+
+    /// Whether all header bytes are there.
+    fn header_complete(&self) -> bool {
+        self.header_len >= self.need
+    }
+
+    /// Room for the rest of the header (read into it, then
+    /// [`header_filled`](Self::header_filled)).
+    fn header_space(&mut self) -> &mut [u8] {
+        &mut self.header[self.header_len..self.need]
+    }
+
+    fn header_filled(&mut self, n: usize) {
+        self.header_len += n;
+    }
+
+    /// Takes header bytes from `data`; returns how many.
+    fn push_header(&mut self, data: &[u8]) -> usize {
+        let n = data.len().min(self.need - self.header_len);
+        self.header[self.header_len..self.header_len + n].copy_from_slice(&data[..n]);
+        self.header_len += n;
+        n
+    }
+
+    /// The header check, once the header is complete. Writes nothing.
+    fn check(&mut self) -> Result<(), OtaError> {
+        let header = &self.header[..self.need];
+        let meta = check_header(
+            header,
+            self.params.size,
+            self.running,
+            self.params.signature,
+        )?;
+        self.source
+            .check_metadata(header, meta.as_ref(), self.running)?;
+        // digest and signature sector: always when signing is required (the
+        // header check made sure the size fits); when skipping, if the size
+        // allows a signature sector, only to log what it says
+        let total_len = self.params.size as usize;
+        self.tracker = is_signable_size(total_len).then(|| Tracker::new(total_len));
+        if self.skip {
+            log::warn!("OTA: signature check skipped by request");
+        }
+        match &meta {
+            Some(meta) => log::info!(
+                "OTA image: board {} version {} channel {} commit {}",
+                meta.board,
+                meta.version,
+                meta.channel,
+                meta.commit
+            ),
+            None => log::warn!("OTA image has no openebus firmware block, board not checked"),
+        }
+        self.foreign = meta.is_none();
+        self.phase = Phase::Checked;
+        Ok(())
+    }
+
+    /// Starts the sink (erase).
+    fn begin(&mut self) -> Result<(), OtaError> {
+        if let Err(e) = self.sink.begin(self.params) {
+            log::warn!("OTA begin failed: {e:?}");
+            return Err(OtaError::Begin);
+        }
+        self.phase = Phase::Writing;
+        Ok(())
+    }
+
+    /// Writes the buffered header bytes to the sink.
+    fn write_header(&mut self) -> Result<(), OtaError> {
+        let header = self.header;
+        self.write(&header[..self.need])
+    }
+
+    /// Writes image bytes (tracks the digest, feeds the sink).
+    fn write(&mut self, data: &[u8]) -> Result<(), OtaError> {
+        if let Some(t) = self.tracker.as_mut() {
+            t.update(data);
+        }
+        match self.sink.write(data) {
+            Ok(done) => self.complete = done,
+            Err(e) => {
+                log::warn!("OTA write failed: {e:?}");
+                return Err(OtaError::Write);
+            }
+        }
+        self.received += data.len();
+        Ok(())
+    }
+
+    /// Takes the next bytes of the image. The first call(s) collect the
+    /// header; once it is complete it is checked (a rejection comes back as
+    /// an error, nothing written) and the sink starts. Bytes beyond the
+    /// announced size are ignored. Returns the bytes received so far.
+    pub fn feed(&mut self, data: &[u8]) -> Result<usize, OtaError> {
+        let mut data = data;
+        if self.phase == Phase::Header {
+            data = &data[self.push_header(data)..];
+            if !self.header_complete() {
+                return Ok(self.received);
+            }
+            self.check()?;
+            self.begin()?;
+            self.write_header()?;
+        }
+        let rest = self.total().saturating_sub(self.received).min(data.len());
+        if rest > 0 {
+            self.write(&data[..rest])?;
+        }
+        Ok(self.received)
+    }
+
+    /// The end of the image: all bytes must be there and the sink's CRC
+    /// check passed; then the signature sector is checked against the digest
+    /// (with [`SignatureCheck::Skip`] only logged); only if that passes, the
+    /// slot is activated. Returns `Ok` once the new firmware is activated.
+    pub fn finish(self) -> Result<(), OtaError> {
+        if self.phase != Phase::Writing || self.received < self.total() {
+            return Err(OtaError::ConnectionLost);
+        }
+        let Self {
+            sink,
+            tracker,
+            running,
+            complete,
+            skip,
+            foreign,
+            ..
+        } = self;
+        finish(sink, tracker, running, complete, skip, foreign)
+    }
+}
+
 /// Receives the body into `sink`, streaming progress to `socket`.
 /// `initial` holds body bytes that arrived together with the request head.
 pub async fn receive<S, K>(
@@ -337,88 +702,46 @@ where
     let mut initial = initial;
     let rejected = OtaOutcome::Rejected;
 
-    // The header: the first network chunk may be smaller than HEADER_LEN.
-    // A skipped check accepts foreign images, which may be shorter.
-    let skip = params.signature == SignatureCheck::Skip;
-    if params.size > running.slot_size {
-        return rejected(OtaError::TooLarge);
-    }
-    let mut header = [0u8; HEADER_LEN];
-    let need = if skip {
-        if total_len < ESP_HEADER_LEN {
-            return rejected(OtaError::Layout(openebus_image::Error::TooShort));
-        }
-        total_len.min(HEADER_LEN)
-    } else {
-        if total_len < HEADER_LEN {
-            return rejected(OtaError::Layout(openebus_image::Error::TooShort));
-        }
-        HEADER_LEN
-    };
-    let mut len = 0;
-    while len < need {
-        if !initial.is_empty() {
-            let n = initial.len().min(need - len);
-            header[len..len + n].copy_from_slice(&initial[..n]);
-            initial = &initial[n..];
-            len += n;
-            continue;
-        }
-        match socket.read(&mut header[len..need]).await {
-            Ok(0) | Err(_) => return OtaOutcome::Failed(OtaError::ConnectionLost),
-            Ok(n) => len += n,
-        }
-    }
-    let meta = match check_header(&header[..need], params.size, running, params.signature) {
-        Ok(meta) => meta,
+    let mut session = match OtaSession::new(params, Source::Upload, running, sink) {
+        Ok(session) => session,
         Err(e) => return rejected(e),
     };
-    // digest and signature sector: always when signing is required (the
-    // header check made sure the size fits); when skipping, if the size
-    // allows a signature sector, only to log what it says
-    let mut tracker = is_signable_size(total_len).then(|| Tracker::new(total_len));
-    if skip {
-        log::warn!("OTA: signature check skipped by request");
+    // the first network chunk may be smaller than the header
+    while !session.header_complete() {
+        if !initial.is_empty() {
+            initial = &initial[session.push_header(initial)..];
+            continue;
+        }
+        match socket.read(session.header_space()).await {
+            Ok(0) | Err(_) => return OtaOutcome::Failed(OtaError::ConnectionLost),
+            Ok(n) => session.header_filled(n),
+        }
     }
-    match &meta {
-        Some(meta) => log::info!(
-            "OTA image: board {} version {} channel {} commit {}",
-            meta.board,
-            meta.version,
-            meta.channel,
-            meta.commit
-        ),
-        None => log::warn!("OTA image has no openebus firmware block, board not checked"),
+    if let Err(e) = session.check() {
+        return rejected(e);
     }
 
     if socket.write_all(STREAM_HEAD).await.is_err() {
         return OtaOutcome::Failed(OtaError::ConnectionLost);
     }
-    if let Err(e) = sink.begin(params) {
-        log::warn!("OTA begin failed: {e:?}");
-        return fail_streamed(socket, OtaError::Begin).await;
+    if let Err(e) = session.begin() {
+        return fail_streamed(socket, e).await;
     }
 
-    let mut total = 0;
-    let mut complete;
-    let mut next: &[u8] = &header[..need];
+    let mut result = session.write_header();
     let outcome = loop {
-        if let Some(t) = tracker.as_mut() {
-            t.update(next);
+        if let Err(e) = result {
+            break OtaOutcome::Failed(e);
         }
-        match sink.write(next) {
-            Ok(done) => complete = done,
-            Err(e) => {
-                log::warn!("OTA write failed: {e:?}");
-                break OtaOutcome::Failed(OtaError::Write);
-            }
-        }
-        total += next.len();
+        let total = session.received();
         let _ = socket
             .write_all(format!("PROGRESS:{total},{total_len}\n").as_bytes())
             .await;
         if total >= total_len {
-            break finish(sink, tracker, running, complete, skip, meta.is_none());
+            break match session.finish() {
+                Ok(()) => OtaOutcome::Done,
+                Err(e) => OtaOutcome::Failed(e),
+            };
         }
 
         // fill one chunk (or up to the end of the body)
@@ -440,7 +763,7 @@ where
         if len < want {
             break OtaOutcome::Failed(OtaError::ConnectionLost);
         }
-        next = &chunk[..len];
+        result = session.write(&chunk[..len]);
     };
 
     let line = match outcome {
@@ -462,9 +785,9 @@ fn finish<K: OtaSink>(
     complete: bool,
     skip: bool,
     foreign: bool,
-) -> OtaOutcome {
+) -> Result<(), OtaError> {
     if !complete {
-        return OtaOutcome::Failed(OtaError::Incomplete);
+        return Err(OtaError::Incomplete);
     }
     let started = (running.now_ms)();
     let parts = tracker.and_then(Tracker::into_parts);
@@ -480,8 +803,8 @@ fn finish<K: OtaSink>(
             .map(|(digest, sector)| verify_sector(digest, sector, &sb.active_digests()).outcome());
         match chip {
             Some(Outcome::Signed) => {}
-            Some(Outcome::Invalid) => return OtaOutcome::Failed(OtaError::BadSignature),
-            _ => return OtaOutcome::Failed(OtaError::SecureBoot),
+            Some(Outcome::Invalid) => return Err(OtaError::BadSignature),
+            _ => return Err(OtaError::SecureBoot),
         }
     }
     if report.is_some_and(|r| {
@@ -507,16 +830,16 @@ fn finish<K: OtaSink>(
     } else {
         match outcome {
             Some(Outcome::Signed) => {}
-            Some(Outcome::Unsigned) | None => return OtaOutcome::Failed(OtaError::Unsigned),
-            Some(Outcome::Untrusted) => return OtaOutcome::Failed(OtaError::UntrustedKey),
-            Some(Outcome::Invalid) => return OtaOutcome::Failed(OtaError::BadSignature),
+            Some(Outcome::Unsigned) | None => return Err(OtaError::Unsigned),
+            Some(Outcome::Untrusted) => return Err(OtaError::UntrustedKey),
+            Some(Outcome::Invalid) => return Err(OtaError::BadSignature),
         }
     }
     match sink.finish() {
-        Ok(()) => OtaOutcome::Done,
+        Ok(()) => Ok(()),
         Err(e) => {
             log::warn!("OTA activation failed: {e:?}");
-            OtaOutcome::Failed(OtaError::Activation)
+            Err(OtaError::Activation)
         }
     }
 }
@@ -650,6 +973,18 @@ mod tests {
 
     /// As [`image`], with this `secure_version` in the app descriptor.
     fn image_sv(board: &str, chip: u16, secure_version: u32) -> Vec<u8> {
+        image_meta(board, chip, secure_version, "dev", "1.2.3", 1_700_000_000)
+    }
+
+    /// As [`image`], with these metadata.
+    fn image_meta(
+        board: &str,
+        chip: u16,
+        secure_version: u32,
+        channel: &str,
+        version: &str,
+        build_time: u64,
+    ) -> Vec<u8> {
         let mut v = vec![0xe9, 3, 2, 0x2f];
         put32(&mut v, 0x4200_0000);
         v.extend_from_slice(&[0; 8]);
@@ -662,7 +997,7 @@ mod tests {
         let mut data: Vec<u8> = (0..seg0).map(|i| (i * 7 + 3) as u8).collect();
         data[..4].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
         data[4..8].copy_from_slice(&secure_version.to_le_bytes());
-        let block = Block::new(board, "1.2.3", "dev", "5b6ef7f0", chip, 0, 1_700_000_000);
+        let block = Block::new(board, version, channel, "5b6ef7f0", chip, 0, build_time);
         data[BLOCK_OFFSET - 0x20..HEADER_LEN - 0x20].copy_from_slice(block.as_bytes());
         v.extend_from_slice(&data);
         for (addr, len) in [(0x3fc8_0000u32, 603usize), (0x4200_0020, 1001)] {
@@ -747,6 +1082,7 @@ mod tests {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
             secure_boot,
+            secure_version: 0,
             slot_size,
             now_ms: clock,
         };
@@ -835,6 +1171,7 @@ mod tests {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
             secure_boot: None,
+            secure_version: 0,
             slot_size: SLOT,
             now_ms: clock,
         };
@@ -1012,6 +1349,7 @@ mod tests {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
             secure_boot: None,
+            secure_version: 0,
             slot_size: SLOT,
             now_ms: clock,
         };
@@ -1391,5 +1729,337 @@ mod tests {
         off.enabled = false;
         let (outcome, _) = run_sb(&img, &[A], &off, REQ);
         assert_eq!(outcome, OtaOutcome::Done);
+    }
+
+    // --- sessions and server updates ---
+
+    const RUNNING_BUILD: u64 = 1_700_000_000;
+
+    /// The manifest an honest server publishes for `img`.
+    fn manifest_for(
+        img: &[u8],
+        channel: &str,
+        version: &str,
+        build_time: u64,
+        sv: u32,
+    ) -> Manifest {
+        Manifest {
+            format: 1,
+            board: "ebus-v5".into(),
+            channel: channel.into(),
+            version: version.into(),
+            build_time,
+            secure_version: sv,
+            commit: "5b6ef7f0".into(),
+            size: img.len() as u32,
+            crc32: openebus_image::sector::crc32(img),
+            file: "x.bin".into(),
+        }
+    }
+
+    struct Server {
+        /// release channel, newer build, signed by A
+        newer: Vec<u8>,
+        /// release channel, older build
+        older: Vec<u8>,
+        /// beta channel, newer
+        beta: Vec<u8>,
+        /// release, newer, secure version 2
+        sv2: Vec<u8>,
+    }
+
+    fn server_fixtures() -> &'static Server {
+        static F: OnceLock<Server> = OnceLock::new();
+        F.get_or_init(|| {
+            let mk = |channel, version, t, sv| {
+                sign_with(&image_meta("ebus-v5", 5, sv, channel, version, t), &[A])
+            };
+            Server {
+                newer: mk("release", "0.2.0", 1_800_000_000, 0),
+                older: mk("release", "0.0.9", 1_600_000_000, 0),
+                beta: mk("beta", "0.2.0", 1_800_000_000, 0),
+                sv2: mk("release", "0.3.0", 1_800_000_000, 2),
+            }
+        })
+    }
+
+    fn good_manifest() -> Manifest {
+        manifest_for(
+            &server_fixtures().newer,
+            "release",
+            "0.2.0",
+            1_800_000_000,
+            0,
+        )
+    }
+
+    /// Downloads `img` in pieces of `piece` bytes as a server update.
+    fn download(
+        img: &[u8],
+        manifest: &Manifest,
+        channel: &str,
+        trusted: &[usize],
+        running_sv: u32,
+        piece: usize,
+        sink: &mut MockSink,
+    ) -> Result<(), (OtaError, bool)> {
+        let run_img = image("ebus-v5", 5);
+        let keys: Vec<[u8; 32]> = trusted.iter().map(|&k| key_id(k)).collect();
+        let running = Running {
+            metadata: Metadata::parse(&run_img).unwrap(),
+            trusted_keys: &keys,
+            secure_boot: None,
+            secure_version: running_sv,
+            slot_size: SLOT,
+            now_ms: clock,
+        };
+        let params = OtaParams {
+            size: manifest.size,
+            crc: manifest.crc32,
+            signature: SignatureCheck::Required,
+        };
+        let source = Source::Server { manifest, channel };
+        let mut session =
+            OtaSession::new(params, source, &running, sink).map_err(|e| (e, false))?;
+        for part in img.chunks(piece) {
+            session.feed(part).map_err(|e| (e, session.started()))?;
+        }
+        let started = session.started();
+        session.finish().map_err(|e| (e, started))
+    }
+
+    #[test]
+    fn server_update_ok() {
+        let img = &server_fixtures().newer;
+        for piece in [1000, 7, 4096, img.len()] {
+            let mut sink = MockSink::default();
+            let r = download(img, &good_manifest(), "release", &[A], 0, piece, &mut sink);
+            assert_eq!(r, Ok(()), "piece {piece}");
+            assert!(sink.finished);
+            assert_eq!(&sink.written, img);
+        }
+    }
+
+    #[test]
+    fn session_ignores_excess_bytes() {
+        let img = &server_fixtures().newer;
+        let mut more = img.clone();
+        more.extend([0xaa; 100]);
+        let mut sink = MockSink::default();
+        let r = download(&more, &good_manifest(), "release", &[A], 0, 1500, &mut sink);
+        assert_eq!(r, Ok(()));
+        assert_eq!(&sink.written, img);
+    }
+
+    fn refused(
+        img: &[u8],
+        manifest: &Manifest,
+        channel: &str,
+        running_sv: u32,
+        expected: ServerMismatch,
+    ) {
+        let mut sink = MockSink::default();
+        let r = download(img, manifest, channel, &[A], running_sv, 2000, &mut sink);
+        assert_eq!(r.map_err(|e| e.0), Err(OtaError::Server(expected)));
+        assert!(!sink.begun && sink.written.is_empty() && !sink.finished);
+    }
+
+    #[test]
+    fn server_update_must_be_newer() {
+        let f = server_fixtures();
+        // same build time as the running firmware, and older
+        let same = sign_with(
+            &image_meta("ebus-v5", 5, 0, "release", "1.2.3", RUNNING_BUILD),
+            &[A],
+        );
+        let m = manifest_for(&same, "release", "1.2.3", RUNNING_BUILD, 0);
+        refused(&same, &m, "release", 0, ServerMismatch::NotNewer);
+        let m = manifest_for(&f.older, "release", "0.0.9", 1_600_000_000, 0);
+        refused(&f.older, &m, "release", 0, ServerMismatch::NotNewer);
+    }
+
+    #[test]
+    fn server_manifest_lies_are_refused() {
+        let f = server_fixtures();
+        // manifest says newer, the (signed) image is older
+        let m = manifest_for(&f.older, "release", "0.0.9", 1_900_000_000, 0);
+        refused(&f.older, &m, "release", 0, ServerMismatch::BuildTime);
+        // other fields
+        let m = Manifest {
+            version: "9.9.9".into(),
+            ..good_manifest()
+        };
+        refused(&f.newer, &m, "release", 0, ServerMismatch::Version);
+        let m = Manifest {
+            commit: "deadbeef".into(),
+            ..good_manifest()
+        };
+        refused(&f.newer, &m, "release", 0, ServerMismatch::Version);
+        let m = Manifest {
+            board: "ebus-v6".into(),
+            ..good_manifest()
+        };
+        refused(&f.newer, &m, "release", 0, ServerMismatch::Board);
+        let m = Manifest {
+            secure_version: 1,
+            ..good_manifest()
+        };
+        refused(&f.newer, &m, "release", 0, ServerMismatch::SecureVersion);
+        let m = Manifest {
+            channel: "beta".into(),
+            ..good_manifest()
+        };
+        refused(&f.newer, &m, "beta", 0, ServerMismatch::Channel);
+    }
+
+    #[test]
+    fn server_crc_must_match_params() {
+        // `OtaParams.crc` comes from the manifest; a session made with other
+        // values than the manifest's is refused at once
+        let f = server_fixtures();
+        let m = good_manifest();
+        let run_img = image("ebus-v5", 5);
+        let keys = [key_id(A)];
+        let running = Running {
+            metadata: Metadata::parse(&run_img).unwrap(),
+            trusted_keys: &keys,
+            secure_boot: None,
+            secure_version: 0,
+            slot_size: SLOT,
+            now_ms: clock,
+        };
+        let mk = |size, crc, signature| OtaParams {
+            size,
+            crc,
+            signature,
+        };
+        let source = Source::Server {
+            manifest: &m,
+            channel: "release",
+        };
+        let mut sink = MockSink::default();
+        let size = f.newer.len() as u32;
+        let err = |p| OtaSession::new(p, source, &running, &mut MockSink::default()).err();
+        assert_eq!(
+            err(mk(size + 4096, m.crc32, SignatureCheck::Required)),
+            Some(OtaError::Server(ServerMismatch::Size))
+        );
+        assert_eq!(
+            err(mk(size, m.crc32 ^ 1, SignatureCheck::Required)),
+            Some(OtaError::Server(ServerMismatch::Crc))
+        );
+        assert_eq!(
+            err(mk(size, m.crc32, SignatureCheck::Skip)),
+            Some(OtaError::Server(ServerMismatch::SignatureSkipped))
+        );
+        assert!(
+            OtaSession::new(
+                mk(size, m.crc32, SignatureCheck::Required),
+                source,
+                &running,
+                &mut sink
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn server_channel_must_be_the_selected_one() {
+        let f = server_fixtures();
+        // an honest manifest for beta, but the user follows release
+        let m = manifest_for(&f.beta, "beta", "0.2.0", 1_800_000_000, 0);
+        refused(&f.beta, &m, "release", 0, ServerMismatch::Channel);
+        // a manifest claiming release for an image signed for beta
+        let m = manifest_for(&f.beta, "release", "0.2.0", 1_800_000_000, 0);
+        refused(&f.beta, &m, "release", 0, ServerMismatch::Channel);
+        // the beta image is fine for a user on beta
+        let m = manifest_for(&f.beta, "beta", "0.2.0", 1_800_000_000, 0);
+        let mut sink = MockSink::default();
+        assert_eq!(
+            download(&f.beta, &m, "beta", &[A], 0, 3000, &mut sink),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn server_secure_version() {
+        let f = server_fixtures();
+        // the running firmware has a higher secure version than the image
+        refused(
+            &f.newer,
+            &good_manifest(),
+            "release",
+            1,
+            ServerMismatch::SecureVersionLower,
+        );
+        // image and manifest agree on 2, running 1: fine
+        let m = manifest_for(&f.sv2, "release", "0.3.0", 1_800_000_000, 2);
+        let mut sink = MockSink::default();
+        assert_eq!(
+            download(&f.sv2, &m, "release", &[A], 1, 3000, &mut sink),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn server_update_still_needs_a_trusted_signature() {
+        let f = server_fixtures();
+        // signed by A, but the firmware trusts only B: refused at the end
+        let mut sink = MockSink::default();
+        let r = download(
+            &f.newer,
+            &good_manifest(),
+            "release",
+            &[B],
+            0,
+            3000,
+            &mut sink,
+        );
+        assert_eq!(r, Err((OtaError::UntrustedKey, true)));
+        assert!(!sink.finished);
+        // unsigned, but with a matching manifest
+        let unsigned = {
+            let mut v = image_meta("ebus-v5", 5, 0, "release", "0.2.0", 1_800_000_000);
+            v.resize(v.len().next_multiple_of(4096) + 4096, 0xff);
+            v
+        };
+        let m = manifest_for(&unsigned, "release", "0.2.0", 1_800_000_000, 0);
+        let mut sink = MockSink::default();
+        let r = download(&unsigned, &m, "release", &[A], 0, 3000, &mut sink);
+        assert_eq!(r, Err((OtaError::Unsigned, true)));
+        assert!(!sink.finished);
+        // a modified image
+        let mut bad = f.newer.clone();
+        bad[0x2c0 + 500] ^= 1;
+        let mut sink = MockSink::default();
+        let r = download(&bad, &good_manifest(), "release", &[A], 0, 3000, &mut sink);
+        assert_eq!(r, Err((OtaError::BadSignature, true)));
+        assert!(!sink.finished);
+    }
+
+    #[test]
+    fn server_download_cut_short() {
+        let f = server_fixtures();
+        let img = &f.newer[..f.newer.len() - 1];
+        let mut sink = MockSink::default();
+        let r = download(img, &good_manifest(), "release", &[A], 0, 3000, &mut sink);
+        assert_eq!(r, Err((OtaError::ConnectionLost, true)));
+        assert!(!sink.finished);
+    }
+
+    #[test]
+    fn session_rejection_before_start() {
+        // a header of another board is refused as soon as the header is
+        // complete, wherever the pieces are cut
+        let other = sign_with(
+            &image_meta("other", 5, 0, "release", "0.2.0", 1_800_000_000),
+            &[A],
+        );
+        let mut m = manifest_for(&other, "release", "0.2.0", 1_800_000_000, 0);
+        m.board = "other".into();
+        let mut sink = MockSink::default();
+        let r = download(&other, &m, "release", &[A], 0, 50, &mut sink);
+        assert_eq!(r, Err((OtaError::Policy(PolicyError::Board), false)));
+        assert!(!sink.begun);
     }
 }

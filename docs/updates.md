@@ -1,8 +1,11 @@
 # Automatic updates from a server
 
-Status: **design**, not implemented yet. The adapter can fetch signed firmware
-images from an update server by itself. This is off by default; the user can
-switch it on, pick a release channel, and optionally use their own server.
+Status: **implemented (HTTP)**. `http://` servers work; `https://` URLs are
+accepted in the settings but the connection is refused with a clear error
+until the TLS transport is added (phase 2, see [HTTP and HTTPS](#http-and-https)).
+The adapter can fetch signed firmware images from an update server by itself.
+This is off by default; the user can switch it on, pick a release channel,
+and optionally use their own server.
 
 Everything security-relevant rests on the image signature
 ([firmware-signing.md](firmware-signing.md)): the server and the connection to
@@ -19,17 +22,36 @@ the web interface's update page. They survive firmware updates.
 |---|---|---|
 | `auto` | `false` | check and install updates by itself |
 | `channel` | the running build's channel (`OPENEBUS_CHANNEL`, e.g. `release`) | which channel to follow: `release`, `beta`, `dev`, or any name of 1..15 characters `[a-z0-9-]` a server offers |
-| `server` | none, or the build's `OPENEBUS_UPDATE_SERVER` | base URL, `http://host[:port]/path`; empty = the build's default |
+| `server` | none, or the build's `OPENEBUS_UPDATE_SERVER` | base URL, `http://` or `https://host[:port]/path`; empty = the build's default |
 | `interval_h` | 24 | hours between checks (1..168) |
 
 Without a server (no default compiled in and none set) automatic updates
 cannot be switched on; the API answers with an error and the web interface
-says why. There is no official update server yet; `OPENEBUS_UPDATE_SERVER` is
+says why. `server` and `channel` are stored as typed; an empty value means
+"the build's default" (so a later firmware with another default is followed).
+`interval_h` counts real hours; a test build can shorten the hour with
+`OPENEBUS_UPDATE_HOUR_SECS` (see below). There is no official update server yet; `OPENEBUS_UPDATE_SERVER` is
 empty until there is one.
 
 A manual check (`POST /api/updates/check`) works with `auto` off too; it only
-reports what is available. `POST /api/updates/install` installs the offered
-update now (same checks as an automatic one).
+reports what is available and answers with the `updates` object. `POST
+/api/updates/install` installs the offered update now (same checks as an
+automatic one; it asks the server first if no check has run yet) and answers
+`202` at once: the download takes about 35 s, `updates.busy` shows
+`"downloading"`, and the adapter restarts when it is done. Both answer `409`
+while a check or download is running and `400` without a server.
+`GET /api/updates` returns the `updates` object ([Status](#status)), `POST
+/api/updates` takes any of `auto`, `channel`, `server`, `interval_h` (absent
+fields stay, an empty string selects the default) and answers the new object
+or `400 {"error": ...}`. Changes need the password, reading does not (as
+`/api/status`).
+
+Build-time defaults (environment of `cargo build`): `OPENEBUS_UPDATE_SERVER`
+(default server URL, empty), `OPENEBUS_CHANNEL` (default channel, as in the
+image), and for tests `OPENEBUS_UPDATE_FIRST_CHECK_SECS` (first check after
+boot, default 300) and `OPENEBUS_UPDATE_HOUR_SECS` (seconds per "hour" of
+`interval_h`, default 3600, e.g. 60 to see an automatic update within
+minutes).
 
 ## Server layout
 
@@ -66,7 +88,13 @@ version) and the download is refused if they differ from the manifest.
 `openebus image publish --server-dir <dir> <signed.bin>` (CLI) writes the
 image and the manifest into that layout from the image's own metadata, so a
 release is: build, sign with the release key, publish, copy the directory to
-the server.
+the server. It refuses an image without a valid signature block, writes the
+image first and the manifest last (both atomically), and names the file
+`openebus-<board>-<version>.bin`: a newer build of the same version replaces
+the file and the manifest (dev builds all have the version of `Cargo.toml`).
+`size` and `crc32` (zlib) are of the whole signed file. Files are made world
+readable. Unknown manifest fields are ignored, `secure_version` is optional
+(0).
 
 ## What the adapter does
 
@@ -78,7 +106,11 @@ offset of up to 10 % so many adapters do not all ask at once):
 2. **Is it newer?** Only if the manifest's board is the running board and its
    `build_time` is later than the running firmware's (from the signed
    metadata), its `secure_version` not lower, and it fits the update slot.
-   Otherwise: up to date.
+   A manifest that is not newer means "up to date". A manifest for another
+   board or channel, a lower `secure_version` or an image that cannot fit
+   are reported as an *error* (`last_result: "error"`, the reason in
+   `last_error`) instead, because they point to a broken or malicious
+   server (deviation from the first draft, which said "up to date").
 3. With `auto` on (or on `install`): download `file` and feed it through the
    same update code as `POST /update`, always with
    `SignatureCheck::Required`: board and chip, size, a valid signature by a
@@ -93,12 +125,50 @@ offset of up to 10 % so many adapters do not all ask at once):
    bootloader a firmware that does not get that far is rolled back.
 
 While the eBUS is busy sending for a client (an active WebSocket session that
-sent in the last minute) the install is postponed to the next check.
+sent in the last minute) an *automatic* install is postponed to the next check
+(a manual install is not). The first check is `OPENEBUS_UPDATE_FIRST_CHECK_SECS`
+(5 min) after boot plus up to 10 %; so are all later ones relative to
+`interval_h`, and a shorter `interval_h` set by the user takes effect at once.
 
-The download uses plain HTTP: the signature protects integrity, and the
-firmware has no secret to protect. HTTPS (TLS on the ESP32-C3) is a later
-addition; until then hosts that only serve HTTPS (e.g. GitHub release
-downloads) need a plain HTTP mirror or a local server.
+The client is a minimal HTTP/1.1 `GET` (`Connection: close`) over a TCP
+socket with DNS (IPv4). It needs `200` and a `Content-Length`; **chunked
+transfer encoding, compressed bodies and redirects are refused with a clear
+error** (static file servers send `Content-Length`; redirects, which GitHub
+release downloads use, come with the TLS phase). Timeouts: 15 s to connect,
+20 s without data. The manifest may not exceed 2 KB. The download must be
+exactly `size` bytes; a `Date` header sets the clock for `last_check`.
+
+### HTTP and HTTPS
+
+`http://` and `https://` server URLs both work. The signature is what
+protects the update, so HTTPS is only a way to reach hosts that serve
+nothing else (e.g. GitHub release downloads) and the **server certificate is
+not checked**:
+
+| A man in the middle could... | without certificate check |
+|---|---|
+| serve a modified or foreign image | refused: signature by a trusted key |
+| serve an image for another board or channel | refused: signed metadata |
+| serve an older signed image (with a known bug) | refused: signed build time must be later, secure version not lower |
+| withhold updates | possible (the adapter reports "up to date"); blocking the connection achieves the same with a check |
+| see which board/channel is asked for | possible, harmless |
+
+Not checking certificates means no root certificate bundle to keep up to
+date and no need for the correct time (the adapter has no battery-backed
+clock). The web server stays plain HTTP (see [adapter.md](adapter.md));
+TLS there would cost about 40 KB RAM per connection and needs a certificate
+browsers trust.
+
+Phase 1 (done) has no TLS. The client is written against a `Connector`
+trait (`firmware/src/updates.rs`) that turns host and address into any
+`embedded-io-async` `Read + Write` stream; the plain TCP connector is one
+implementation, the TLS connector will wrap the same socket. Everything above
+the connector (HTTP, the update session) is shared.
+
+TLS is a build feature (`tls`, on by default if it fits): embedded-tls (TLS
+1.3, client only, about 60–100 KB flash, about 20–35 KB RAM while a download
+runs, dominated by the 16 KB record buffer). TLS 1.3 only, by
+decision: servers without it need `http://` or a mirror.
 
 ## Status
 
@@ -108,14 +178,23 @@ downloads) need a plain HTTP mirror or a local server.
 "updates": {
   "auto": false, "channel": "release", "server": "http://updates.example/openebus",
   "interval_h": 24,
-  "last_check": 1795853000, "last_result": "up-to-date" | "available" | "installed" | "error",
+  "last_check": 1795853000, "clock": "unix",
+  "last_result": "up-to-date" | "available" | "installed" | "error" | null,
   "last_error": null,
-  "available": {"version": "0.2.0", "build_time": 1795900000, "channel": "release"}
+  "available": {"version": "0.2.0", "build_time": 1795900000, "channel": "release"},
+  "busy": null | "checking" | "downloading",
+  "default_channel": "release", "default_server": "", "server_setting": ""
 }
 ```
 
-`last_check` is Unix time if the adapter knows the time (from the server's
-`Date` header), otherwise seconds since boot with `"clock": "uptime"`.
+`last_check` is Unix time (`"clock": "unix"`) if the adapter has seen a
+`Date` header from the server since boot, otherwise seconds since boot
+(`"clock": "uptime"`); `null` before the first check. `server` and `channel`
+are what is used, `server_setting` the stored value (empty: the build's
+default), `default_*` the build's. The state is not stored: after a restart
+`last_check`, `last_result` and `available` are empty (an installed update
+shows as the new running build; `"installed"` is only visible until the
+restart). `/status` has a one-line `updates:` summary.
 
 ## Before switching it on by default
 
@@ -124,13 +203,17 @@ downloads) need a plain HTTP mirror or a local server.
   boots but never confirms must fall back to the previous firmware.
 - An official server and an official release key.
 
-## Code (planned)
+## Code
 
 | Where | What |
 |---|---|
-| `openebus-device/src/ota.rs` | the update core as a session (`feed`/`finish`) shared by upload and download; download policy (newer, same channel, matches manifest) |
-| `openebus-device/src/updates.rs` | settings (validation, defaults), manifest parsing, the "is it newer" decision, schedule with jitter |
-| `firmware/src/updates.rs` | HTTP client (embassy-net, DNS), the periodic task, NVS storage |
+| `openebus-device/src/ota.rs` | the update core as a session (`OtaSession`: `feed`/`finish`) shared by the upload (`receive`) and the download; `Source::Upload` / `Source::Server{manifest, channel}` with the download policy (signature required, image equals the manifest, selected channel, newer build, secure version not lower) |
+| `openebus-device/src/updates.rs` | settings (validation, defaults), server URL, manifest, the "is it newer" decision, schedule with jitter, `Date` parsing, status types |
+| `openebus-device/src/httpclient.rs` | request and response-head parsing of the client |
+| `firmware/src/updates.rs` | the client (`Connector`, TCP + DNS), the periodic task, NVS storage (`oe_upd_auto`, `oe_upd_chan`, `oe_upd_srv`, `oe_upd_int`) |
 | `firmware/src/http.rs` | `/api/updates`, `/api/updates/check`, `/api/updates/install` |
-| `firmware-ui` | update page: auto on/off, channel, server, check now, install |
+| `firmware-ui` | update page: auto on/off, channel, server, interval, check now, install |
 | `openebus-cli` | `image publish` |
+
+Measured: +60 KB image size (937984 to 999424 bytes signed), about 30 KB/s
+download on the XIAO test device, RSA verification 145 ms.

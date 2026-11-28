@@ -7,7 +7,8 @@
 //! - [`timing`]: arbitration timing decided in the receive interrupt
 //! - [`api`]: WebSocket API message handling
 //! - [`http`]: request parsing, routing, WebSocket handshake
-//! - [`ota`]: firmware upload
+//! - [`ota`]: firmware update core (upload and download)
+//! - [`updates`]: automatic updates from a server (settings, manifest, schedule)
 //! - [`ringlog`]: ring buffer of log lines (survives restarts)
 //! - [`selfcheck`]: signature check of the running image
 //! - [`config`]: settings storage
@@ -27,6 +28,7 @@ pub mod config;
 pub mod console;
 pub mod driver;
 pub mod http;
+pub mod httpclient;
 pub mod image;
 pub mod leds;
 pub mod ota;
@@ -35,6 +37,7 @@ pub mod secureboot;
 pub mod selfcheck;
 pub mod status;
 pub mod timing;
+pub mod updates;
 
 /// Log level from a name (`ESP_LOG` at build time); default `info`.
 pub fn log_level(name: Option<&str>) -> log::LevelFilter {

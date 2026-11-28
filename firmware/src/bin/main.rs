@@ -20,7 +20,7 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
 use log::{error, info, warn};
 use openebus_firmware::{
-    auth, board, bus, config, console, http, leds, netlog, status_log, take_board, wifi,
+    auth, board, bus, config, console, http, leds, netlog, status_log, take_board, updates, wifi,
 };
 use static_cell::StaticCell;
 
@@ -73,6 +73,7 @@ async fn main(spawner: Spawner) -> ! {
     config::load(nvs).await;
     auth::load().await;
     wifi::load().await;
+    updates::load().await;
 
     // serial console on the USB serial port (WiFi setup, password)
     let (usb_rx, _usb_tx) =
@@ -112,8 +113,8 @@ async fn main(spawner: Spawner) -> ! {
         settings.ssid
     );
 
-    // sockets: DHCP, log, HTTP workers
-    static RESOURCES: StaticCell<StackResources<{ 2 + http::WORKERS }>> = StaticCell::new();
+    // sockets: DHCP, DNS, log, update client, HTTP workers
+    static RESOURCES: StaticCell<StackResources<{ 4 + http::WORKERS }>> = StaticCell::new();
     let resources = RESOURCES.init(StackResources::new());
 
     static WIFI: StaticCell<WifiManager> = StaticCell::new();
@@ -149,6 +150,8 @@ async fn main(spawner: Spawner) -> ! {
     );
 
     openebus_firmware::secure_boot::log_state();
+
+    spawner.spawn(updates::run(stack).expect("spawn updates"));
 
     // check the signature of our own image in flash (takes a few seconds)
     spawner.spawn(openebus_firmware::image::self_check().expect("spawn self-check"));

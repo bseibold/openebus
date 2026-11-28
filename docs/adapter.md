@@ -181,6 +181,20 @@ The image is written to the inactive app slot, its CRC-32 and signature are
 checked, and only then is it activated and the adapter restarted. A new firmware marks
 itself valid after it has run for 60 s with WiFi connected.
 
+### Automatic updates from a server
+
+The adapter can also fetch updates by itself ([updates.md](updates.md)): off
+by default; on the Update page choose the channel (`release`, `beta`, `dev` or
+another name), the update server (`http://host[:port]/path`) and how often to
+check (1 to 168 hours), then switch it on. *Check now* only asks the server,
+*Install* installs what it offers. Server updates must be signed by a trusted
+key, must be newer than the running firmware (no downgrades) and belong to
+the selected channel and board; an install waits while a WebSocket client is
+sending on the eBUS. Over HTTP only for now (`https://` is refused until the
+TLS transport is added); there is no official server yet, so without your own
+(`OPENEBUS_UPDATE_SERVER` at build time, or the setting) it cannot be
+switched on. The status page and `/status` show the last check and result.
+
 To make an image by hand: `espflash save-image --chip esp32c3
 target/riscv32imc-unknown-none-elf/release/openebus-firmware openebus.bin` in
 `firmware/`, then `openebus image sign --key firmware/keys/test.pem

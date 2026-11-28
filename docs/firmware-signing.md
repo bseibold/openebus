@@ -14,7 +14,7 @@ hardware-enforced Secure Boot later with the same images and keys (see
 
 The same signed file is used for every way of installing:
 
-- network update: `POST /update` (now), downloaded from a server (later);
+- network update: `POST /update`, or downloaded from a server ([updates.md](updates.md));
 - USB: `espflash write-bin 0x10000 openebus.bin` (plus `espflash erase-parts
   otadata`); `cargo run` does this with `tools/flash.sh`.
 
@@ -204,6 +204,7 @@ openebus image sign --key <name.pem> <in.bin> [-o <out.bin>]   # next free block
 openebus image verify [--trust <name.pub.pem>]... [--keys-dir <dir>] <image.bin>
 openebus image show <image.bin>                   # ESP image, app descriptor, metadata, signature blocks, key ids
 openebus image key-id <name.pub.pem|name.pem>     # key id = Secure Boot public key digest
+openebus image publish --server-dir <dir> <signed.bin>   # image + manifest.json for an update server
 ```
 
 `verify` exits non-zero unless some block is a valid signature by a trusted
@@ -263,6 +264,16 @@ body is always `ERROR:<message>`.
 | `Incomplete` | all bytes arrived, CRC mismatch | stream | upload ended before image was complete (crc mismatch) |
 | `ConnectionLost` | upload cut short | stream | connection lost |
 
+The same core runs a download from an update server (`OtaSession`, `feed`
+and `finish` instead of the socket loop; no `PROGRESS` lines). A server
+update (`Source::Server`) adds rules, all `OtaError::Server(..)` (HTTP 400
+text, or the status's `last_error`): `SignatureCheck::Required` only; size and
+CRC as in the manifest; the signed board, channel (also the one the user
+selected), version, commit, build time and `secure_version` equal the
+manifest; the signed build time later than the running firmware's and the
+`secure_version` not lower ([updates.md](updates.md)). Like the other header
+checks they only reject early; the signature at the end still decides.
+
 The **update policy** is a function of the running firmware's metadata and
 app descriptor and the new image's. It is part of each firmware version, so
 rules like "never a lower `secure_version`", "never downgrade" or "stay on
@@ -280,8 +291,8 @@ digest of a signed image, and checked by the boot self-check.
 `NO_SIGNATURE_CHECK=1 tools/ota-update.sh <adapter>`) turns the signature
 check off for that one upload (`SignatureCheck::Skip` in `OtaParams`). It is a
 property of the upload request made by the user, not a setting, and the
-future download of updates from a server must always use
-`SignatureCheck::Required`. Any other value of `signature` gives 400. The
+download of updates from a server always uses
+`SignatureCheck::Required` (`Source::Server` refuses anything else). Any other value of `signature` gives 400. The
 usual authentication of `/update` applies.
 
 With `Skip`, any size is accepted. An image with an `OEFW` block must still

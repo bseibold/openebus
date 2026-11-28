@@ -108,9 +108,31 @@ stops reading at the `DONE:`/`ERROR:` line.
   shows arbitration-only frames).
 - `firmware/build.rs` embeds the version (`OPENEBUS_COMMIT`, with `-dirty`
   for uncommitted changes, and `OPENEBUS_BUILD`, the build time), the signed
-  image block (`OPENEBUS_CHANNEL`, default `dev`), the trusted public keys
+  image block (`OPENEBUS_CHANNEL`, default `dev`), the update defaults
+  (`OPENEBUS_UPDATE_SERVER`, `OPENEBUS_UPDATE_FIRST_CHECK_SECS`,
+  `OPENEBUS_UPDATE_HOUR_SECS`), the trusted public keys
   (`OPENEBUS_TRUSTED_KEYS`, default all of `firmware/keys/*.pub.pem`) and the web
   interface.
+
+### Testing automatic updates with a local server
+
+```sh
+# a signed newer build (rebuild: later build time) into a server directory
+openebus image publish --server-dir /tmp/updsrv signed.bin     # -> /tmp/updsrv/<board>/<channel>/
+python3 -m http.server 8099 --directory /tmp/updsrv           # reachable from the adapter
+curl -u :pw -X POST http://<adapter>/api/updates -d '{"server":"http://<host-ip>:8099"}'
+curl -u :pw -X POST http://<adapter>/api/updates/check        # "available"
+curl -u :pw -X POST http://<adapter>/api/updates/install      # downloads, restarts
+```
+
+The channel defaults to the build's `OPENEBUS_CHANNEL` (`dev`), so publish a
+`dev` build or set `{"channel": ...}`. To see the automatic path within
+minutes build the running firmware with
+`OPENEBUS_UPDATE_FIRST_CHECK_SECS=90 OPENEBUS_UPDATE_HOUR_SECS=60` (the first
+check after 90 s, `interval_h: 1` means 60 s), switch `auto` on and publish a
+build with a later `SOURCE_DATE_EPOCH`. `OPENEBUS_UPDATE_SERVER` sets the
+default server of a build. An older build, or a manifest that claims more than
+the image holds, is refused (`last_error` says why). See [updates.md](updates.md).
 
 ### Web interface of the adapter
 

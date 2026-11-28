@@ -26,6 +26,18 @@ const MAX_MESSAGE: usize = 512;
 /// HTTP worker forever.
 const CLOSE_CHECK: Duration = Duration::from_secs(1);
 
+/// Uptime in seconds (plus one, 0 = never) when a client last had the adapter
+/// send on the eBUS; an automatic update waits while this is recent.
+static LAST_SEND: AtomicU32 = AtomicU32::new(0);
+
+/// Uptime (seconds) when a WebSocket client last sent on the bus.
+pub fn last_client_send_secs() -> Option<u64> {
+    LAST_SEND
+        .load(Ordering::Relaxed)
+        .checked_sub(1)
+        .map(u64::from)
+}
+
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
 fn next_conn() -> u32 {
@@ -161,6 +173,10 @@ async fn execute(command: Command) -> Option<FromDevice> {
     match command {
         Command::Reply(reply) => Some(reply),
         Command::Send(request) => {
+            LAST_SEND.store(
+                (embassy_time::Instant::now().as_secs() as u32).saturating_add(1),
+                Ordering::Relaxed,
+            );
             let id = request.id;
             bus::REQUESTS
                 .try_send(request)

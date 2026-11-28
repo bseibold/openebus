@@ -12,6 +12,7 @@ use crate::driver::DriverStats;
 use crate::secureboot::{SecureBootState, hex};
 use crate::selfcheck::SignatureStatus;
 use crate::timing::{ArbitrationStats, T_VMAX_US, T_ZMIN_US};
+use crate::updates::UpdatesStatus;
 
 /// Everything shown on the status page.
 pub struct StatusInfo<'a> {
@@ -60,6 +61,8 @@ pub struct StatusInfo<'a> {
     pub bus: DriverStats,
     pub arbitration: ArbitrationStats,
     pub log_port: u16,
+    /// Automatic updates: settings and last result.
+    pub updates: UpdatesStatus,
 }
 
 impl StatusInfo<'_> {
@@ -103,6 +106,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          rssi:       {rssi}\n\
          heap:       {heap_used} of {heap_total} bytes used (RAM {ram_kb} KB)\n\
          firmware:   {image} of {slot} (flash {flash_kb} KB)\n\
+         updates:    {updates}\n\
          \n\
          address:    {address:02x}\n\
          sending:    {tx}\n\
@@ -146,6 +150,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         image = kb(info.image_size),
         slot = kb(info.slot_size),
         flash_kb = info.flash_size / 1024,
+        updates = info.updates.summary(),
         address = config.address.0,
         tx = if config.tx_enabled {
             "enabled"
@@ -219,6 +224,7 @@ struct Json<'a> {
     authorized: bool,
     log_port: u16,
     tx_rest_ok: Option<bool>,
+    updates: &'a UpdatesStatus,
 }
 
 #[derive(serde::Serialize)]
@@ -402,6 +408,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
         authorized: extra.authorized,
         log_port: info.log_port,
         tx_rest_ok: info.tx_rest_ok,
+        updates: &info.updates,
     };
     serde_json::to_string(&json).unwrap_or_default()
 }
@@ -495,6 +502,7 @@ mod tests {
             },
             arbitration,
             log_port: 3333,
+            updates: Default::default(),
         };
         let text = status_text(&info);
         for expected in [
@@ -550,6 +558,7 @@ mod tests {
             bus: DriverStats::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 1,
+            updates: Default::default(),
         };
         let text = status_text(&info);
         assert!(text.contains("rssi:       -\n"));
@@ -619,6 +628,7 @@ mod tests {
             },
             arbitration: ArbitrationStats::new(),
             log_port: 3333,
+            updates: Default::default(),
         };
         let extra = StatusExtra {
             ssid: Some("home"),
@@ -675,6 +685,7 @@ mod tests {
             bus: DriverStats::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 1,
+            updates: Default::default(),
         };
         let extra = StatusExtra {
             ssid: None,
@@ -747,7 +758,46 @@ mod tests {
             bus: DriverStats::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 1,
+            updates: Default::default(),
         }
+    }
+
+    #[test]
+    fn updates_in_status() {
+        use crate::updates::{Available, LastResult};
+        let sb = SecureBootState::from_raw(&crate::secureboot::RawEfuse::BLANK);
+        let mut info = base_info(&sb);
+        let text = status_text(&info);
+        assert!(text.contains("updates:    manual, no server\n"), "{text}");
+        info.updates = UpdatesStatus {
+            auto: true,
+            channel: "beta".into(),
+            server: "http://u.example/x".into(),
+            interval_h: 12,
+            last_check: Some(99),
+            clock: "uptime",
+            last_result: Some(LastResult::Available),
+            available: Some(Available {
+                version: "0.2.0".into(),
+                build_time: 5,
+                channel: "beta".into(),
+            }),
+            ..Default::default()
+        };
+        assert!(
+            status_text(&info)
+                .contains("updates:    auto, http://u.example/x / beta, last: available 0.2.0\n")
+        );
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        let u = &v["updates"];
+        assert_eq!(u["auto"], true);
+        assert_eq!(u["channel"], "beta");
+        assert_eq!(u["interval_h"], 12);
+        assert_eq!(u["last_result"], "available");
+        assert_eq!(u["last_check"], 99);
+        assert_eq!(u["clock"], "uptime");
+        assert_eq!(u["available"]["version"], "0.2.0");
+        assert_eq!(u["last_error"], serde_json::Value::Null);
     }
 
     #[test]

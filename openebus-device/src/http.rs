@@ -93,6 +93,14 @@ pub enum Route<'a> {
     Password,
     /// `POST /api/reboot`.
     Reboot,
+    /// `GET /api/updates`: settings and state of the automatic updates.
+    Updates,
+    /// `POST /api/updates`: change the settings (JSON, absent fields stay).
+    UpdatesSet,
+    /// `POST /api/updates/check`: ask the server now.
+    UpdatesCheck,
+    /// `POST /api/updates/install`: install the offered update now.
+    UpdatesInstall,
     /// `POST /update`: firmware upload.
     Update,
     /// `GET /ws` with upgrade: WebSocket API, with the client's key.
@@ -112,6 +120,9 @@ impl Route<'_> {
                 | Self::WifiForget
                 | Self::Password
                 | Self::Reboot
+                | Self::UpdatesSet
+                | Self::UpdatesCheck
+                | Self::UpdatesInstall
                 | Self::Update
         )
     }
@@ -131,6 +142,10 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
         ("POST", "/api/wifi/forget") => Route::WifiForget,
         ("POST", "/api/password") => Route::Password,
         ("POST", "/api/reboot") => Route::Reboot,
+        ("GET", "/api/updates") => Route::Updates,
+        ("POST", "/api/updates") => Route::UpdatesSet,
+        ("POST", "/api/updates/check") => Route::UpdatesCheck,
+        ("POST", "/api/updates/install") => Route::UpdatesInstall,
         ("POST", "/update") => Route::Update,
         ("GET", path) if !path.starts_with("/api/") => {
             Route::File(path.strip_prefix('/').unwrap_or(path))
@@ -232,6 +247,25 @@ mod tests {
         assert_eq!(
             route_of(b"POST /api/wifi/forget HTTP/1.1\r\n\r\n"),
             Route::WifiForget
+        );
+        for (req, route) in [
+            (&b"GET /api/updates HTTP/1.1\r\n\r\n"[..], Route::Updates),
+            (b"POST /api/updates HTTP/1.1\r\n\r\n", Route::UpdatesSet),
+            (
+                b"POST /api/updates/check HTTP/1.1\r\n\r\n",
+                Route::UpdatesCheck,
+            ),
+            (
+                b"POST /api/updates/install HTTP/1.1\r\n\r\n",
+                Route::UpdatesInstall,
+            ),
+        ] {
+            assert_eq!(route_of(req), route);
+            assert_eq!(route.needs_password(), route != Route::Updates);
+        }
+        assert_eq!(
+            route_of(b"GET /api/updates/check HTTP/1.1\r\n\r\n"),
+            Route::NotFound
         );
         assert!(route_of(b"POST /update HTTP/1.1\r\n\r\n").needs_password());
         assert!(!route_of(b"GET /api/status HTTP/1.1\r\n\r\n").needs_password());

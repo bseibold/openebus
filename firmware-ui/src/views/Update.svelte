@@ -5,7 +5,9 @@
   import { crc32 } from "../lib/crc32";
   import { device } from "../lib/device.svelte";
   import { session } from "../lib/session.svelte";
-  import { t } from "../lib/i18n.svelte";
+  import { t, i18n } from "../lib/i18n.svelte";
+  import { uptime } from "../lib/format";
+  import type { Updates } from "../lib/api";
 
   let files = $state<FileList | null>(null);
   let sent = $state(0);
@@ -37,6 +39,99 @@
     } finally {
       busy = false;
     }
+  }
+
+  // --- automatic updates ---
+  const CHANNELS = ["release", "beta", "dev"];
+  let auto = $state(false);
+  let channelChoice = $state("release");
+  let customChannel = $state("");
+  let server = $state("");
+  let intervalH = $state(24);
+  let loaded = false;
+  let updMessage = $state<{ ok: boolean; text: string } | null>(null);
+  let updBusy = $state(false);
+  const up = $derived(device.status?.updates ?? null);
+  const channel = $derived(channelChoice === "custom" ? customChannel.trim() : channelChoice);
+  const channelOk = $derived(/^[a-z0-9-]{1,15}$/.test(channel));
+  const effectiveServer = $derived(server.trim() || up?.default_server || "");
+  const serverOk = $derived(server.trim() === "" || /^https?:\/\/[^\s/?#@]+(\/[^\s?#]*)?$/i.test(server.trim()));
+  const intervalOk = $derived(Number.isInteger(intervalH) && intervalH >= 1 && intervalH <= 168);
+  const working = $derived(updBusy || !!up?.busy);
+
+  $effect(() => {
+    const u = up;
+    if (u && !loaded) {
+      loaded = true;
+      auto = u.auto;
+      if (CHANNELS.includes(u.channel)) channelChoice = u.channel;
+      else {
+        channelChoice = "custom";
+        customChannel = u.channel;
+      }
+      server = u.server_setting;
+      intervalH = u.interval_h;
+    }
+  });
+
+  function fail(e: unknown) {
+    if (e instanceof ApiError && e.status === 401) session.logout();
+    updMessage = { ok: false, text: t("error.request", { error: e instanceof Error ? e.message : String(e) }) };
+  }
+
+  async function saveUpdates(e: SubmitEvent) {
+    e.preventDefault();
+    if (!channelOk || !serverOk || !intervalOk) return;
+    updBusy = true;
+    try {
+      await api.setUpdates(session.password, {
+        auto,
+        // the build's own channel is stored as "no choice", so it follows the build
+        channel: channel === up?.default_channel ? "" : channel,
+        server: server.trim(),
+        interval_h: intervalH,
+      });
+      updMessage = { ok: true, text: t("updates.saved") };
+      await device.refresh();
+    } catch (err) {
+      fail(err);
+      auto = up?.auto ?? false;
+    } finally {
+      updBusy = false;
+    }
+  }
+
+  async function checkNow() {
+    updBusy = true;
+    updMessage = null;
+    try {
+      await api.checkUpdates(session.password);
+      await device.refresh();
+    } catch (err) {
+      fail(err);
+    } finally {
+      updBusy = false;
+    }
+  }
+
+  async function installNow() {
+    updBusy = true;
+    updMessage = null;
+    try {
+      await api.installUpdates(session.password);
+      updMessage = { ok: true, text: t("updates.installing") };
+      await device.refresh();
+    } catch (err) {
+      fail(err);
+    } finally {
+      updBusy = false;
+    }
+  }
+
+  function lastCheck(u: Updates): string {
+    if (u.last_check === null) return t("updates.never");
+    if (u.clock === "unix") return new Date(u.last_check * 1000).toLocaleString(i18n.lang);
+    return t("updates.uptime_at", { time: uptime(u.last_check, i18n.lang) });
   }
 
   async function reboot() {
@@ -83,6 +178,100 @@
       {#if result}<p class="banner {result.ok ? 'ok' : 'bad'}" role={result.ok ? "status" : "alert"}>{result.text}</p>{/if}
     </form>
   </Card>
+
+  {#if up}
+    <Card title={t("updates.title")}>
+      <form class="stack form" onsubmit={saveUpdates}>
+        <p class="muted" style="margin:0">{t("updates.hint")}</p>
+        {#if !effectiveServer}<p class="banner" role="status" style="margin:0">{t("updates.no_server")}</p>{/if}
+        <label class="check">
+          <input type="checkbox" bind:checked={auto} disabled={working || (!effectiveServer && !auto)} />
+          {t("updates.auto")}
+        </label>
+        <label>
+          {t("updates.channel")}
+          <select bind:value={channelChoice} disabled={working}>
+            {#each CHANNELS as c}<option value={c}>{c}</option>{/each}
+            <option value="custom">{t("updates.channel_custom")}</option>
+          </select>
+        </label>
+        {#if channelChoice === "custom"}
+          <label>
+            {t("updates.channel_name")}
+            <input
+              type="text"
+              bind:value={customChannel}
+              maxlength="15"
+              spellcheck="false"
+              autocapitalize="none"
+              aria-invalid={!channelOk}
+              disabled={working}
+            />
+            <span class="muted">{t("updates.channel_hint")}</span>
+          </label>
+        {/if}
+        <label>
+          {t("updates.server")}
+          <input
+            type="text"
+            bind:value={server}
+            placeholder={up.default_server || "http://updates.example/openebus"}
+            maxlength="128"
+            spellcheck="false"
+            aria-invalid={!serverOk}
+            disabled={working}
+          />
+          <span class="muted">
+            {t("updates.server_hint")}
+            {t("updates.server_default", { server: up.default_server || t("updates.server_none") })}
+          </span>
+        </label>
+        <label>
+          {t("updates.interval")}
+          <input type="number" min="1" max="168" step="1" bind:value={intervalH} aria-invalid={!intervalOk} disabled={working} />
+        </label>
+        <div class="row">
+          <button type="submit" class="primary" disabled={working || !channelOk || !serverOk || !intervalOk}>
+            {t("updates.save")}
+          </button>
+          <button type="button" onclick={checkNow} disabled={working || !effectiveServer}>{t("updates.check")}</button>
+          {#if up.available}
+            <button type="button" onclick={installNow} disabled={working}>
+              {t("updates.install", { version: up.available.version })}
+            </button>
+          {/if}
+        </div>
+        {#if up.busy}
+          <p class="muted" style="margin:0" role="status">
+            {up.busy === "downloading" ? t("updates.downloading") : t("updates.checking")}
+          </p>
+        {/if}
+        {#if updMessage}<p class="banner {updMessage.ok ? 'ok' : 'bad'}" role={updMessage.ok ? "status" : "alert"}>{updMessage.text}</p>{/if}
+        <dl class="kv">
+          <dt>{t("updates.last_check")}</dt>
+          <dd>{lastCheck(up)}</dd>
+          {#if up.last_result}
+            <dt>{t("updates.result")}</dt>
+            <dd>{t(`updates.result.${up.last_result}`)}</dd>
+          {/if}
+          {#if up.available}
+            <dt>{t("updates.available")}</dt>
+            <dd>
+              {t("updates.available_value", {
+                version: up.available.version,
+                channel: up.available.channel,
+                time: new Date(up.available.build_time * 1000).toLocaleString(i18n.lang),
+              })}
+            </dd>
+          {/if}
+          {#if up.last_error}
+            <dt>{t("updates.error")}</dt>
+            <dd>{up.last_error}</dd>
+          {/if}
+        </dl>
+      </form>
+    </Card>
+  {/if}
 {/if}
 
 <style>

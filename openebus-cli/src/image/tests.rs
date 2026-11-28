@@ -268,3 +268,87 @@ fn utc_format() {
     assert_eq!(utc(0), "1970-01-01 00:00:00 UTC");
     assert_eq!(utc(951_782_400 + 86399), "2000-02-29 23:59:59 UTC");
 }
+
+#[test]
+fn publish_writes_image_and_manifest() {
+    use openebus_device::updates::Manifest;
+    let dir = tempfile::tempdir().unwrap();
+    let (ka, ta) = key_file(dir.path(), "a", KEY_A);
+    let img = dir.path().join("app.bin");
+    fs::write(&img, image(true)).unwrap();
+    let server = dir.path().join("srv");
+
+    // unsigned: refused, nothing created
+    let err = publish(&server, &img).unwrap_err().to_string();
+    assert!(err.contains("not signed"), "{err}");
+    assert!(!server.exists());
+
+    sign_file(&ka, &img, &img).unwrap();
+    let signed = fs::read(&img).unwrap();
+    let report = publish(&server, &img).unwrap();
+    assert!(report.contains("ebus-v5 1.2.3 (dev, 5b6ef7f0)"), "{report}");
+    let out = server.join("ebus-v5/dev");
+    let file = out.join("openebus-ebus-v5-1.2.3.bin");
+    assert_eq!(fs::read(&file).unwrap(), signed);
+    let m = Manifest::parse(&fs::read(out.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(m.board, "ebus-v5");
+    assert_eq!(m.channel, "dev");
+    assert_eq!(m.version, "1.2.3");
+    assert_eq!(m.commit, "5b6ef7f0");
+    assert_eq!(m.build_time, 1_700_000_000);
+    assert_eq!(m.secure_version, 9);
+    assert_eq!(m.size as usize, signed.len());
+    assert_eq!(m.crc32, openebus_image::sector::crc32(&signed));
+    assert_eq!(m.file, "openebus-ebus-v5-1.2.3.bin");
+    // the adapter would verify the downloaded file against these
+    let (_, ok) = verify_report(&fs::read(&file).unwrap(), std::slice::from_ref(&ta)).unwrap();
+    assert!(ok);
+    // only the two files, no temp files left
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+
+    // publishing again (a newer build of the same version) replaces both
+    publish(&server, &img).unwrap();
+    assert_eq!(fs::read_dir(&out).unwrap().count(), 2);
+}
+
+#[test]
+fn publish_refuses_bad_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ka, _) = key_file(dir.path(), "a", KEY_A);
+    let server = dir.path().join("srv");
+    // no firmware block
+    let img = dir.path().join("foreign.bin");
+    fs::write(&img, image(false)).unwrap();
+    let err = publish(&server, &img).unwrap_err().to_string();
+    assert!(err.contains("firmware block"), "{err}");
+    // a signature that does not match the data
+    let img = dir.path().join("app.bin");
+    fs::write(&img, image(true)).unwrap();
+    sign_file(&ka, &img, &img).unwrap();
+    let mut data = fs::read(&img).unwrap();
+    // a damaged signature
+    let mut bad = data.clone();
+    let sig = data.len() - 4096 + 812 + 10;
+    bad[sig] ^= 1;
+    // keep the block's CRC right, so the block is present but wrong
+    let block = data.len() - 4096;
+    let crc = openebus_image::sector::crc32(&bad[block..block + 1196]);
+    bad[block + 1196..block + 1200].copy_from_slice(&crc.to_le_bytes());
+    fs::write(&img, &bad).unwrap();
+    let err = publish(&server, &img).unwrap_err().to_string();
+    assert!(err.contains("no valid signature"), "{err}");
+    // data after the image (the 0xFF padding) is checked
+    let at = data.len() - 4096 - 1;
+    data[at] = 0;
+    fs::write(&img, &data).unwrap();
+    let err = publish(&server, &img).unwrap_err().to_string();
+    assert!(err.contains("behind the ESP image"), "{err}");
+    // a damaged ESP image is refused too
+    data[0x2c0 + 100] ^= 1;
+    fs::write(&img, &data).unwrap();
+    assert!(publish(&server, &img).is_err());
+    assert!(!server.exists());
+    // not an image at all
+    fs::write(&img, b"hello").unwrap();
+    assert!(publish(&server, &img).is_err());
+}
