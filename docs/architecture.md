@@ -283,8 +283,12 @@ check passed; until then a restart switches it off again.
   `openebus_device::api`. Each session subscribes to the `EVENTS` channel; a
   client that is too slow loses messages instead of blocking the bus.
 - **OTA**: `POST /update` streams the image into the inactive app slot,
-  checks its CRC-32 and activates it. A new firmware marks itself valid after
-  running 60 s with WiFi.
+  checks its CRC-32 and its signature, and activates it. A new firmware marks
+  itself valid after running 60 s with WiFi. Images carry signed build
+  metadata and up to four signatures: see
+  [firmware-signing.md](firmware-signing.md). After boot the firmware
+  verifies its own image in flash (`openebus_device::selfcheck`, task in
+  `firmware/src/image.rs`) and reports the signers in the status.
 - **Settings**: eBUS settings and the password hash live in NVS, next to the
   WiFi settings.
 
@@ -298,7 +302,7 @@ check passed; until then a restart switches it off again.
 | `otadata` | 0x200000 | 8 KB | which slot boots |
 | `ota_1` | 0x210000 | 1984 KB | app slot 2 |
 
-The firmware with the embedded web interface is about 1.2 MB.
+The firmware with the embedded web interface is about 0.9 MB (OTA slots are 1.94 MB each).
 
 ## The host side
 

@@ -17,6 +17,9 @@
 
 use esp_hal::gpio::Level;
 
+/// Board id in the firmware block (at most 15 bytes).
+pub const ID: &str = "ebus-v5";
+
 pub const NAME: &str = "eBUS Adapter Shield v5 (ESP32-C3)";
 
 // Signal polarity of the eBUS transceiver: both lines are inverted on this

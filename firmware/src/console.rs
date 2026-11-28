@@ -89,6 +89,7 @@ fn status() {
         uptime / 60 % 60,
         uptime % 60
     );
+    print!("signature:  {}\r\n", crate::image::signature_text());
     match (ip, wifi::ssid()) {
         (0, Some(ssid)) => print!("wifi:       {ssid:?}, not connected\r\n"),
         (0, None) => print!("wifi:       no network saved (setup access point)\r\n"),

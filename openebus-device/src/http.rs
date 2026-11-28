@@ -75,6 +75,8 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
 pub enum Route<'a> {
     /// `GET` of a file of the web interface (`/` is `index.html`).
     File(&'a str),
+    /// `GET /api/log`: the buffered log as text.
+    Log,
     /// `GET /status`: status as text (for curl).
     StatusText,
     /// `GET /api/status`: status as JSON.
@@ -122,6 +124,7 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
             .map_or(Route::UpgradeRequired, Route::WebSocket),
         ("GET", "/status") => Route::StatusText,
         ("GET", "/api/status") => Route::Status,
+        ("GET", "/api/log") => Route::Log,
         ("POST", "/api/login") => Route::Login,
         ("POST", "/api/config") => Route::Config,
         ("POST", "/api/wifi") => Route::Wifi,
@@ -223,6 +226,7 @@ mod tests {
         );
         assert_eq!(route_of(b"GET /status HTTP/1.1\r\n\r\n"), Route::StatusText);
         assert_eq!(route_of(b"GET /api/status HTTP/1.1\r\n\r\n"), Route::Status);
+        assert_eq!(route_of(b"GET /api/log HTTP/1.1\r\n\r\n"), Route::Log);
         assert_eq!(route_of(b"GET /api/nope HTTP/1.1\r\n\r\n"), Route::NotFound);
         assert_eq!(route_of(b"POST / HTTP/1.1\r\n\r\n"), Route::NotFound);
         assert_eq!(

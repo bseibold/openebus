@@ -1,0 +1,17 @@
+[package]
+name        = "openebus-image"
+description = "Signed openebus firmware images: block layout, streaming digest, Ed25519 verification, and (feature `sign`) signing tools"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+[features]
+default = []
+# Signing, key files, ESP image fix-up (needs std).
+sign = ["ed25519-compact/random"]
+
+[dependencies]
+sha2            = { version = "0.11", default-features = false }
+# opt_size: no inlining of the field arithmetic; the default makes verify() ~1 MB on the ESP32
+ed25519-compact = { version = "2.1", default-features = false, features = ["opt_size"] }

@@ -5,6 +5,20 @@
   import { i18n, t } from "../lib/i18n.svelte";
 
   const s = $derived(device.status);
+
+  /** Text and badge class for the boot self-check of the firmware image. */
+  const signature = $derived.by(() => {
+    const sig = s?.firmware.signature;
+    if (sig === undefined) return { text: "", cls: "" };
+    if (typeof sig === "object") {
+      const only = sig.signed_by.length === 1 && sig.signed_by[0] === "test";
+      return only
+        ? { text: t("status.signed_test"), cls: "warn" }
+        : { text: t("status.signed_by", { keys: sig.signed_by.join(", ") }), cls: "ok" };
+    }
+    const cls = { pending: "", unsigned: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[sig];
+    return { text: t(`status.sig_${sig}`), cls };
+  });
 </script>
 
 {#if s}
@@ -17,6 +31,10 @@
         <dd class="mono">{s.firmware.commit}</dd>
         <dt>{t("status.build")}</dt>
         <dd class="mono">{s.firmware.build}</dd>
+        <dt>{t("status.channel")}</dt>
+        <dd>{s.firmware.channel}</dd>
+        <dt>{t("status.signature")}</dt>
+        <dd><span class="badge {signature.cls}">{signature.text}</span></dd>
         <dt>{t("status.board")}</dt>
         <dd>{s.board}</dd>
         <dt>{t("status.uptime")}</dt>

@@ -11,6 +11,7 @@
   let sent = $state(0);
   let total = $state(0);
   let busy = $state(false);
+  let skipSignature = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
 
   async function install(e: SubmitEvent) {
@@ -26,7 +27,7 @@
       const outcome = await upload(image, crc32(image), session.password, (s, n) => {
         sent = s;
         total = n;
-      });
+      }, skipSignature);
       result = outcome.ok
         ? { ok: true, text: t("update.done") }
         : { ok: false, text: t("update.failed", { error: outcome.message }) };
@@ -64,6 +65,11 @@
         {t("update.file")}
         <input type="file" accept=".bin,application/octet-stream" bind:files disabled={busy} />
       </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={skipSignature} disabled={busy} />
+        {t("update.skip_signature")}
+      </label>
+      {#if skipSignature}<p class="banner bad" role="alert" style="margin:0">{t("update.skip_warning")}</p>{/if}
       <div class="row">
         <button type="submit" class="primary" disabled={busy || !files?.length}>{t("update.start")}</button>
         <button type="button" onclick={reboot} disabled={busy}>{t("update.reboot")}</button>
@@ -86,6 +92,11 @@
   .form label {
     display: grid;
     gap: 4px;
+  }
+  .form label.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   progress {
     width: min(100%, 420px);

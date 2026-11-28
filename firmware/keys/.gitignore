@@ -1,0 +1,4 @@
+# Secret keys never go into the repository, except the official test key
+# (its secret half is public on purpose, see README.md).
+*.key
+!test.key

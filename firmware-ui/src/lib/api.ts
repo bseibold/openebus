@@ -10,8 +10,28 @@ export interface Config {
 
 export type ConfigUpdate = Partial<Config>;
 
+/** `signed_by`: names of the trusted keys that signed the running image. */
+export type Signature =
+  | "pending"
+  | "unsigned"
+  | "invalid"
+  | "mismatch"
+  | "error"
+  | { signed_by: string[] };
+
 export interface Status {
-  firmware: { version: string; commit: string; build: string };
+  firmware: {
+    board: string;
+    version: string;
+    channel: string;
+    commit: string;
+    dirty: boolean;
+    build: string;
+    /** Unix seconds. */
+    build_time: number;
+    /** Boot self-check of the image in flash. */
+    signature: Signature;
+  };
   board: string;
   uptime_secs: number;
   wifi: { ssid: string | null; ip: string; rssi: number | null };
@@ -116,10 +136,11 @@ export function upload(
   crc: number,
   password: string | null,
   onProgress: (sent: number, total: number) => void,
+  skipSignature = false,
 ): Promise<{ ok: boolean; message: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `/update?size=${image.length}&crc=${crc}`);
+    xhr.open("POST", `/update?size=${image.length}&crc=${crc}${skipSignature ? "&signature=skip" : ""}`);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     if (password !== null) xhr.setRequestHeader("Authorization", basicAuth(password));
     xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total || image.length);

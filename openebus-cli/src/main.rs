@@ -4,13 +4,27 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use openebus::{Byte, Client, ConfigUpdate, Event, Request};
 
+mod image;
+
 #[derive(Parser)]
-#[command(version, about)]
+#[command(
+    version,
+    about,
+    after_help = "Offline tools (no adapter needed): openebus image --help"
+)]
 struct Cli {
     /// Device: host name, IP address, or full URL (ws://host/ws)
     device: String,
     #[command(subcommand)]
     command: Command,
+}
+
+/// `openebus image ...`: offline tools for signed firmware images.
+#[derive(Parser)]
+#[command(version, about = "Offline tools for signed firmware images")]
+struct ImageCli {
+    #[command(subcommand)]
+    command: image::ImageCommand,
 }
 
 #[derive(Subcommand)]
@@ -93,6 +107,15 @@ fn hex(bytes: &[u8]) -> String {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // `openebus image ...` is offline and takes no device argument
+    if std::env::args_os().nth(1).is_some_and(|a| a == "image") {
+        let cli = ImageCli::parse_from(
+            ["openebus image".into()]
+                .into_iter()
+                .chain(std::env::args_os().skip(2)),
+        );
+        std::process::exit(image::run(cli.command)?);
+    }
     let cli = Cli::parse();
     let url = url(&cli.device);
     let client = Client::connect(&url)

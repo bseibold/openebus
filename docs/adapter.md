@@ -12,7 +12,7 @@ installation: see [getting-started.md](getting-started.md).
 | WebSocket API | `ws://<adapter>/ws` | programs: telegrams, sending, settings ([websocket-api.md](websocket-api.md)) |
 | HTTP API | `http://<adapter>/api/...` | status JSON, settings, updates ([websocket-api.md](websocket-api.md#http-api)) |
 | Status text | `http://<adapter>/status` | `curl`-friendly status |
-| Log | TCP port 3333 (`nc <adapter> 3333`) | debugging |
+| Log | TCP port 3333 (`nc <adapter> 3333`), `http://<adapter>/api/log` | debugging; includes the lines before the last restart |
 | Serial console | USB, any baud rate | WiFi and password without network, log |
 
 `<adapter>` is the IP address or the host name `openebus-XXXXXX`.
@@ -21,7 +21,7 @@ installation: see [getting-started.md](getting-started.md).
 
 | Page | Shows |
 |---|---|
-| **Status** | firmware version and build, board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
+| **Status** | firmware version, build, channel and signature (signer names; "test key only" is flagged), board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
 | **Monitor** | live telegrams and bus errors (with their raw bytes), filter, pause |
 | **Settings** | eBUS (sending on/off, master address, lockout, retries), WiFi network, password, restart |
 | **Update** | firmware upload |
@@ -45,7 +45,7 @@ the WiFi setup access point is open, and shows the log.
 
 | Command | Does |
 |---|---|
-| `status` | firmware, WiFi, password, bus counters |
+| `status` | firmware (including signature check), WiFi, password, bus counters |
 | `wifi <ssid> [password]` | save a network and restart |
 | `wifi forget` | forget the network, restart into the setup access point |
 | `password <new password>` | set the web interface password |
@@ -61,6 +61,17 @@ A status line is logged every minute:
 ```text
 status: up 2d 04:12:33, wifi 192.168.1.50 -61 dBm, heap 41210 B, eBUS 4210 bytes/min, 182311 telegrams, 20517 unanswered, 3 failed, 0 rx errors, sent 412 ok / 0 failed
 ```
+
+## Log
+
+The adapter keeps the last ~6 KB of log lines (timestamp in seconds since
+boot) in RAM that survives restarts: `nc <adapter> 3333` first prints this
+buffer, then follows live; `curl http://<adapter>/api/log` returns just the
+buffer. So the lines before a restart (OTA update, reboot, panic, watchdog)
+and the boot, WiFi and self-check messages are available afterwards. Each boot
+starts with `--- boot N, reset reason X, log kept ---`; a power-on reset
+clears the buffer. When the buffer is full, the oldest lines are dropped.
+Debug-level bus telegrams fill it quickly.
 
 ## WiFi
 
@@ -145,16 +156,28 @@ function).
 Updates go over WiFi; USB is only needed for the first installation.
 
 - **Web interface:** Update page, pick the `.bin` file.
-- **Command line:** `tools/ota-update.sh <adapter>` builds the firmware and
+- **Command line:** `tools/ota-update.sh <adapter>` builds the firmware,
+  signs it (`SIGNING_KEY`, default the test key `firmware/keys/test.key`) and
   uploads it (set `OPENEBUS_PASSWORD` once a password is set).
 
-The image is written to the inactive app slot, its CRC-32 is checked, and
-only then is it activated and the adapter restarted. A new firmware marks
+The adapter only accepts an image signed by a key it trusts, for the same
+board and chip ([firmware-signing.md](firmware-signing.md)); unsigned or
+wrongly signed images are refused (HTTP 400/403 or a final `ERROR:` line).
+For an image you built yourself, the web interface offers "Skip the signature
+check" and `NO_SIGNATURE_CHECK=1 tools/ota-update.sh <adapter>` does the same
+(add `SIGNING_KEY=none` to upload it unsigned). The board and chip of an
+openebus image are still checked, and the adapter then reports an unsigned or
+invalid signature. Any other ESP32-C3 app image is accepted as well; such a
+foreign firmware has no way back over this path (recovery via USB).
+
+The image is written to the inactive app slot, its CRC-32 and signature are
+checked, and only then is it activated and the adapter restarted. A new firmware marks
 itself valid after it has run for 60 s with WiFi connected.
 
 To make an image by hand: `espflash save-image --chip esp32c3
 target/riscv32imc-unknown-none-elf/release/openebus-firmware openebus.bin` in
-`firmware/`.
+`firmware/`, then `openebus image sign --key firmware/keys/test.key
+openebus.bin`.
 
 ## Counters
 

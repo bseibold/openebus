@@ -14,6 +14,7 @@ pub mod bus;
 pub mod config;
 pub mod console;
 pub mod http;
+pub mod image;
 pub mod leds;
 pub mod netlog;
 pub mod status_log;
@@ -101,6 +102,7 @@ pub const RAM_TOTAL: usize = 400 * 1024;
 
 static IMAGE_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SLOT_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SLOT_OFFSET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 /// Reads the size of the running firmware image and its app slot; call once
 /// at boot, after [`init_flash`].
@@ -114,17 +116,36 @@ pub fn measure_image() {
         return;
     }
     let slots = app_slots(&table);
+    // esp-hal-ota derives the running partition from the flash MMU mapping of
+    // the code (`mmu_hal`): exact even if both slots hold the same build. Only
+    // when that fails (factory/test app) look for the slot whose block
+    // metadata equals the compiled one.
     let booted = esp_hal_ota::Ota::new(crate::flash())
         .ok()
         .and_then(|ota| ota.booted_partition())
-        .unwrap_or(0);
-    let Some(&(offset, size)) = slots.get(booted) else {
+        .or_else(|| {
+            let compiled = &image::FIRMWARE_BLOCK.as_bytes()[..104];
+            slots.iter().position(|&(offset, _)| {
+                let mut block = [0u8; 104];
+                let at = offset + openebus_image::BLOCK_OFFSET as u32;
+                ReadStorage::read(&mut flash, at, &mut block).is_ok() && block == compiled
+            })
+        });
+    let Some(&(offset, size)) = booted.and_then(|i| slots.get(i)) else {
         return;
     };
+    SLOT_OFFSET.store(offset, Ordering::Relaxed);
     SLOT_SIZE.store(size, Ordering::Relaxed);
     if let Some(image) = image_size(offset, |o, buf| ReadStorage::read(&mut flash, o, buf)) {
         IMAGE_SIZE.store(image, Ordering::Relaxed);
     }
+}
+
+/// Flash offset and size of the app partition the firmware runs from, if known.
+pub fn running_slot() -> Option<(u32, u32)> {
+    use core::sync::atomic::Ordering;
+    let size = SLOT_SIZE.load(Ordering::Relaxed);
+    (size != 0).then(|| (SLOT_OFFSET.load(Ordering::Relaxed), size))
 }
 
 /// Size of the running firmware image and of its app slot, if known.

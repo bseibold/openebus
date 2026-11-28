@@ -1,7 +1,7 @@
 //! Board support: everything that differs between adapter hardware.
 //!
 //! Each board lives in its own module and provides:
-//! - the constants `NAME`, `EBUS_RX_INVERTED`, `EBUS_TX_INVERTED`,
+//! - the constants `ID` (firmware block), `NAME`, `EBUS_RX_INVERTED`, `EBUS_TX_INVERTED`,
 //!   `ARBITRATION_ADVANCE_US`, `LED_ON`, `LED_OPEN_DRAIN`
 //! - a `take_board!(peripherals)` macro building a [`Board`] from the pins it uses
 //!

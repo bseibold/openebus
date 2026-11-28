@@ -3,13 +3,14 @@
 //! - `GET /`, `GET /assets/..`  web interface (embedded, gzipped)
 //! - `GET /status`              status as text (for curl)
 //! - `GET /api/status`          status as JSON
+//! - `GET /api/log`             buffered log (survives restarts) as text
 //! - `POST /api/login`          checks the password (HTTP Basic)
 //! - `POST /api/config`         eBUS settings (JSON as in the WebSocket API)
 //! - `POST /api/wifi`           `{"ssid", "password"}`, then restart
 //! - `POST /api/wifi/forget`    restart into the setup access point
 //! - `POST /api/password`       `{"password": ".." | null}`
 //! - `POST /api/reboot`
-//! - `POST /update?size=<bytes>&crc=<zlib crc32>`  firmware upload (OTA)
+//! - `POST /update?size=<bytes>&crc=<zlib crc32>[&signature=skip]`  firmware upload (OTA)
 //! - `GET /ws`                  WebSocket API (see `openebus-api`)
 //!
 //! Changes need the password (HTTP Basic, any user name) once one is set.
@@ -21,14 +22,14 @@ use alloc::vec::Vec;
 
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write;
 use embedded_storage::ReadStorage;
 use esp_hal_wifimanager::WifiManager;
 use log::{info, warn};
 use openebus_api::ConfigUpdate;
 use openebus_device::http::{self, MAX_HEAD, Request, Route, response_head, response_head_with};
-use openebus_device::ota::{self, OtaOutcome, OtaParams, OtaSink};
+use openebus_device::ota::{self, OtaOutcome, OtaParams, OtaSink, Running};
 use openebus_device::status::{StatusExtra, StatusInfo, status_json, status_text};
 
 use crate::{auth, board, bus, config, netlog, ui, wifi, ws};
@@ -120,6 +121,12 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 },
             );
             let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::Log => {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+            if socket.write_all(head.as_bytes()).await.is_ok() {
+                let _ = netlog::dump(socket).await;
+            }
         }
         Route::Login => {
             if auth::check_header(request.authorization).await {
@@ -299,11 +306,28 @@ async fn error(socket: &mut TcpSocket<'_>, status: &str, message: &str) {
     let _ = respond_json(socket, status, &json).await;
 }
 
-/// Finishes the answer, then restarts.
+/// Finishes the answer, closes the connection (so the client sees the end
+/// instead of waiting for a reset), then restarts.
 async fn restart(socket: &mut TcpSocket<'_>) -> ! {
-    let _ = socket.flush().await;
+    close(socket).await;
+    wifi::restart_after(200).await
+}
+
+/// Sends what is pending, then the FIN, and waits (at most 1 s) until the
+/// peer acknowledged it.
+async fn close(socket: &mut TcpSocket<'_>) {
+    use embassy_net::tcp::State;
+    let _ = with_timeout(Duration::from_secs(1), socket.flush()).await;
     socket.close();
-    wifi::restart_after(500).await
+    let _ = with_timeout(Duration::from_secs(1), async {
+        while matches!(
+            socket.state(),
+            State::Established | State::CloseWait | State::FinWait1 | State::Closing
+        ) {
+            Timer::after_millis(10).await;
+        }
+    })
+    .await;
 }
 
 async fn respond_json(
@@ -335,6 +359,16 @@ fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
         commit: crate::COMMIT,
         build: crate::BUILD,
         board: board::NAME,
+        board_id: board::ID,
+        channel: env!("OPENEBUS_CHANNEL"),
+        dirty: crate::image::FIRMWARE_BLOCK
+            .metadata()
+            .is_ok_and(|m| m.dirty()),
+        build_time: crate::image::FIRMWARE_BLOCK
+            .metadata()
+            .map_or(0, |m| m.build_time),
+        signature: crate::image::signature(),
+        trusted_names: crate::image::TRUSTED_KEY_NAMES,
         uptime_secs: Instant::now().as_secs(),
         ip: wifi.ip(),
         rssi: wifi.rssi(),
@@ -357,6 +391,10 @@ struct FlashSink(esp_hal_ota::Ota<crate::Flash>);
 
 impl OtaSink for FlashSink {
     type Error = esp_hal_ota::Error;
+
+    fn begin(&mut self, params: OtaParams) -> Result<(), Self::Error> {
+        self.0.begin(params.size, params.crc)
+    }
 
     fn write(&mut self, chunk: &[u8]) -> Result<bool, Self::Error> {
         self.0.write(chunk)
@@ -405,25 +443,33 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
             return;
         }
     };
-    if let Err(e) = sink.0.begin(params.size, params.crc) {
-        warn!("OTA begin failed: {e:?}");
-        let _ = respond(
-            socket,
-            "500 Internal Server Error",
-            "text/plain",
-            b"ERROR:ota begin\n",
-        )
-        .await;
-        return;
-    }
-
     let mut chunk = vec![0u8; 4096];
-    match ota::receive(socket, initial, params, &mut sink, &mut chunk).await {
+    let metadata = crate::image::block()
+        .metadata()
+        .expect("firmware block is valid");
+    let running = Running {
+        metadata,
+        trusted_keys: crate::image::TRUSTED_KEYS,
+    };
+    match ota::receive(socket, initial, params, &running, &mut sink, &mut chunk).await {
         OtaOutcome::Done => {
             info!("OTA update complete, restarting");
-            Timer::after_millis(500).await;
+            close(socket).await;
+            Timer::after_millis(200).await;
             crate::leds::restart().await;
         }
-        OtaOutcome::Failed(reason) => warn!("OTA update failed: {reason}"),
+        OtaOutcome::Failed(error) => {
+            warn!("OTA update failed: {}", error.message());
+            if error.is_early() {
+                // rejected on the header: nothing was streamed yet
+                let _ = respond(
+                    socket,
+                    error.http_status(),
+                    "text/plain",
+                    alloc::format!("ERROR:{}\n", error.message()).as_bytes(),
+                )
+                .await;
+            }
+        }
     }
 }

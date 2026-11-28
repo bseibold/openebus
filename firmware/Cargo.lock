@@ -365,6 +365,12 @@ name = "ebus-protocol"
 version = "0.1.0"
 
 [[package]]
+name = "ed25519-compact"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
+
+[[package]]
 name = "edge-dhcp"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1640,6 +1646,7 @@ dependencies = [
  "embedded-io-async 0.7.0",
  "log",
  "openebus-api",
+ "openebus-image",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -1674,9 +1681,18 @@ dependencies = [
  "log",
  "openebus-api",
  "openebus-device",
+ "openebus-image",
  "serde",
  "serde_json",
  "static_cell",
+]
+
+[[package]]
+name = "openebus-image"
+version = "0.1.0"
+dependencies = [
+ "ed25519-compact",
+ "sha2",
 ]
 
 [[package]]

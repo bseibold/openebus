@@ -137,23 +137,45 @@ Used in `result.error` and `error.error`:
 | GET | `/` and `/assets/...` | – | web interface |
 | GET | `/status` | – | status as text |
 | GET | `/api/status` | – | status as JSON (below) |
+| GET | `/api/log` | – | buffered log as `text/plain` (below) |
 | POST | `/api/login` | yes | checks the password: 200 or 401 |
 | POST | `/api/config` | yes | `{"tx_enabled": true, ...}` as in `set_config`; answers the new config |
 | POST | `/api/wifi` | yes | `{"ssid": "...", "password": "..."}`; saves and restarts |
 | POST | `/api/wifi/forget` | yes | restarts into the setup access point |
 | POST | `/api/password` | yes | `{"password": "new"}` or `{"password": null}` to remove it |
 | POST | `/api/reboot` | yes | restarts |
-| POST | `/update?size=<bytes>&crc=<crc32>` | yes | firmware image as body (below) |
+| POST | `/update?size=<bytes>&crc=<crc32>[&signature=skip]` | yes | firmware image as body (below) |
 | GET | `/ws` | – | WebSocket API |
 
 "Password: yes" applies once a password is set: HTTP Basic authentication
 with any user name, e.g. `curl -u :secret -X POST http://<adapter>/api/reboot`.
 
+### Log
+
+`GET /api/log` returns the adapter's log buffer: the last ~6 KB of log lines,
+oldest first, `\n`-terminated, each with a timestamp (seconds since boot).
+The buffer is kept in RAM that survives restarts (software and OTA restarts,
+panics, watchdog resets), so it also shows what happened before the last
+restart; it is cleared by a power-on reset. A line `--- boot N, reset reason
+X, log kept ---` marks the start of each boot (timestamps restart at 0).
+The response ends when the connection closes. It needs no password, like the
+status and the log port; the log contains no passwords (WiFi and web
+passwords are never logged), but it does show the network name, IP address
+and (at debug level) bus telegrams.
+
+```text
+--- boot 4, reset reason CpuSw, log kept ---
+   0.021 INFO  openebus-firmware 0.1.0 (5b6ef7fc-dirty, build 20261128-081200) on ...
+  12.340 INFO  WiFi connected, ip 10.0.2.136
+```
+
 ### Status JSON
 
 ```json
 {
-  "firmware": {"version": "0.1.0", "commit": "a1b2c3d4", "build": "20261122-163212"},
+  "firmware": {"board": "ebus-v5", "version": "0.1.0", "channel": "release",
+               "commit": "a1b2c3d4", "dirty": false, "build": "20261122-163212",
+               "build_time": 1795809000, "signature": {"signed_by": ["release"]}},
   "board": "eBUS Adapter Shield v5 (ESP32-C3)",
   "uptime_secs": 86400,
   "wifi": {"ssid": "home", "ip": "192.168.1.50", "rssi": -61},
@@ -171,13 +193,50 @@ with any user name, e.g. `curl -u :secret -X POST http://<adapter>/api/reboot`.
 }
 ```
 
+`firmware` comes from the signed build metadata of the image
+([firmware-signing.md](firmware-signing.md)): `board` is the board id (the
+top-level `board` is the display name), `build_time` is Unix seconds. The
+adapter checks its own image in flash once after boot (a few seconds, after
+the network is up); `signature` is
+
+| Value | Meaning |
+|---|---|
+| `"pending"` | check not finished yet |
+| `{"signed_by": ["release", "test"]}` | names of all trusted keys with a valid signature; `["test"]` alone is the public test key: not an official release |
+| `"unsigned"` | no signature (e.g. plain `espflash flash` of an ELF) |
+| `"invalid"` | signatures present, none valid by a trusted key (modified or damaged image) |
+| `"mismatch"` | the image in flash is not the running firmware (not checked) |
+| `"error"` | the image could not be read |
+
 ### Firmware upload
 
 `POST /update?size=<bytes>&crc=<zlib CRC-32 of the image>` with the image
 (`espflash save-image` output) as body. The answer is streamed as text lines:
 `PROGRESS:<received>,<total>` while writing, then `DONE:...` or
-`ERROR:...`. After `DONE`, the adapter restarts into the new firmware.
-`tools/ota-update.sh` does all of this.
+`ERROR:...`. After `DONE`, the adapter closes the connection and restarts into the new
+firmware; a client can stop reading at the `DONE`/`ERROR` line.
+`tools/ota-update.sh` does all of this (it signs the image first).
+
+Optional `signature=skip` disables the signature check for this upload (any
+other value: 400). An openebus image must still be for the same
+board and chip; an image without the firmware block is accepted if it is an
+ESP app image for this chip (a foreign firmware: no way back over OTA). The adapter logs a warning and reports the image as
+`unsigned`/`invalid` after the restart. See
+[firmware-signing.md](firmware-signing.md#skipping-the-signature-check-manual-upload-only).
+
+The image must be an openebus image signed by a key the running firmware
+trusts (see [firmware-signing.md](firmware-signing.md)); `crc` is over the
+signed file. The adapter checks the header before it writes anything and
+answers with an HTTP error and a body `ERROR:<message>`:
+
+| Status | Cause |
+|---|---|
+| 400 | not an openebus image, wrong board or chip, `signed_len` does not match the size |
+| 403 | image unsigned or not signed by a trusted key |
+
+A bad signature (modified or damaged image) is only found at the end of the
+upload and reported as the final `ERROR:` line of the stream; the new slot is
+not activated.
 
 ## Host library
 

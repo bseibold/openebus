@@ -8,6 +8,8 @@
 //! - [`api`]: WebSocket API message handling
 //! - [`http`]: request parsing, routing, WebSocket handshake
 //! - [`ota`]: firmware upload
+//! - [`ringlog`]: ring buffer of log lines (survives restarts)
+//! - [`selfcheck`]: signature check of the running image
 //! - [`config`]: settings storage
 //! - [`status`]: status page and status JSON
 //! - [`auth`]: password hashing and checking
@@ -28,6 +30,8 @@ pub mod http;
 pub mod image;
 pub mod leds;
 pub mod ota;
+pub mod ringlog;
+pub mod selfcheck;
 pub mod status;
 pub mod timing;
 

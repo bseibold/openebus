@@ -2,12 +2,14 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt::Write as _;
 use core::net::Ipv4Addr;
 
 use openebus_api::Config;
 
 use crate::driver::DriverStats;
+use crate::selfcheck::SignatureStatus;
 use crate::timing::{ArbitrationStats, T_VMAX_US, T_ZMIN_US};
 
 /// Everything shown on the status page.
@@ -18,6 +20,16 @@ pub struct StatusInfo<'a> {
     /// Build ID (build time).
     pub build: &'a str,
     pub board: &'a str,
+    /// Board id, release channel, dirty flag and build time (Unix seconds)
+    /// from the firmware block.
+    pub board_id: &'a str,
+    pub channel: &'a str,
+    pub dirty: bool,
+    pub build_time: u64,
+    /// Result of the boot self-check of the image in flash.
+    pub signature: SignatureStatus,
+    /// Names of the trusted keys (indexed by the signers in `signature`).
+    pub trusted_names: &'a [&'a str],
     pub uptime_secs: u64,
     pub ip: Ipv4Addr,
     pub rssi: Option<i8>,
@@ -37,6 +49,12 @@ pub struct StatusInfo<'a> {
     pub bus: DriverStats,
     pub arbitration: ArbitrationStats,
     pub log_port: u16,
+}
+
+impl StatusInfo<'_> {
+    fn signature_text(&self) -> String {
+        self.signature.describe(self.trusted_names)
+    }
 }
 
 /// `812 KB`, or `-` if unknown.
@@ -63,6 +81,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         "openebus-firmware {version}\n\
          commit:     {commit}\n\
          build:      {build}\n\
+         channel:    {channel}\n\
+         signature:  {signature}\n\
          board:      {board}\n\
          uptime:     {d}d {h:02}:{m:02}:{sec:02}\n\
          ip:         {ip}\n\
@@ -93,6 +113,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         version = info.version,
         commit = info.commit,
         build = info.build,
+        channel = info.channel,
+        signature = info.signature_text(),
         board = info.board,
         d = uptime / 86400,
         h = uptime / 3600 % 24,
@@ -171,9 +193,25 @@ struct JsonMemory {
 
 #[derive(serde::Serialize)]
 struct JsonFirmware<'a> {
+    board: &'a str,
     version: &'a str,
+    channel: &'a str,
     commit: &'a str,
+    dirty: bool,
+    /// Build ID (`YYYYMMDD-HHMMSS` UTC).
     build: &'a str,
+    /// Build time, Unix seconds.
+    build_time: u64,
+    signature: JsonSignature<'a>,
+}
+
+/// `"pending"`, `"unsigned"`, `"invalid"`, `"mismatch"`, `"error"` or
+/// `{"signed_by": ["test"]}`.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum JsonSignature<'a> {
+    State(&'a str),
+    SignedBy { signed_by: Vec<&'a str> },
 }
 
 #[derive(serde::Serialize)]
@@ -207,9 +245,19 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
     let bus = &info.bus;
     let json = Json {
         firmware: JsonFirmware {
+            board: info.board_id,
             version: info.version,
+            channel: info.channel,
             commit: info.commit,
+            dirty: info.dirty,
             build: info.build,
+            build_time: info.build_time,
+            signature: match info.signature {
+                SignatureStatus::Signed(_) => JsonSignature::SignedBy {
+                    signed_by: info.signature.signers(info.trusted_names),
+                },
+                other => JsonSignature::State(other.name()),
+            },
         },
         board: info.board,
         uptime_secs: info.uptime_secs,
@@ -312,6 +360,12 @@ mod tests {
             commit: "63e1e97a-dirty",
             build: "20261122-121530",
             board: "test board",
+            board_id: "ebus-v5",
+            channel: "dev",
+            dirty: true,
+            build_time: 1_700_000_000,
+            signature: SignatureStatus::Pending,
+            trusted_names: &["release", "test"],
             uptime_secs: 90061, // 1d 01:01:01
             ip: Ipv4Addr::new(192, 168, 1, 50),
             rssi: Some(-61),
@@ -335,6 +389,8 @@ mod tests {
             "openebus-firmware 1.2.3\n",
             "commit:     63e1e97a-dirty\n",
             "build:      20261122-121530\n",
+            "channel:    dev\n",
+            "signature:  checking\n",
             "uptime:     1d 01:01:01\n",
             "rssi:       -61 dBm\n",
             "heap:       2766 of 4000 bytes used (RAM 400 KB)\n",
@@ -358,6 +414,12 @@ mod tests {
             commit: "c",
             build: "b",
             board: "b",
+            board_id: "b",
+            channel: "dev",
+            dirty: false,
+            build_time: 0,
+            signature: SignatureStatus::Unsigned,
+            trusted_names: &[],
             uptime_secs: 0,
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
@@ -414,6 +476,12 @@ mod tests {
             commit: "abc",
             build: "20261122-120000",
             board: "b",
+            board_id: "ebus-v5",
+            channel: "beta",
+            dirty: false,
+            build_time: 1_700_000_000,
+            signature: SignatureStatus::Pending,
+            trusted_names: &["release", "test"],
             uptime_secs: 5,
             ip: Ipv4Addr::new(10, 0, 2, 136),
             rssi: Some(-50),
@@ -439,6 +507,11 @@ mod tests {
         };
         let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra)).unwrap();
         assert_eq!(v["firmware"]["commit"], "abc");
+        assert_eq!(v["firmware"]["board"], "ebus-v5");
+        assert_eq!(v["firmware"]["channel"], "beta");
+        assert_eq!(v["firmware"]["dirty"], false);
+        assert_eq!(v["firmware"]["build_time"], 1_700_000_000u64);
+        assert_eq!(v["firmware"]["signature"], "pending");
         assert_eq!(v["wifi"]["ssid"], "home");
         assert_eq!(v["wifi"]["ip"], "10.0.2.136");
         assert_eq!(v["config"]["address"], "ff");
@@ -447,5 +520,64 @@ mod tests {
         assert_eq!(v["memory"]["image_size"], 1000);
         assert_eq!(v["bus"]["arbitration_delay_us"], serde_json::Value::Null);
         assert_eq!(v["password_set"], true);
+    }
+
+    #[test]
+    fn signature_reports() {
+        use openebus_image::SignedBy;
+        let mut info = StatusInfo {
+            version: "1",
+            commit: "c",
+            build: "b",
+            board: "b",
+            board_id: "b",
+            channel: "dev",
+            dirty: false,
+            build_time: 0,
+            signature: SignatureStatus::Signed(SignedBy::from_indexes(&[1])),
+            trusted_names: &["release", "test"],
+            uptime_secs: 0,
+            ip: Ipv4Addr::UNSPECIFIED,
+            rssi: None,
+            free_heap: 0,
+            heap_total: 0,
+            ram_total: 0,
+            image_size: None,
+            slot_size: None,
+            flash_size: 0,
+            tx_rest_ok: None,
+            config: DEFAULT,
+            bus: DriverStats::default(),
+            arbitration: ArbitrationStats::new(),
+            log_port: 1,
+        };
+        let extra = StatusExtra {
+            ssid: None,
+            password_set: false,
+            authorized: false,
+        };
+        let json = |info: &StatusInfo<'_>| -> serde_json::Value {
+            serde_json::from_str(&status_json(info, &extra)).unwrap()
+        };
+        assert_eq!(
+            json(&info)["firmware"]["signature"],
+            serde_json::json!({"signed_by": ["test"]})
+        );
+        assert!(status_text(&info).contains("signature:  signed by test (test key only)\n"));
+        info.signature = SignatureStatus::Signed(SignedBy::from_indexes(&[0, 1]));
+        assert_eq!(
+            json(&info)["firmware"]["signature"],
+            serde_json::json!({"signed_by": ["release", "test"]})
+        );
+        assert!(status_text(&info).contains("signature:  signed by release, test\n"));
+        for (status, name) in [
+            (SignatureStatus::Unsigned, "unsigned"),
+            (SignatureStatus::Invalid, "invalid"),
+            (SignatureStatus::Mismatch, "mismatch"),
+            (SignatureStatus::Error, "error"),
+        ] {
+            info.signature = status;
+            assert_eq!(json(&info)["firmware"]["signature"], name);
+        }
     }
 }

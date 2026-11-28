@@ -1,11 +1,12 @@
 # Keep compilation settings in this file and user/runtime settings in `esp-config.toml`.
 include = ["esp-config.toml"]
 
-# USB flashing (`cargo run --release`): writes bootloader, partition table and the app
-# into ota_0, and erases otadata so the bootloader starts ota_0 even if an OTA update
-# had switched to ota_1. NVS (the saved WiFi setup) is kept.
+# USB flashing (`cargo run --release`): ../tools/flash.sh signs the image (test key by
+# default, see SIGNING_KEY) and writes bootloader, partition table and the app into
+# ota_0; it erases otadata so the bootloader starts ota_0 even if an OTA update had
+# switched to ota_1. NVS (the saved WiFi setup) is kept.
 [target.'cfg(target_os = "none")']
-runner = "espflash flash --monitor --partition-table partitions.csv --erase-parts otadata"
+runner = "../tools/flash.sh"
 
 [build]
 rustflags = [

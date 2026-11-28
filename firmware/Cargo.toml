@@ -58,7 +58,7 @@ critical-section = "1.2.0"
 static_cell      = "2.1.1"
 
 # Networking: WiFi with AP provisioning (captive portal) + OTA page while provisioning
-esp-hal-wifimanager = { version = "0.6.7", default-features = false, features = ["ap", "ota"] }
+esp-hal-wifimanager = { version = "0.6.7", default-features = false, features = ["ap"] }
 esp-radio = { version = "1.0.0-beta.1", features = ["esp-alloc", "wifi", "unstable", "log-04"] }
 embassy-net = { version = "0.9.1", features = ["dhcpv4", "tcp", "udp", "medium-ethernet", "log"] }
 embassy-sync = "0.8.0"
@@ -72,6 +72,7 @@ serde_json = { version = "1.0.154", default-features = false, features = ["alloc
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 edge-ws = { version = "0.8.0", features = ["io", "log"] }
 openebus-device = { version = "0.1.0", path = "../openebus-device" }
+openebus-image = { path = "../openebus-image" }
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html

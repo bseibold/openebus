@@ -148,6 +148,9 @@ async fn main(spawner: Spawner) -> ! {
         port = netlog::PORT,
     );
 
+    // check the signature of our own image in flash (takes a few seconds)
+    spawner.spawn(openebus_firmware::image::self_check().expect("spawn self-check"));
+
     // --- confirm a freshly updated firmware once it has proven to work ---
     Timer::after(CONFIRM_BOOT_AFTER).await;
     confirm_boot();

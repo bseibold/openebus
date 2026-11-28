@@ -67,7 +67,7 @@ Rust, and a USB cable for the first flash.
 ```sh
 rustup target add riscv32imc-unknown-none-elf
 cargo install espflash --locked
-cd firmware && cargo run --release        # flash once over USB
+cd firmware && cargo run --release        # flash once over USB (signed with the test key)
 ```
 
 Then join the adapter's access point `openebus-XXXXXX` to set up WiFi, open
@@ -106,12 +106,12 @@ The full walk-through, including the daemon, is in
 | `firmware/` | Embassy application for the ESP32: interrupts, UART, WiFi, flash; board support in `src/board/`. | adapter |
 | `firmware-ui/` | The adapter's web interface (Svelte 5, TypeScript, Vite), embedded into the firmware. | browser |
 | `openebus/` | Host library: `Adapter` trait, WebSocket client. | host |
-| `openebus-cli/` | Command line tool `openebus`. | host |
+| `openebus-cli/` | Command line tool `openebus`; `openebus image ...` signs and checks firmware images offline ([docs](docs/firmware-signing.md#the-command-line-tool)). | host |
 | `ebus-decode/` | Decoding of telegram data into named values with TOML definitions. | host |
 | `definitions/` | Device definition library. | data |
 | `openebus-daemon/` | Daemon: decoding, REST API, web UI, plugins (InfluxDB, MQTT, polling). | host |
 | `hardware/` | KiCad sketches for own adapter hardware (not built yet). | – |
-| `tools/` | `ota-update.sh`: build and upload firmware over WiFi. | host |
+| `tools/` | `ota-update.sh`: build, sign and upload firmware over WiFi. | host |
 
 `cargo test` in the repository root runs all host-side tests, including the
 firmware logic. The firmware itself builds in `firmware/` for the ESP32

@@ -1,5 +1,6 @@
 fn main() {
     version_info();
+    trusted_keys();
     web_interface();
     linker_be_nice();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
@@ -99,7 +100,14 @@ fn version_info() {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs())
         });
+    let dirty = commit.ends_with("-dirty");
     println!("cargo:rustc-env=OPENEBUS_COMMIT={commit}");
+    println!("cargo:rustc-env=OPENEBUS_DIRTY={}", u8::from(dirty));
+    println!("cargo:rustc-env=OPENEBUS_BUILD_TIME={secs}");
+    println!("cargo:rerun-if-env-changed=OPENEBUS_CHANNEL");
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let channel = std::env::var("OPENEBUS_CHANNEL").unwrap_or_else(|_| "dev".into());
+    println!("cargo:rustc-env=OPENEBUS_CHANNEL={channel}");
     println!("cargo:rustc-env=OPENEBUS_BUILD={}", build_id(secs));
     // a path that never exists: run again on every build, so commit, dirty
     // state and build ID are always current
@@ -271,4 +279,77 @@ fn build_ui(ui: &std::path::Path) {
     if npm(&["run", "build"]).ok() != Some(true) {
         panic!("npm run build failed in {}", ui.display());
     }
+}
+
+/// Trusted firmware signing keys: writes `$OUT_DIR/trusted_keys.rs` with
+/// `TRUSTED_KEYS` and `TRUSTED_KEY_NAMES`. `OPENEBUS_TRUSTED_KEYS` is a
+/// comma-separated list of key names in `keys/` (default: all `*.pub`, sorted).
+fn trusted_keys() {
+    use std::path::{Path, PathBuf};
+
+    println!("cargo:rerun-if-env-changed=OPENEBUS_TRUSTED_KEYS");
+    println!("cargo:rerun-if-changed=keys");
+    let dir = Path::new("keys");
+    let names: Vec<String> = match std::env::var("OPENEBUS_TRUSTED_KEYS") {
+        Ok(list) => list
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(String::from)
+            .collect(),
+        Err(_) => {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .expect("cannot read firmware/keys")
+                .flatten()
+                .filter_map(|e| {
+                    let path = e.path();
+                    (path.extension()? == "pub")
+                        .then(|| path.file_stem()?.to_str().map(String::from))?
+                })
+                .collect();
+            names.sort();
+            names
+        }
+    };
+    if names.is_empty() {
+        panic!(
+            "no trusted firmware keys: put <name>.pub files into firmware/keys/ or set OPENEBUS_TRUSTED_KEYS=name1,name2"
+        );
+    }
+    let mut keys = String::new();
+    let mut name_list = String::new();
+    for name in &names {
+        if name.is_empty() || name.contains(['/', '\\', '.']) {
+            panic!("invalid trusted key name {name:?} in OPENEBUS_TRUSTED_KEYS");
+        }
+        let path: PathBuf = dir.join(format!("{name}.pub"));
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!("trusted key {name:?}: cannot read {}: {e}", path.display())
+        });
+        let hex = text.trim();
+        let bytes: Option<Vec<u8>> = (hex.len() == 64 && hex.is_ascii())
+            .then(|| {
+                (0..32)
+                    .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+                    .collect()
+            })
+            .flatten();
+        let Some(bytes) = bytes else {
+            panic!(
+                "trusted key {name:?}: {} must contain 64 hex digits (a 32-byte Ed25519 public key)",
+                path.display()
+            );
+        };
+        keys += &format!("    {bytes:?},\n");
+        name_list += &format!("    {name:?},\n");
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    std::fs::write(
+        out.join("trusted_keys.rs"),
+        format!(
+            "/// Public keys whose signatures this firmware accepts.\npub static TRUSTED_KEYS: &[[u8; 32]] = &[\n{keys}];\n/// Names of [`TRUSTED_KEYS`] (the key file names), in the same order.\npub static TRUSTED_KEY_NAMES: &[&str] = &[\n{name_list}];\n"
+        ),
+    )
+    .unwrap();
 }

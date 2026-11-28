@@ -9,6 +9,7 @@ license.workspace      = true
 # no_std + alloc: used by the firmware, tested on the host.
 [dependencies]
 ebus-protocol     = { path = "../ebus-protocol" }
+openebus-image    = { path = "../openebus-image" }
 openebus-api      = { path = "../openebus-api" }
 serde             = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json        = { version = "1.0.154", default-features = false, features = ["alloc"] }
@@ -20,3 +21,4 @@ log               = "0.4.27"
 
 [dev-dependencies]
 embassy-futures = "0.1.2"
+openebus-image  = { path = "../openebus-image", features = ["sign"] }

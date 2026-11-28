@@ -30,7 +30,7 @@ openebus/
 ├── definitions/          device definition library
 ├── openebus-daemon/      daemon: API, web UI (frontend/), plugins
 ├── hardware/             KiCad schematic sketches
-├── tools/ota-update.sh   build and upload firmware over WiFi
+├── tools/ota-update.sh   build, sign and upload firmware over WiFi
 └── docs/                 this documentation
 ```
 
@@ -55,17 +55,32 @@ cd firmware
 cargo build --release             # build
 cargo run --release               # build, flash over USB, show the log
 ../tools/ota-update.sh <adapter>  # build and upload over WiFi
+# NO_SIGNATURE_CHECK=1 [SIGNING_KEY=none] ../tools/ota-update.sh <adapter>
+#                                 # ask the adapter to skip the signature check
 ```
+
+Log without USB: `nc <adapter> 3333` (buffer, then live) or
+`curl http://<adapter>/api/log` (buffer only). The buffer (`netlog.rs`, ring
+logic in `openebus-device/src/ringlog.rs`) is 6 KB of RTC fast RAM, which
+survives software, OTA, panic and watchdog resets (not power-on); log lines
+of the previous boot are shown before the `--- boot N ... ---` line. The OTA script
+stops reading at the `DONE:`/`ERROR:` line.
 
 - `firmware/` is not part of the root workspace: it builds for
   `riscv32imc-unknown-none-elf` with its own `.cargo/config.toml`.
-- `cargo run` flashes bootloader, partition table and app into `ota_0`, and
-  erases `otadata` so the adapter boots `ota_0` even after OTA updates. NVS
-  (WiFi network, settings, password) is kept.
+- `cargo run` is `tools/flash.sh`: it builds a merged image with
+  `espflash save-image --merge`, signs it (`SIGNING_KEY`, default the test key
+  `firmware/keys/test.key`), flashes bootloader, partition table and app into
+  `ota_0`, and erases `otadata` so the adapter boots `ota_0` even after OTA
+  updates. NVS (WiFi network, settings, password) is kept. `NO_MONITOR=1`
+  skips the log, `DRY_RUN=1` prints the flash commands instead of running
+  them. See [Signed firmware images](firmware-signing.md).
 - Log level: `ESP_LOG` in `firmware/.cargo/esp-config.toml` (`debug` also
   shows arbitration-only frames).
 - `firmware/build.rs` embeds the version (`OPENEBUS_COMMIT`, with `-dirty`
-  for uncommitted changes, and `OPENEBUS_BUILD`, the build time) and the web
+  for uncommitted changes, and `OPENEBUS_BUILD`, the build time), the signed
+  image block (`OPENEBUS_CHANNEL`, default `dev`), the trusted public keys
+  (`OPENEBUS_TRUSTED_KEYS`, default all of `firmware/keys/*.pub`) and the web
   interface.
 
 ### Web interface of the adapter
