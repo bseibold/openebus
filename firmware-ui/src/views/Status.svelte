@@ -19,9 +19,28 @@
     const cls = { pending: "", unsigned: "warn", untrusted: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[sig];
     return { text: t(`status.sig_${sig}`), cls };
   });
+
+  /** `off`, or `on (keys: release, test)`; revoked keys are marked. */
+  const secureBoot = $derived.by(() => {
+    const sb = s?.firmware.secure_boot;
+    if (!sb) return { text: "", cls: "" };
+    const keys = sb.keys
+      .map((k) => {
+        const name = !k.readable ? t("status.sb_unreadable") : (k.name ?? k.digest.slice(0, 12));
+        return k.revoked ? t("status.sb_revoked", { key: name }) : name;
+      })
+      .join(", ");
+    if (!sb.enabled) {
+      return { text: keys ? t("status.sb_off_keys", { keys }) : t("status.sb_off"), cls: "" };
+    }
+    return { text: keys ? t("status.sb_on", { keys }) : t("status.sb_on_nokeys"), cls: sb.test_key ? "bad" : "ok" };
+  });
 </script>
 
 {#if s}
+  {#if s.firmware.secure_boot.test_key}
+    <p class="banner bad" role="alert">{t("status.sb_test_key")}</p>
+  {/if}
   <div class="grid">
     <Card title={t("status.firmware")}>
       <dl class="kv">
@@ -37,6 +56,22 @@
         <dd><span class="badge {signature.cls}">{signature.text}</span></dd>
         <dt>{t("status.secure_version")}</dt>
         <dd class="num">{s.firmware.secure_version}</dd>
+        <dt>{t("status.secure_boot")}</dt>
+        <dd><span class="badge {secureBoot.cls}">{secureBoot.text}</span></dd>
+        {#if s.firmware.secure_boot.enabled}
+          <dt>{t("status.sb_efuse_version")}</dt>
+          <dd class="num">{s.firmware.secure_boot.efuse_secure_version}</dd>
+          <dt>{t("status.sb_image_key")}</dt>
+          <dd>
+            {#if s.firmware.secure_boot.image_signed_by_chip_key === null}
+              <span class="badge">{t("status.sig_pending")}</span>
+            {:else if s.firmware.secure_boot.image_signed_by_chip_key}
+              <span class="badge ok">{t("status.sb_image_yes")}</span>
+            {:else}
+              <span class="badge bad">{t("status.sb_image_no")}</span>
+            {/if}
+          </dd>
+        {/if}
         <dt>{t("status.board")}</dt>
         <dd>{s.board}</dd>
         <dt>{t("status.uptime")}</dt>

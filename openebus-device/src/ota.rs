@@ -14,11 +14,10 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use embedded_io_async::{Read, Write};
-use openebus_image::{
-    Digest, HEADER_LEN, Metadata, Outcome, SECTOR_SIZE, SectorReport, verify_sector,
-};
+use openebus_image::{Digest, HEADER_LEN, Metadata, Outcome, SECTOR_SIZE, verify_sector};
 
 use crate::http::Request;
+use crate::secureboot::SecureBootState;
 
 /// Head of the streamed (close-delimited) response.
 pub const STREAM_HEAD: &[u8] =
@@ -94,6 +93,12 @@ pub struct Running<'a> {
     pub metadata: Metadata<'a>,
     /// Public keys (key ids) the firmware trusts.
     pub trusted_keys: &'a [[u8; 32]],
+    /// The chip enforces Secure Boot (`Some` only if `SECURE_BOOT_EN` is
+    /// set): an update must also be signed by a non-revoked key digest in
+    /// the eFuses and must not have a lower `secure_version` than the
+    /// eFuse counter, whatever the [`SignatureCheck`] mode, because the
+    /// bootloader would refuse it otherwise.
+    pub secure_boot: Option<&'a SecureBootState>,
     /// Size of the app slot the update goes into.
     pub slot_size: u32,
     /// Milliseconds since some start, to log how long the RSA verification
@@ -118,6 +123,11 @@ pub enum OtaError {
     /// A block by a trusted key does not verify (and no other does): the
     /// image was modified or damaged.
     BadSignature,
+    /// The chip enforces Secure Boot and the image is not signed by one of
+    /// its (non-revoked) eFuse keys, or is foreign or unsigned.
+    SecureBoot,
+    /// The image's `secure_version` is lower than the chip's eFuse counter.
+    SecureVersion,
     /// The upload ended early or the connection was lost.
     ConnectionLost,
     /// The sink could not start (erase failed).
@@ -142,6 +152,10 @@ impl OtaError {
             OtaError::Unsigned => "image is not signed",
             OtaError::UntrustedKey => "image is not signed by a trusted key",
             OtaError::BadSignature => "invalid signature, image modified or damaged",
+            OtaError::SecureBoot => {
+                "chip enforces Secure Boot: image is not signed by a key of the chip"
+            }
+            OtaError::SecureVersion => "secure version lower than the chip's",
             OtaError::ConnectionLost => "connection lost",
             OtaError::Begin => "ota begin failed",
             OtaError::Write => "write failed",
@@ -154,8 +168,14 @@ impl OtaError {
     /// response started ([`OtaOutcome::Rejected`]).
     pub fn http_status(&self) -> &'static str {
         match self {
-            OtaError::Layout(_) | OtaError::Policy(_) | OtaError::TooLarge => "400 Bad Request",
-            OtaError::Unsigned | OtaError::UntrustedKey | OtaError::BadSignature => "403 Forbidden",
+            OtaError::Layout(_)
+            | OtaError::Policy(_)
+            | OtaError::TooLarge
+            | OtaError::SecureVersion => "400 Bad Request",
+            OtaError::Unsigned
+            | OtaError::UntrustedKey
+            | OtaError::BadSignature
+            | OtaError::SecureBoot => "403 Forbidden",
             _ => "500 Internal Server Error",
         }
     }
@@ -176,6 +196,32 @@ pub fn check_header<'a>(
 ) -> Result<Option<Metadata<'a>>, OtaError> {
     if size > running.slot_size {
         return Err(OtaError::TooLarge);
+    }
+    let secure_boot = running.secure_boot.filter(|sb| sb.enabled);
+    if let Some(sb) = secure_boot {
+        // The bootloader refuses anything that is not signed by a chip key,
+        // so a skipped check cannot let a foreign or unsigned image in.
+        let skip = signature == SignatureCheck::Skip;
+        let meta = Metadata::parse(header).map_err(|e| {
+            if skip {
+                OtaError::SecureBoot
+            } else {
+                OtaError::Layout(e)
+            }
+        })?;
+        update_allowed(&running.metadata, &meta).map_err(OtaError::Policy)?;
+        if !is_signable_size(size as usize) {
+            return Err(if skip {
+                OtaError::SecureBoot
+            } else {
+                OtaError::Unsigned
+            });
+        }
+        let version = openebus_image::secure_version(header).map_err(OtaError::Layout)?;
+        if version < sb.secure_version {
+            return Err(OtaError::SecureVersion);
+        }
+        return Ok(Some(meta));
     }
     if signature == SignatureCheck::Skip {
         // the signature is judged (and only logged) by `receive`
@@ -266,10 +312,10 @@ impl Tracker {
         self.sector.extend_from_slice(&chunk[data..]);
     }
 
-    /// Verifies the sector against the digest, once all bytes arrived.
-    fn report(self, trusted: &[[u8; 32]]) -> Option<SectorReport> {
+    /// Image digest and signature sector, once all bytes arrived.
+    fn into_parts(self) -> Option<([u8; 32], Box<[u8; SECTOR_SIZE]>)> {
         let sector: Box<[u8; SECTOR_SIZE]> = self.sector.into_boxed_slice().try_into().ok()?;
-        Some(verify_sector(&self.digest.finalize(), &sector, trusted))
+        Some((self.digest.finalize(), sector))
     }
 }
 
@@ -421,8 +467,23 @@ fn finish<K: OtaSink>(
         return OtaOutcome::Failed(OtaError::Incomplete);
     }
     let started = (running.now_ms)();
-    let report = tracker.and_then(|t| t.report(running.trusted_keys));
+    let parts = tracker.and_then(Tracker::into_parts);
+    let report = parts
+        .as_ref()
+        .map(|(digest, sector)| verify_sector(digest, sector, running.trusted_keys));
     let outcome = report.map(|r| r.outcome());
+    // Secure Boot chip: the bootloader's own check, against the eFuse keys
+    // that are not revoked.
+    if let Some(sb) = running.secure_boot.filter(|sb| sb.enabled) {
+        let chip = parts
+            .as_ref()
+            .map(|(digest, sector)| verify_sector(digest, sector, &sb.active_digests()).outcome());
+        match chip {
+            Some(Outcome::Signed) => {}
+            Some(Outcome::Invalid) => return OtaOutcome::Failed(OtaError::BadSignature),
+            _ => return OtaOutcome::Failed(OtaError::SecureBoot),
+        }
+    }
     if report.is_some_and(|r| {
         r.blocks
             .iter()
@@ -584,6 +645,11 @@ mod tests {
     /// Unsigned synthetic ESP image for `board`/`chip`, a few 4 KB sectors
     /// long, as `espflash save-image` writes it (not padded).
     fn image(board: &str, chip: u16) -> Vec<u8> {
+        image_sv(board, chip, 0)
+    }
+
+    /// As [`image`], with this `secure_version` in the app descriptor.
+    fn image_sv(board: &str, chip: u16, secure_version: u32) -> Vec<u8> {
         let mut v = vec![0xe9, 3, 2, 0x2f];
         put32(&mut v, 0x4200_0000);
         v.extend_from_slice(&[0; 8]);
@@ -595,6 +661,7 @@ mod tests {
         put32(&mut v, seg0 as u32);
         let mut data: Vec<u8> = (0..seg0).map(|i| (i * 7 + 3) as u8).collect();
         data[..4].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
+        data[4..8].copy_from_slice(&secure_version.to_le_bytes());
         let block = Block::new(board, "1.2.3", "dev", "5b6ef7f0", chip, 0, 1_700_000_000);
         data[BLOCK_OFFSET - 0x20..HEADER_LEN - 0x20].copy_from_slice(block.as_bytes());
         v.extend_from_slice(&data);
@@ -660,11 +727,26 @@ mod tests {
         sink: &mut MockSink,
         signature: SignatureCheck,
     ) -> (OtaOutcome, String) {
+        run_full(img, trusted, None, slot_size, split, piece, sink, signature)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_full(
+        img: &[u8],
+        trusted: &[usize],
+        secure_boot: Option<&SecureBootState>,
+        slot_size: u32,
+        split: usize,
+        piece: usize,
+        sink: &mut MockSink,
+        signature: SignatureCheck,
+    ) -> (OtaOutcome, String) {
         let run_img = image("ebus-v5", 5);
         let keys: Vec<[u8; 32]> = trusted.iter().map(|&k| key_id(k)).collect();
         let running = Running {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
+            secure_boot,
             slot_size,
             now_ms: clock,
         };
@@ -752,6 +834,7 @@ mod tests {
         let running = Running {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
+            secure_boot: None,
             slot_size: SLOT,
             now_ms: clock,
         };
@@ -928,6 +1011,7 @@ mod tests {
         let running = Running {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
+            secure_boot: None,
             slot_size: SLOT,
             now_ms: clock,
         };
@@ -1125,5 +1209,187 @@ mod tests {
         ] {
             assert_eq!(OtaParams::from_request(&req(head)), None);
         }
+    }
+
+    // --- chips that enforce Secure Boot ---
+
+    use crate::secureboot::RawEfuse;
+
+    /// Chip with Secure Boot on, the given key slots (key, revoked) and
+    /// anti-rollback counter.
+    fn chip(slots: &[(usize, bool)], version: u32) -> SecureBootState {
+        let mut raw = RawEfuse::BLANK;
+        raw.secure_boot_en = true;
+        for (i, &(k, revoked)) in slots.iter().enumerate() {
+            raw.key_purpose[i + 1] = 9 + i as u8;
+            raw.key_blocks[i + 1] = key_id(k);
+            raw.key_revoke[i] = revoked;
+        }
+        raw.secure_version_bits = (1u32 << version) - 1;
+        SecureBootState::from_raw(&raw)
+    }
+
+    fn run_sb(
+        img: &[u8],
+        trusted: &[usize],
+        sb: &SecureBootState,
+        signature: SignatureCheck,
+    ) -> (OtaOutcome, MockSink) {
+        let mut sink = MockSink::default();
+        let (outcome, _) = run_full(img, trusted, Some(sb), SLOT, 0, 1000, &mut sink, signature);
+        (outcome, sink)
+    }
+
+    const REQ: SignatureCheck = SignatureCheck::Required;
+    const SKIP: SignatureCheck = SignatureCheck::Skip;
+
+    #[test]
+    fn secure_boot_accepts_image_signed_by_chip_and_trusted_key() {
+        let img = &fixtures().a;
+        let (outcome, sink) = run_sb(img, &[A], &chip(&[(A, false)], 0), REQ);
+        assert_eq!(outcome, OtaOutcome::Done);
+        assert!(sink.finished);
+        // any of several chip keys, co-signed image
+        let (outcome, _) = run_sb(
+            &fixtures().c_then_b,
+            &[B],
+            &chip(&[(A, false), (B, false)], 0),
+            REQ,
+        );
+        assert_eq!(outcome, OtaOutcome::Done);
+    }
+
+    #[test]
+    fn secure_boot_off_changes_nothing() {
+        let img = &fixtures().a;
+        // chip keys do not matter without Secure Boot, even if burned
+        let mut off = chip(&[(B, false)], 5);
+        off.enabled = false;
+        let (outcome, _) = run_sb(img, &[A], &off, REQ);
+        assert_eq!(outcome, OtaOutcome::Done);
+        let (outcome, _) = run_sb(&aligned_empty_sector("ebus-v5", 5), &[A], &off, SKIP);
+        assert_eq!(outcome, OtaOutcome::Done);
+    }
+
+    #[test]
+    fn secure_boot_requires_a_chip_key_even_if_firmware_trusts_the_signer() {
+        let img = &fixtures().a;
+        let (outcome, sink) = run_sb(img, &[A], &chip(&[(B, false)], 0), REQ);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+        assert!(!sink.finished);
+        assert!(OtaError::SecureBoot.message().contains("Secure Boot"));
+        // no keys readable at all
+        let (outcome, _) = run_sb(img, &[A], &chip(&[], 0), REQ);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+    }
+
+    #[test]
+    fn secure_boot_ignores_revoked_chip_keys() {
+        let img = &fixtures().a;
+        let (outcome, sink) = run_sb(img, &[A], &chip(&[(A, true), (B, false)], 0), REQ);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+        assert!(!sink.finished);
+        let (outcome, _) = run_sb(img, &[A], &chip(&[(A, true)], 0), SKIP);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+        // a non-revoked co-signature saves it
+        let (outcome, _) = run_sb(
+            &fixtures().c_then_b,
+            &[B],
+            &chip(&[(C, true), (B, false)], 0),
+            REQ,
+        );
+        assert_eq!(outcome, OtaOutcome::Done);
+    }
+
+    #[test]
+    fn secure_boot_required_mode_also_needs_firmware_trust() {
+        let img = &fixtures().a;
+        let (outcome, sink) = run_sb(img, &[B], &chip(&[(A, false)], 0), REQ);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::UntrustedKey));
+        assert!(!sink.finished);
+    }
+
+    #[test]
+    fn secure_boot_skip_needs_only_a_chip_key() {
+        let img = &fixtures().a;
+        // the firmware trusts nothing that signed it
+        let (outcome, sink) = run_sb(img, &[B], &chip(&[(A, false)], 0), SKIP);
+        assert_eq!(outcome, OtaOutcome::Done);
+        assert!(sink.finished);
+        // signed by a key that is not a chip key
+        let (outcome, sink) = run_sb(&fixtures().c, &[C], &chip(&[(A, false)], 0), SKIP);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+        assert!(!sink.finished);
+    }
+
+    #[test]
+    fn secure_boot_skip_refuses_unsigned_and_foreign_images() {
+        let sb = chip(&[(A, false)], 0);
+        // unsigned, but with a (empty) signature sector
+        let (outcome, sink) = run_sb(&aligned_empty_sector("ebus-v5", 5), &[A], &sb, SKIP);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+        assert!(!sink.finished);
+        // not 4096-aligned: rejected before anything is written
+        let unaligned = image("ebus-v5", 5);
+        let (outcome, sink) = run_sb(&unaligned, &[A], &sb, SKIP);
+        assert_eq!(outcome, OtaOutcome::Rejected(OtaError::SecureBoot));
+        assert!(!sink.begun);
+        // foreign image: an ESP image without the openebus block
+        let mut foreign = aligned_empty_sector("ebus-v5", 5);
+        foreign[BLOCK_OFFSET..BLOCK_OFFSET + 4].copy_from_slice(b"XXXX");
+        let (outcome, sink) = run_sb(&foreign, &[A], &sb, SKIP);
+        assert_eq!(outcome, OtaOutcome::Rejected(OtaError::SecureBoot));
+        assert!(!sink.begun);
+        // another board is still refused by the policy
+        let (outcome, _) = run_sb(&aligned_empty_sector("other", 5), &[A], &sb, SKIP);
+        assert_eq!(
+            outcome,
+            OtaOutcome::Rejected(OtaError::Policy(PolicyError::Board))
+        );
+    }
+
+    #[test]
+    fn secure_boot_required_keeps_its_early_errors() {
+        let sb = chip(&[(A, false)], 0);
+        let (outcome, _) = run_sb(&image("ebus-v5", 5), &[A], &sb, REQ);
+        assert_eq!(outcome, OtaOutcome::Rejected(OtaError::Unsigned));
+        let (outcome, _) = run_sb(&aligned_empty_sector("ebus-v5", 5), &[A], &sb, REQ);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::SecureBoot));
+    }
+
+    #[test]
+    fn secure_boot_modified_image_is_invalid() {
+        let mut bad = fixtures().a.clone();
+        bad[0x2c0 + 10] ^= 0x40;
+        for mode in [REQ, SKIP] {
+            let (outcome, sink) = run_sb(&bad, &[A], &chip(&[(A, false)], 0), mode);
+            assert_eq!(outcome, OtaOutcome::Failed(OtaError::BadSignature));
+            assert!(!sink.finished);
+        }
+    }
+
+    #[test]
+    fn secure_boot_anti_rollback() {
+        let img = sign_with(&image_sv("ebus-v5", 5, 2), &[A]);
+        for mode in [REQ, SKIP] {
+            // lower than the counter: rejected on the header
+            let (outcome, sink) = run_sb(&img, &[A], &chip(&[(A, false)], 3), mode);
+            assert_eq!(outcome, OtaOutcome::Rejected(OtaError::SecureVersion));
+            assert!(!sink.begun);
+            // equal or higher: accepted
+            for counter in [0, 2] {
+                let (outcome, _) = run_sb(&img, &[A], &chip(&[(A, false)], counter), mode);
+                assert_eq!(outcome, OtaOutcome::Done, "counter {counter}");
+            }
+        }
+        assert_eq!(
+            OtaError::SecureVersion.message(),
+            "secure version lower than the chip's"
+        );
+        // without Secure Boot the counter is not our business
+        let mut off = chip(&[(A, false)], 3);
+        off.enabled = false;
+        let (outcome, _) = run_sb(&img, &[A], &off, REQ);
+        assert_eq!(outcome, OtaOutcome::Done);
     }
 }

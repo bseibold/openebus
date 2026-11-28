@@ -176,7 +176,12 @@ and (at debug level) bus telegrams.
   "firmware": {"board": "ebus-v5", "version": "0.1.0", "channel": "release",
                "commit": "a1b2c3d4", "dirty": false, "build": "20261122-163212",
                "build_time": 1795809000, "secure_version": 0,
-               "signature": {"signed_by": ["release"]}},
+               "signature": {"signed_by": ["release"]},
+               "secure_boot": {"enabled": false, "keys": [], "efuse_secure_version": 0,
+                               "test_key": false, "image_signed_by_chip_key": null,
+                               "dis_download_mode": false, "security_download": false,
+                               "jtag": {"pad_disabled": false, "usb_disabled": false,
+                                        "soft_disabled": false}}},
   "board": "eBUS Adapter Shield v5 (ESP32-C3)",
   "uptime_secs": 86400,
   "wifi": {"ssid": "home", "ip": "192.168.1.50", "rssi": -61},
@@ -211,6 +216,21 @@ the network is up); `signature` is
 | `"invalid"` | a block by a trusted key does not verify, or the image layout is damaged (modified or damaged image) |
 | `"mismatch"` | the image in flash is not the running firmware (not checked) |
 | `"error"` | the image could not be read |
+
+`secure_boot` is what the chip's eFuses say (read-only, read at each request;
+the firmware never writes eFuses, see
+[firmware-signing.md](firmware-signing.md#secure-boot-on-the-chip-optional)):
+
+| Field | Meaning |
+|---|---|
+| `enabled` | `SECURE_BOOT_EN`: the chip only boots images signed by one of `keys` |
+| `keys` | Secure Boot V2 key digests, one entry per digest slot with a key: `{"slot": 0, "digest": "<64 hex>", "revoked": false, "readable": true, "name": "release"}`. `digest` is the key id (as `openebus image key-id` prints it); `name` is the name of the firmware's trusted key or `"test"` for the public test key, else `null`; `readable: false`: the key block is read-protected (digest all zeros) |
+| `efuse_secure_version` | anti-rollback counter (`SECURE_VERSION`, number of bits set, 0..16) |
+| `test_key` | Secure Boot is on and the public test key is a non-revoked key of the chip: anybody can sign firmware for it (the web interface shows a warning) |
+| `image_signed_by_chip_key` | Secure Boot on: the boot self-check found a valid signature by a non-revoked chip key in the running image (`false` would mean the bootloader refuses it); `null` if Secure Boot is off or the check is pending |
+| `dis_download_mode`, `security_download`, `jtag` | `DIS_DOWNLOAD_MODE`, `ENABLE_SECURITY_DOWNLOAD`, and the JTAG disable bits (`DIS_PAD_JTAG`, `DIS_USB_JTAG`, `SOFT_DIS_JTAG` odd), for information |
+
+A chip that has keys burned but `enabled: false` lists them too.
 
 ### Firmware upload
 

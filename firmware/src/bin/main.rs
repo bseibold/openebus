@@ -148,6 +148,8 @@ async fn main(spawner: Spawner) -> ! {
         port = netlog::PORT,
     );
 
+    openebus_firmware::secure_boot::log_state();
+
     // check the signature of our own image in flash (takes a few seconds)
     spawner.spawn(openebus_firmware::image::self_check().expect("spawn self-check"));
 

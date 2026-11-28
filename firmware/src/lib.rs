@@ -17,6 +17,7 @@ pub mod http;
 pub mod image;
 pub mod leds;
 pub mod netlog;
+pub mod secure_boot;
 pub mod status_log;
 pub mod ui;
 pub mod wifi;

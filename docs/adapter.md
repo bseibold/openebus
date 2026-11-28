@@ -21,7 +21,7 @@ installation: see [getting-started.md](getting-started.md).
 
 | Page | Shows |
 |---|---|
-| **Status** | firmware version, build, channel, secure version and signature (signer names; "test key only" is flagged; signed by an unknown key is "untrusted"), board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
+| **Status** | firmware version, build, channel, secure version, Secure Boot state of the chip (off, or on with its key names; a warning if the public test key is one of them) and signature (signer names; "test key only" is flagged; signed by an unknown key is "untrusted"), board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
 | **Monitor** | live telegrams and bus errors (with their raw bytes), filter, pause |
 | **Settings** | eBUS (sending on/off, master address, lockout, retries), WiFi network, password, restart |
 | **Update** | firmware upload |
@@ -166,6 +166,10 @@ wrongly signed images are refused (HTTP 400/403 right at the start, or a final `
 sector is the last 4096 bytes of the file, so a signature by an untrusted key
 is only noticed once the whole image has arrived; the slot is then not
 activated).
+On a chip with Secure Boot enabled the image must in addition be signed by a
+non-revoked key in the chip's eFuses (even with "Skip the signature check") and
+must not have a lower `secure_version` than the eFuse counter
+([firmware-signing.md](firmware-signing.md#what-the-firmware-does-on-a-secure-boot-chip)).
 For an image you built yourself, the web interface offers "Skip the signature
 check" and `NO_SIGNATURE_CHECK=1 tools/ota-update.sh <adapter>` does the same
 (add `SIGNING_KEY=none` to upload it unsigned). The board and chip of an

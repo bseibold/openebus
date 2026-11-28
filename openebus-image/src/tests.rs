@@ -55,10 +55,10 @@ fn block_roundtrip() {
     );
     assert_eq!(b.as_bytes().len(), 128);
     assert_eq!(&b.as_bytes()[..4], b"OEFW");
-    assert_eq!(b.as_bytes()[4..6], 2u16.to_le_bytes());
+    assert_eq!(b.as_bytes()[4..6], 1u16.to_le_bytes());
     assert_eq!(b.as_bytes()[8..10], 128u16.to_le_bytes());
     let m = b.metadata().unwrap();
-    assert_eq!(m.format, 2);
+    assert_eq!(m.format, 1);
     assert_eq!(m.board, "ebus-v5");
     assert_eq!(m.version, "1.2.3");
     assert_eq!(m.channel, "dev");
@@ -96,8 +96,8 @@ fn metadata_rejections() {
     bad[BLOCK_OFFSET] = b'X';
     assert_eq!(Metadata::parse(&bad), Err(Error::BlockMagic));
     let mut bad = img.clone();
-    bad[BLOCK_OFFSET + 4] = 1; // format 1: the Ed25519 scheme
-    assert_eq!(Metadata::parse(&bad), Err(Error::Format(1)));
+    bad[BLOCK_OFFSET + 4] = 2; // an unknown format
+    assert_eq!(Metadata::parse(&bad), Err(Error::Format(2)));
     let mut bad = img.clone();
     bad[BLOCK_OFFSET + 8] = 127;
     assert_eq!(Metadata::parse(&bad), Err(Error::BlockSize(127)));

@@ -79,10 +79,13 @@ cd firmware
 cargo build --release             # build
 cargo run --release               # build, flash over USB, show the log
 ../tools/ota-update.sh <adapter>  # build and upload over WiFi
-# SIGNING_KEY=<name>.pem ...      # sign with another private key (default firmware/keys/test.pem)
+# SIGNING_KEY=<a>.pem[,<b>.pem] ... # sign with other private key(s) (default firmware/keys/test.pem)
 # NO_SIGNATURE_CHECK=1 [SIGNING_KEY=none] ../tools/ota-update.sh <adapter>
 #                                 # ask the adapter to skip the signature check
 ```
+
+Own signing key (firmware that trusts only your key, and moving an adapter
+to it): see [firmware/keys/README.md](../firmware/keys/README.md#using-your-own-key).
 
 Log without USB: `nc <adapter> 3333` (buffer, then live) or
 `curl http://<adapter>/api/log` (buffer only). The buffer (`netlog.rs`, ring

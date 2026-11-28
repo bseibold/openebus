@@ -8,7 +8,7 @@ include!(concat!(env!("OUT_DIR"), "/trusted_keys.rs"));
 #[cfg(feature = "esp32c3")]
 pub const CHIP_ID: u16 = 5;
 
-/// The firmware block: build metadata (128 bytes, format 2).
+/// The firmware block: build metadata (128 bytes, format 1).
 ///
 /// The esp-hal linker script places `.flash.appdesc.*` right behind the ESP
 /// app descriptor (image offset 0x120).
@@ -57,6 +57,16 @@ use log::{info, warn};
 use openebus_device::selfcheck::{self, Begin, SignatureStatus};
 
 static SIGNATURE: Mutex<Cell<SignatureStatus>> = Mutex::new(Cell::new(SignatureStatus::Pending));
+/// Secure Boot chip: the running image has a valid signature by one of the
+/// chip's eFuse keys (`None` until the self-check is done).
+static CHIP_SIGNED: Mutex<Cell<Option<bool>>> = Mutex::new(Cell::new(None));
+
+/// Result of the boot self-check for the chip's own keys, see
+/// [`openebus_device::selfcheck::ImageCheck::finish_with_chip`] (`None`
+/// while pending; `Some(false)` without Secure Boot).
+pub fn chip_signed() -> Option<bool> {
+    critical_section::with(|cs| CHIP_SIGNED.borrow(cs).get())
+}
 
 /// Result of the boot self-check ([`SignatureStatus::Pending`] until done).
 pub fn signature() -> SignatureStatus {
@@ -78,9 +88,26 @@ const CHUNK: usize = 2048;
 #[embassy_executor::task]
 pub async fn self_check() {
     let started = Instant::now();
-    let status = run_check().await;
+    let secure_boot = crate::secure_boot::enforced();
+    let chip_keys = secure_boot
+        .as_ref()
+        .map(|sb| sb.active_digests())
+        .unwrap_or_default();
+    let (status, chip_signed) = run_check(&chip_keys).await;
     let ms = started.elapsed().as_millis();
-    critical_section::with(|cs| SIGNATURE.borrow(cs).set(status));
+    critical_section::with(|cs| {
+        SIGNATURE.borrow(cs).set(status);
+        CHIP_SIGNED.borrow(cs).set(Some(chip_signed));
+    });
+    if secure_boot.is_some() {
+        if chip_signed {
+            info!("Secure Boot: the running image is signed by a key of the chip");
+        } else {
+            warn!(
+                "Secure Boot: the running image has no valid signature by a key of the chip (the bootloader would refuse it)"
+            );
+        }
+    }
     match status {
         SignatureStatus::Signed(_) => info!(
             "firmware signature: {} (checked in {ms} ms)",
@@ -103,16 +130,21 @@ pub async fn self_check() {
     }
 }
 
-async fn run_check() -> SignatureStatus {
+async fn run_check(chip_keys: &[[u8; 32]]) -> (SignatureStatus, bool) {
     let Some((offset, size)) = crate::running_slot() else {
         warn!("firmware signature: running partition unknown");
-        return SignatureStatus::Error;
+        return (SignatureStatus::Error, false);
     };
     let mut flash = crate::flash();
     let mut read = |at: usize, buf: &mut [u8]| flash.read(offset + at as u32, buf);
-    let mut check = match selfcheck::begin(&FIRMWARE_BLOCK, &TRUSTED_KEYS, size as usize, &mut read)
-    {
-        Begin::Done(status) => return status,
+    let mut check = match selfcheck::begin(
+        &FIRMWARE_BLOCK,
+        &TRUSTED_KEYS,
+        chip_keys,
+        size as usize,
+        &mut read,
+    ) {
+        Begin::Done(status) => return (status, false),
         Begin::Hash(check) => check,
     };
     let mut buf = [0u8; CHUNK];
@@ -120,10 +152,10 @@ async fn run_check() -> SignatureStatus {
         let at = check.position();
         let n = (check.hash_len() - at).min(CHUNK);
         if read(at, &mut buf[..n]).is_err() {
-            return SignatureStatus::Error;
+            return (SignatureStatus::Error, false);
         }
         check.update(&buf[..n]);
         Timer::after_millis(1).await;
     }
-    check.finish(&TRUSTED_KEYS)
+    check.finish_with_chip(&TRUSTED_KEYS, chip_keys)
 }

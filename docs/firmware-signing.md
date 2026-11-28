@@ -56,7 +56,7 @@ All integers little-endian, written at compile time (`build.rs`).
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 4 | magic `OEFW` |
-| 4 | 2 | format version, **2** (1 was the Ed25519 scheme, no longer accepted) |
+| 4 | 2 | format version, 1 |
 | 6 | 2 | flags: bit 0 = built from a dirty work tree |
 | 8 | 2 | block size, 128 |
 | 10 | 2 | ESP chip id, as in the image header (ESP32-C3 = 5) |
@@ -138,7 +138,7 @@ commit.
    Otherwise the whole file is the data.
 2. Check the data: a valid ESP image (header, segments, checksum, appended
    hash) followed by nothing but 0xFF padding to a 4096 boundary; the
-   metadata block (app descriptor magic, `OEFW`, format 2, size 128). Pad
+   metadata block (app descriptor magic, `OEFW`, format 1, size 128). Pad
    with 0xFF to the 4096 boundary if needed.
 3. Refuse if the key already has a block or all three are used. For an
    already signed image, refuse if an existing block's digest differs from
@@ -175,7 +175,11 @@ Secure Boot device must never get the test key's digest in its eFuses.
 
 `build.rs` computes the key ids and compiles them into the firmware:
 `OPENEBUS_TRUSTED_KEYS` is a comma-separated list of key names from
-`firmware/keys/` (default: all `*.pub.pem` there). A release build trusts only
+`firmware/keys/` or absolute paths to `<name>.pub.pem` files elsewhere
+(default: all `*.pub.pem` in `firmware/keys/`), so a user's own key can be
+trusted alone or next to the official ones without copying it into the
+repository (see [firmware/keys/README.md](../firmware/keys/README.md#using-your-own-key)).
+A release build trusts only
 the release key(s); a development build also trusts the test key, so a
 development adapter can move to a release. The build fails if the list is
 empty, there are more than three keys, or a named key file is missing or not
@@ -228,8 +232,8 @@ prints the espflash commands instead of running them.
    less than 8192 (an image that has not been signed: `Unsigned`), it exceeds
    the slot, the layout checks fail, or the update policy refuses the
    metadata (other board or chip). This early check is only ever a
-   rejection; nothing is accepted on unverified data. Unlike the Ed25519
-   scheme, an untrusted key can only be detected at the end, because the
+   rejection; nothing is accepted on unverified data. An untrusted key can
+   only be detected at the end, because the
    signature sector comes last.
 2. `OtaSink::begin` (esp-hal-ota `begin`, CRC-32 from the request, for its
    read-back check of the flash) is called only now. All bytes, the
@@ -247,12 +251,14 @@ body is always `ERROR:<message>`.
 
 | Error | When | HTTP | Message |
 |---|---|---|---|
-| `Layout` | not an openebus image (format 2), too short | 400 | not an openebus firmware image |
+| `Layout` | not an openebus image (format 1), too short | 400 | not an openebus firmware image |
 | `Policy(Board)` / `Policy(Chip)` | other board / chip | 400 | image is for another board / chip |
 | `TooLarge` | larger than the slot | 400 | image does not fit the update slot |
 | `Unsigned` | size not 4096-aligned (header) or no present block (end) | 403 / stream | image is not signed |
 | `UntrustedKey` | blocks present, none by a trusted key | stream | image is not signed by a trusted key |
 | `BadSignature` | a block by a trusted key, but digest or signature wrong | stream | invalid signature, image modified or damaged |
+| `SecureBoot` | chip enforces Secure Boot, image not signed by a non-revoked chip key (or foreign/unaligned with skip) | 403 / stream | chip enforces Secure Boot: image is not signed by a key of the chip |
+| `SecureVersion` | Secure Boot chip, image `secure_version` below the eFuse counter | 400 | secure version lower than the chip's |
 | `Begin`, `Write`, `Activation` | flash errors | stream | ota begin failed, write failed, activation failed |
 | `Incomplete` | all bytes arrived, CRC mismatch | stream | upload ended before image was complete (crc mismatch) |
 | `ConnectionLost` | upload cut short | stream | connection lost |
@@ -363,8 +369,8 @@ inside the 1.94 MB OTA slot.
 
 ## Secure Boot on the chip (optional)
 
-Not implemented; the image format is ready for it. To make an adapter
-enforce the signatures in hardware:
+The image format is ready for it, and the firmware knows about it (below). To
+make an adapter enforce the signatures in hardware:
 
 - build the ESP-IDF bootloader with `CONFIG_SECURE_BOOT_V2_ENABLED` (RSA) and
   sign it with the release key(s); espflash's bundled bootloader has Secure
@@ -383,6 +389,64 @@ enforce the signatures in hardware:
 Devices without Secure Boot ignore the signature sector at boot and keep
 working as described above.
 
+### What the firmware does on a Secure Boot chip
+
+The firmware **never writes eFuses**: nothing in the firmware calls an eFuse
+write or burn function, and it does not raise the anti-rollback counter.
+Enabling Secure Boot is done by the user, outside the firmware. It only
+*reads* the eFuses (esp-hal `efuse::read_field_le` / `read_bit`, API behind
+esp-hal's `unstable` feature, already enabled; `firmware/src/secure_boot.rs`):
+`SECURE_BOOT_EN`, `SECURE_BOOT_KEY_REVOKE0..2`, `KEY_PURPOSE_0..5`,
+`RD_DIS` (read-protected key blocks), `BLOCK_KEY0..5`, `SECURE_VERSION`, and
+for information `DIS_DOWNLOAD_MODE`, `ENABLE_SECURITY_DOWNLOAD`,
+`DIS_PAD_JTAG`, `DIS_USB_JTAG`, `SOFT_DIS_JTAG`. Interpreting them is
+host-tested code (`openebus-device/src/secureboot.rs`):
+
+- a key block with purpose 9, 10, 11 (`SECURE_BOOT_DIGEST0..2`) holds the
+  digest of slot 0, 1, 2 (32 bytes, as stored by `espefuse burn_key_digest`:
+  the same value as our key id); `SECURE_BOOT_KEY_REVOKEn` revokes slot n;
+- the anti-rollback version is the number of set bits of `SECURE_VERSION`
+  (16 bits, a thermometer code, as in ESP-IDF).
+
+The result is reported at boot (log), in `/api/status` (`firmware.secure_boot`,
+see [websocket-api.md](websocket-api.md#status-json)), `/status`, the console
+and the web interface ("Secure Boot: off" or "on (keys: ...)"). If Secure Boot
+is on and the public test key is a non-revoked key of the chip, all of them
+show a prominent warning: its private half is public, so anybody could sign
+firmware for that adapter. With Secure Boot on, the boot self-check also
+reports whether the running image carries a valid signature by a non-revoked
+chip key (`image_signed_by_chip_key`).
+
+The **update policy** changes only when `SECURE_BOOT_EN` is set (otherwise
+everything above stays as it is). The bootloader refuses an image that is not
+signed by a non-revoked chip key, so the adapter does too, before it would
+activate such an image and brick itself:
+
+- the image must carry a valid signature by a non-revoked eFuse key (checked
+  at the end of the upload, with the signature sector). Otherwise:
+  `chip enforces Secure Boot: image is not signed by a key of the chip`
+  (HTTP 403 / `ERROR:` line);
+- in the normal mode the signature must also be by a key this firmware trusts,
+  as before (a firmware can trust a key that is not in the eFuses, or the
+  other way round: then the update is refused);
+- with `signature=skip` the firmware trust list is not required, but the
+  chip key still is. A foreign image (no `OEFW` block) or one that cannot
+  hold a signature sector (size not a multiple of 4096) is refused right at
+  the start with the same error;
+- anti-rollback: an image whose app descriptor `secure_version` is lower than
+  the eFuse counter is refused in both modes, at the start (HTTP 400,
+  `secure version lower than the chip's`). The firmware always checks this on
+  a Secure Boot chip, whether or not the bootloader's anti-rollback option is
+  enabled;
+- an image modified after signing is `invalid signature` as always.
+
+If the key block of a digest is read-protected the firmware cannot compare
+signers and refuses every update on that chip (fail safe).
+
+The byte order of the digest in the key block follows ESP-IDF (bytes as
+stored, no reversal); this was not yet verified on a chip with a burned
+digest.
+
 ## Code
 
 | Where | What |
@@ -392,7 +456,8 @@ working as described above.
 | `firmware/build.rs` | metadata env vars (`OPENEBUS_COMMIT`, `_DIRTY`, `_BUILD_TIME`, `_CHANNEL`), trusted key ids |
 | `tools/flash.sh` | USB: save-image, sign app, `write-bin`, erase `otadata`, monitor |
 | `openebus-device/src/selfcheck.rs` | `SignatureStatus`, check of the flash image against the compiled block and the trusted keys |
-| `openebus-device/src/ota.rs` | `receive` (header check, streaming digest, signature check), `update_allowed` policy, `OtaError` |
+| `openebus-device/src/ota.rs` | `receive` (header check, streaming digest, signature check), `update_allowed` policy, `OtaError`; extra rules on a Secure Boot chip (`Running::secure_boot`) |
+| `openebus-device/src/secureboot.rs`, `firmware/src/secure_boot.rs` | raw eFuse values (read only) to `SecureBootState`: key slots, revocation, anti-rollback counter |
 | `openebus-cli` | `image keygen`, `sign`, `verify`, `show`, `key-id` |
 | `tools/ota-update.sh` | build, `save-image`, sign (`SIGNING_KEY`, default test key), verify, upload (`DRY_RUN=1`: stop before the upload) |
 | `firmware/keys/` | `test.pem`, `test.pub.pem`, release `*.pub.pem` |

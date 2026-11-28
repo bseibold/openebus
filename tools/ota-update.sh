@@ -4,7 +4,8 @@
 # usage: tools/ota-update.sh <adapter-host-or-ip>
 #   CHIP=esp32c3 (default) selects the chip for the image;
 #   extra cargo arguments (e.g. board features) can be given in CARGO_ARGS;
-#   SIGNING_KEY=<file.pem>  private key to sign with (default firmware/keys/test.pem);
+#   SIGNING_KEY=<file.pem>[,<file.pem>...]  private key(s) to sign with, one
+#                           signature block each (default firmware/keys/test.pem);
 #   OPENEBUS_CLI=<binary>   use this `openebus` binary instead of `cargo run -p openebus-cli`;
 #   NO_SIGNATURE_CHECK=1    ask the adapter to skip the signature check for this
 #                           upload (`signature=skip`); the image is still signed
@@ -47,9 +48,14 @@ espflash save-image --chip "$chip" "$elf" "$img" >/dev/null
 if [[ $key == none ]]; then
   echo "WARNING: uploading an UNSIGNED image" >&2
 else
-  openebus image sign --key "$key" "$img" >/dev/null
-  openebus image verify --trust "$key" "$img" >&2 \
-    || echo "warning: this firmware does not trust ${key##*/}" >&2
+  IFS=, read -ra keys <<<"$key"
+  trust=()
+  for k in "${keys[@]}"; do
+    openebus image sign --key "$k" "$img" >/dev/null
+    trust+=(--trust "$k")
+  done
+  openebus image verify "${trust[@]}" "$img" >&2 \
+    || echo "warning: this firmware does not trust ${key}" >&2
 fi
 
 size=$(stat -c %s "$img")

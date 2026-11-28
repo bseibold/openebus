@@ -9,6 +9,7 @@ use core::net::Ipv4Addr;
 use openebus_api::Config;
 
 use crate::driver::DriverStats;
+use crate::secureboot::{SecureBootState, hex};
 use crate::selfcheck::SignatureStatus;
 use crate::timing::{ArbitrationStats, T_VMAX_US, T_ZMIN_US};
 
@@ -32,6 +33,14 @@ pub struct StatusInfo<'a> {
     pub signature: SignatureStatus,
     /// Names of the trusted keys (indexed by the signers in `signature`).
     pub trusted_names: &'a [&'a str],
+    /// Key ids of the trusted keys (same order as `trusted_names`), to name
+    /// the chip's Secure Boot keys.
+    pub trusted_keys: &'a [[u8; 32]],
+    /// What the eFuses say about Secure Boot.
+    pub secure_boot: &'a SecureBootState,
+    /// With Secure Boot on: the self-check found a valid signature of the
+    /// running image by one of the chip's keys (`None` while pending).
+    pub chip_signed: Option<bool>,
     pub uptime_secs: u64,
     pub ip: Ipv4Addr,
     pub rssi: Option<i8>,
@@ -86,6 +95,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          channel:    {channel}\n\
          signature:  {signature}\n\
          secure ver: {secure_version}\n\
+         secure boot: {secure_boot}\n\
+         {secure_boot_extra}\
          board:      {board}\n\
          uptime:     {d}d {h:02}:{m:02}:{sec:02}\n\
          ip:         {ip}\n\
@@ -119,6 +130,10 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         channel = info.channel,
         signature = info.signature_text(),
         secure_version = info.secure_version,
+        secure_boot = info
+            .secure_boot
+            .summary(info.trusted_keys, info.trusted_names),
+        secure_boot_extra = secure_boot_extra(info),
         board = info.board,
         d = uptime / 86400,
         h = uptime / 3600 % 24,
@@ -157,6 +172,27 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         missed = info.arbitration.missed,
         log_port = info.log_port,
     );
+    s
+}
+
+/// Extra lines under `secure boot:`, each ending in a newline: the chip's
+/// anti-rollback counter, whether the running image carries a chip key's
+/// signature, and the test key warning.
+fn secure_boot_extra(info: &StatusInfo<'_>) -> String {
+    let sb = info.secure_boot;
+    let mut s = String::new();
+    if sb.enabled {
+        let signed = match info.chip_signed {
+            None => "checking",
+            Some(true) => "yes",
+            Some(false) => "NO (the bootloader would refuse this image)",
+        };
+        let _ = writeln!(s, "  eFuse secure version {}", sb.secure_version);
+        let _ = writeln!(s, "  image signed by a chip key: {signed}");
+    }
+    if let Some(warning) = sb.warning() {
+        let _ = writeln!(s, "{warning}");
+    }
     s
 }
 
@@ -209,6 +245,44 @@ struct JsonFirmware<'a> {
     /// `secure_version` of the ESP app descriptor (anti-rollback counter).
     secure_version: u32,
     signature: JsonSignature<'a>,
+    secure_boot: JsonSecureBoot<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct JsonSecureBoot<'a> {
+    /// `SECURE_BOOT_EN`: the chip only boots images signed by one of `keys`.
+    enabled: bool,
+    /// Key digests in the eFuses (digest slots 0..2).
+    keys: Vec<JsonChipKey<'a>>,
+    /// Anti-rollback counter in the eFuses (`SECURE_VERSION`, bits set).
+    efuse_secure_version: u32,
+    /// Enabled, and the public test key is a usable key.
+    test_key: bool,
+    /// Enabled: the running image carries a valid signature by one of
+    /// `keys` (boot self-check); `null` if not enabled or still checking.
+    image_signed_by_chip_key: Option<bool>,
+    dis_download_mode: bool,
+    security_download: bool,
+    jtag: JsonJtag,
+}
+
+#[derive(serde::Serialize)]
+struct JsonChipKey<'a> {
+    slot: u8,
+    /// Key id (SHA-256 of the public key material, lower-case hex).
+    digest: String,
+    revoked: bool,
+    /// `false` if the key block is read-protected (digest unknown).
+    readable: bool,
+    /// Name of the key if the firmware knows it (a trusted key or `test`).
+    name: Option<&'a str>,
+}
+
+#[derive(serde::Serialize)]
+struct JsonJtag {
+    pad_disabled: bool,
+    usb_disabled: bool,
+    soft_disabled: bool,
 }
 
 /// `"pending"`, `"unsigned"`, `"untrusted"`, `"invalid"`, `"mismatch"`, `"error"` or
@@ -264,6 +338,33 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
                     signed_by: info.signature.signers(info.trusted_names),
                 },
                 other => JsonSignature::State(other.name()),
+            },
+            secure_boot: {
+                let sb = info.secure_boot;
+                JsonSecureBoot {
+                    enabled: sb.enabled,
+                    keys: sb
+                        .keys
+                        .iter()
+                        .map(|k| JsonChipKey {
+                            slot: k.slot,
+                            digest: hex(&k.digest),
+                            revoked: k.revoked,
+                            readable: k.readable,
+                            name: sb.key_name(k, info.trusted_keys, info.trusted_names),
+                        })
+                        .collect(),
+                    efuse_secure_version: sb.secure_version,
+                    test_key: sb.test_key_active(),
+                    image_signed_by_chip_key: info.chip_signed.filter(|_| sb.enabled),
+                    dis_download_mode: sb.dis_download_mode,
+                    security_download: sb.enable_security_download,
+                    jtag: JsonJtag {
+                        pad_disabled: sb.dis_pad_jtag,
+                        usb_disabled: sb.dis_usb_jtag,
+                        soft_disabled: sb.soft_dis_jtag,
+                    },
+                }
             },
         },
         board: info.board,
@@ -374,6 +475,9 @@ mod tests {
             secure_version: 0,
             signature: SignatureStatus::Pending,
             trusted_names: &["release", "test"],
+            trusted_keys: &[],
+            secure_boot: &SecureBootState::off(),
+            chip_signed: None,
             uptime_secs: 90061, // 1d 01:01:01
             ip: Ipv4Addr::new(192, 168, 1, 50),
             rssi: Some(-61),
@@ -429,6 +533,9 @@ mod tests {
             secure_version: 0,
             signature: SignatureStatus::Unsigned,
             trusted_names: &[],
+            trusted_keys: &[],
+            secure_boot: &SecureBootState::off(),
+            chip_signed: None,
             uptime_secs: 0,
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
@@ -492,6 +599,9 @@ mod tests {
             secure_version: 0,
             signature: SignatureStatus::Pending,
             trusted_names: &["release", "test"],
+            trusted_keys: &[],
+            secure_boot: &SecureBootState::off(),
+            chip_signed: None,
             uptime_secs: 5,
             ip: Ipv4Addr::new(10, 0, 2, 136),
             rssi: Some(-50),
@@ -548,6 +658,9 @@ mod tests {
             secure_version: 3,
             signature: SignatureStatus::Signed(SignedBy::from_indexes(&[1])),
             trusted_names: &["release", "test"],
+            trusted_keys: &[],
+            secure_boot: &SecureBootState::off(),
+            chip_signed: None,
             uptime_secs: 0,
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
@@ -594,5 +707,106 @@ mod tests {
             info.signature = status;
             assert_eq!(json(&info)["firmware"]["signature"], name);
         }
+    }
+
+    fn extra() -> StatusExtra<'static> {
+        StatusExtra {
+            ssid: None,
+            password_set: false,
+            authorized: false,
+        }
+    }
+
+    fn base_info(secure_boot: &SecureBootState) -> StatusInfo<'_> {
+        StatusInfo {
+            version: "1",
+            commit: "c",
+            build: "b",
+            board: "b",
+            board_id: "b",
+            channel: "dev",
+            dirty: false,
+            build_time: 0,
+            secure_version: 0,
+            signature: SignatureStatus::Unsigned,
+            trusted_names: &["release"],
+            trusted_keys: &[[7; 32]],
+            secure_boot,
+            chip_signed: None,
+            uptime_secs: 0,
+            ip: Ipv4Addr::UNSPECIFIED,
+            rssi: None,
+            free_heap: 0,
+            heap_total: 0,
+            ram_total: 0,
+            image_size: None,
+            slot_size: None,
+            flash_size: 0,
+            tx_rest_ok: None,
+            config: DEFAULT,
+            bus: DriverStats::default(),
+            arbitration: ArbitrationStats::new(),
+            log_port: 1,
+        }
+    }
+
+    #[test]
+    fn secure_boot_status() {
+        use crate::secureboot::{RawEfuse, TEST_KEY_ID};
+        let mut raw = RawEfuse::BLANK;
+        raw.secure_boot_en = true;
+        raw.key_purpose[0] = 9;
+        raw.key_blocks[0] = [7; 32];
+        raw.key_purpose[1] = 10;
+        raw.key_blocks[1] = TEST_KEY_ID;
+        raw.key_revoke[1] = true;
+        raw.secure_version_bits = 0b11;
+        let sb = SecureBootState::from_raw(&raw);
+        let mut info = base_info(&sb);
+        info.chip_signed = Some(true);
+        let text = status_text(&info);
+        assert!(
+            text.contains("secure boot: on (keys: release, test (revoked))\n"),
+            "{text}"
+        );
+        assert!(text.contains("eFuse secure version 2\n"));
+        assert!(text.contains("image signed by a chip key: yes\n"));
+        assert!(!text.contains("WARNING"));
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        let s = &v["firmware"]["secure_boot"];
+        assert_eq!(s["enabled"], true);
+        assert_eq!(s["efuse_secure_version"], 2);
+        assert_eq!(s["keys"][0]["slot"], 0);
+        assert_eq!(s["keys"][0]["digest"], "07".repeat(32));
+        assert_eq!(s["keys"][0]["name"], "release");
+        assert_eq!(s["keys"][0]["revoked"], false);
+        assert_eq!(s["keys"][1]["name"], "test");
+        assert_eq!(s["keys"][1]["revoked"], true);
+        assert_eq!(s["test_key"], false);
+        assert_eq!(s["image_signed_by_chip_key"], true);
+
+        // test key usable: warning
+        raw.key_revoke[1] = false;
+        let sb = SecureBootState::from_raw(&raw);
+        let mut info = base_info(&sb);
+        info.chip_signed = Some(false);
+        let text = status_text(&info);
+        assert!(text.contains("WARNING: Secure Boot is on and the public test key"));
+        assert!(text.contains("NO (the bootloader would refuse"));
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        assert_eq!(v["firmware"]["secure_boot"]["test_key"], true);
+    }
+
+    #[test]
+    fn secure_boot_off_status() {
+        let sb = SecureBootState::off();
+        let info = base_info(&sb);
+        assert!(status_text(&info).contains("secure boot: off\n"));
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        let s = &v["firmware"]["secure_boot"];
+        assert_eq!(s["enabled"], false);
+        assert_eq!(s["keys"], serde_json::json!([]));
+        assert_eq!(s["efuse_secure_version"], 0);
+        assert_eq!(s["image_signed_by_chip_key"], serde_json::Value::Null);
     }
 }

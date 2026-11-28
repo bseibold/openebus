@@ -2,7 +2,8 @@
 # Flashes the firmware over USB as a signed image (the cargo runner of firmware/).
 #
 # usage: tools/flash.sh [<firmware-elf>]     (without an ELF: builds the release firmware)
-#   SIGNING_KEY=<file.pem>  private key to sign with (default firmware/keys/test.pem);
+#   SIGNING_KEY=<file.pem>[,<file.pem>...]  private key(s) to sign with, one
+#                           signature block each (default firmware/keys/test.pem);
 #   CHIP=esp32c3 (default)  chip for the image;
 #   NO_MONITOR=1            do not show the log afterwards;
 #   SAVE_APP=<file>         also keep the signed app image;
@@ -52,9 +53,14 @@ espflash save-image --chip "$chip" --merge --skip-padding \
 head -c $((0x9000)) "$tmp/merged.bin" >"$tmp/boot.bin"
 # the app image, signed
 espflash save-image --chip "$chip" "$elf" "$tmp/app.bin" >/dev/null
-openebus image sign --key "$key" "$tmp/app.bin" >/dev/null
-openebus image verify --trust "$key" "$tmp/app.bin" >&2 \
-  || echo "warning: this firmware does not trust ${key##*/}" >&2
+IFS=, read -ra keys <<<"$key"
+trust=()
+for k in "${keys[@]}"; do
+  openebus image sign --key "$k" "$tmp/app.bin" >/dev/null
+  trust+=(--trust "$k")
+done
+openebus image verify "${trust[@]}" "$tmp/app.bin" >&2 \
+  || echo "warning: this firmware does not trust ${key}" >&2
 [[ -z ${SAVE_APP:-} ]] || cp "$tmp/app.bin" "$SAVE_APP"
 
 # bootloader + partition table | (NVS at 0x9000, kept) | signed app

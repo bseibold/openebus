@@ -48,8 +48,8 @@ pub const BLOCK_SIZE: usize = 128;
 pub const HEADER_LEN: usize = BLOCK_OFFSET + BLOCK_SIZE;
 /// Block magic.
 pub const MAGIC: [u8; 4] = *b"OEFW";
-/// Block format version (1 was the old Ed25519 scheme).
-pub const FORMAT: u16 = 2;
+/// Block format version.
+pub const FORMAT: u16 = 1;
 /// Block flag: built from a dirty work tree.
 pub const FLAG_DIRTY: u16 = 1;
 

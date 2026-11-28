@@ -91,6 +91,28 @@ fn status() {
     );
     print!("signature:  {}\r\n", crate::image::signature_text());
     print!("secure ver: {}\r\n", esp_bootloader_esp_idf::SECURE_VERSION);
+    let sb = crate::secure_boot::state();
+    print!(
+        "secure boot: {}\r\n",
+        sb.summary(
+            &crate::image::TRUSTED_KEYS,
+            &crate::image::TRUSTED_KEY_NAMES
+        )
+    );
+    if sb.enabled {
+        print!("  eFuse secure version {}\r\n", sb.secure_version);
+        print!(
+            "  image signed by a chip key: {}\r\n",
+            match crate::image::chip_signed() {
+                None => "checking",
+                Some(true) => "yes",
+                Some(false) => "NO (the bootloader would refuse this image)",
+            }
+        );
+    }
+    if let Some(warning) = sb.warning() {
+        print!("{warning}\r\n");
+    }
     match (ip, wifi::ssid()) {
         (0, Some(ssid)) => print!("wifi:       {ssid:?}, not connected\r\n"),
         (0, None) => print!("wifi:       no network saved (setup access point)\r\n"),

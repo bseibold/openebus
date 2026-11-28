@@ -1,7 +1,7 @@
 //! Compatibility with `espsecure.py` (Secure Boot V2, RSA-3072-PSS), checked
 //! against files made by esptool, without Python:
 //!
-//! - `synthetic.bin`: a small synthetic ESP app image with a format-2 metadata
+//! - `synthetic.bin`: a small synthetic ESP app image with a format-1 metadata
 //!   block, unsigned;
 //! - `synthetic.espsecure-signed.bin`: the same, signed with `firmware/keys/test.pem`
 //!   by `espsecure.py sign_data --version 2`;

@@ -158,11 +158,25 @@ impl ImageCheck {
 
     /// The verdict, once [`hash_len`](Self::hash_len) bytes were fed.
     pub fn finish(self, trusted_keys: &[[u8; 32]]) -> SignatureStatus {
+        self.finish_with_chip(trusted_keys, &[]).0
+    }
+
+    /// As [`finish`](Self::finish), and whether some valid signature is by
+    /// one of `chip_keys` (the usable Secure Boot digests in the eFuses),
+    /// which need not be trusted by the firmware.
+    pub fn finish_with_chip(
+        self,
+        trusted_keys: &[[u8; 32]],
+        chip_keys: &[[u8; 32]],
+    ) -> (SignatureStatus, bool) {
         if !self.padding_ok {
-            return SignatureStatus::Invalid;
+            return (SignatureStatus::Invalid, false);
         }
-        let report = verify_sector(&self.digest.finalize(), &self.sector, trusted_keys);
-        status_of(&report)
+        let digest = self.digest.finalize();
+        let status = status_of(&verify_sector(&digest, &self.sector, trusted_keys));
+        let chip = !chip_keys.is_empty()
+            && verify_sector(&digest, &self.sector, chip_keys).outcome() == Outcome::Signed;
+        (status, chip)
     }
 }
 
@@ -187,9 +201,14 @@ pub enum Begin {
 /// metadata block (all 128 bytes) with the compiled one, finds the end of
 /// the ESP image and reads the signature sector behind it. `partition_size`
 /// is the size of the app partition: the sector must lie inside.
+///
+/// `chip_keys` are the Secure Boot digests of the chip (empty without Secure
+/// Boot): an image signed only by those is still hashed, so that
+/// [`ImageCheck::finish_with_chip`] can tell.
 pub fn begin<E>(
     compiled: &Block,
     trusted_keys: &[[u8; 32]],
+    chip_keys: &[[u8; 32]],
     partition_size: usize,
     read: &mut impl FnMut(usize, &mut [u8]) -> Result<(), E>,
 ) -> Begin {
@@ -224,9 +243,14 @@ pub fn begin<E>(
     // the digest does not matter: no need to hash the image (a block by a
     // trusted key fails fast against the dummy digest, without RSA, and
     // leads to hashing).
+    let by_chip = !chip_keys.is_empty()
+        && matches!(
+            verify_sector(&[0; 32], &sector, chip_keys).outcome(),
+            Outcome::Signed | Outcome::Invalid
+        );
     match verify_sector(&[0; 32], &sector, trusted_keys).outcome() {
         Outcome::Unsigned => return done(SignatureStatus::Unsigned),
-        Outcome::Untrusted => return done(SignatureStatus::Untrusted),
+        Outcome::Untrusted if !by_chip => return done(SignatureStatus::Untrusted),
         _ => {}
     }
     Begin::Hash(Box::new(ImageCheck {
@@ -245,10 +269,23 @@ pub fn check_image<E>(
     trusted_keys: &[[u8; 32]],
     partition_size: usize,
     chunk: usize,
-    mut read: impl FnMut(usize, &mut [u8]) -> Result<(), E>,
+    read: impl FnMut(usize, &mut [u8]) -> Result<(), E>,
 ) -> SignatureStatus {
-    let mut check = match begin(compiled, trusted_keys, partition_size, &mut read) {
-        Begin::Done(status) => return status,
+    check_image_with_chip(compiled, trusted_keys, &[], partition_size, chunk, read).0
+}
+
+/// As [`check_image`], also telling whether a valid signature is by one of
+/// `chip_keys`.
+pub fn check_image_with_chip<E>(
+    compiled: &Block,
+    trusted_keys: &[[u8; 32]],
+    chip_keys: &[[u8; 32]],
+    partition_size: usize,
+    chunk: usize,
+    mut read: impl FnMut(usize, &mut [u8]) -> Result<(), E>,
+) -> (SignatureStatus, bool) {
+    let mut check = match begin(compiled, trusted_keys, chip_keys, partition_size, &mut read) {
+        Begin::Done(status) => return (status, false),
         Begin::Hash(check) => check,
     };
     let mut buf = alloc::vec![0u8; chunk.max(1)];
@@ -256,11 +293,11 @@ pub fn check_image<E>(
         let at = check.position();
         let n = (check.hash_len() - at).min(buf.len());
         if read(at, &mut buf[..n]).is_err() {
-            return SignatureStatus::Error;
+            return (SignatureStatus::Error, false);
         }
         check.update(&buf[..n]);
     }
-    check.finish(trusted_keys)
+    check.finish_with_chip(trusted_keys, chip_keys)
 }
 
 #[cfg(test)]
@@ -374,6 +411,50 @@ mod tests {
             check_in(&img, &[0], img.len() - 4096),
             SignatureStatus::Unsigned
         );
+    }
+
+    fn check_chip(img: &[u8], trusted: &[usize], chip: &[usize]) -> (SignatureStatus, bool) {
+        let ids = |ks: &[usize]| ks.iter().map(|&k| key_id(k)).collect::<Vec<_>>();
+        let img = in_flash(img, PART.max(img.len()));
+        check_image_with_chip(
+            &block(),
+            &ids(trusted),
+            &ids(chip),
+            PART,
+            100,
+            |off, buf| {
+                buf.copy_from_slice(img.get(off..off + buf.len()).ok_or(())?);
+                Ok::<(), ()>(())
+            },
+        )
+    }
+
+    #[test]
+    fn chip_key_signature() {
+        let img = signed(&[0, 1]);
+        // signed by a chip key that the firmware trusts as well
+        let (status, chip) = check_chip(&img, &[0], &[0]);
+        assert_eq!(signers(status), [0]);
+        assert!(chip);
+        // a chip key the firmware does not trust
+        let (status, chip) = check_chip(&img, &[2], &[1]);
+        assert_eq!(status, SignatureStatus::Untrusted);
+        assert!(chip);
+        // signed by a trusted key, but not by a chip key
+        let (status, chip) = check_chip(&img, &[0], &[2]);
+        assert_eq!(signers(status), [0]);
+        assert!(!chip);
+        // no chip keys (Secure Boot off)
+        assert!(!check_chip(&img, &[0], &[]).1);
+        // unsigned
+        assert_eq!(
+            check_chip(&image(), &[0], &[1]),
+            (SignatureStatus::Unsigned, false)
+        );
+        // damaged image: the chip key's signature does not verify
+        let mut bad = img.clone();
+        bad[1000] ^= 1;
+        assert!(!check_chip(&bad, &[2], &[1]).1);
     }
 
     #[test]

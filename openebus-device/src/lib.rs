@@ -31,6 +31,7 @@ pub mod image;
 pub mod leds;
 pub mod ota;
 pub mod ringlog;
+pub mod secureboot;
 pub mod selfcheck;
 pub mod status;
 pub mod timing;

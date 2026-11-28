@@ -285,7 +285,8 @@ fn build_ui(ui: &std::path::Path) {
 /// `TRUSTED_KEYS` (key ids: SHA-256 of the Secure Boot V2 key material, equal
 /// to `espsecure.py digest_sbv2_public_key`) and `TRUSTED_KEY_NAMES`.
 /// `OPENEBUS_TRUSTED_KEYS` is a comma-separated list of key names in `keys/`
-/// (default: all `*.pub.pem`, sorted). At most three keys, each an RSA-3072
+/// or absolute paths to `<name>.pub.pem` files elsewhere (default: all
+/// `*.pub.pem` in `keys/`, sorted). At most three keys, each an RSA-3072
 /// public key with e = 65537.
 fn trusted_keys() {
     use std::path::{Path, PathBuf};
@@ -328,16 +329,34 @@ fn trusted_keys() {
     }
     let mut keys = String::new();
     let mut name_list = String::new();
-    for (i, name) in names.iter().enumerate() {
-        if name.is_empty() || name.contains(['/', '\\', '.']) {
+    // an entry is a key name in keys/ or a path to a <name>.pub.pem file
+    let entries: Vec<(String, PathBuf)> = names
+        .iter()
+        .map(|entry| {
+            if entry.contains(['/', '\\']) || entry.ends_with(".pem") {
+                let path = PathBuf::from(entry);
+                let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+                let Some(name) = file.strip_suffix(".pub.pem") else {
+                    panic!("trusted key file {entry:?} must be named <name>.pub.pem");
+                };
+                if path.is_relative() {
+                    panic!("trusted key file {entry:?}: give an absolute path");
+                }
+                (name.to_string(), path)
+            } else {
+                (entry.clone(), dir.join(format!("{entry}.pub.pem")))
+            }
+        })
+        .collect();
+    for (i, (name, path)) in entries.iter().enumerate() {
+        if name.is_empty() || name.contains('.') {
             panic!("invalid trusted key name {name:?} in OPENEBUS_TRUSTED_KEYS");
         }
-        if names[..i].contains(name) {
+        if entries[..i].iter().any(|(n, _)| n == name) {
             panic!("trusted key {name:?} listed twice");
         }
-        let path: PathBuf = dir.join(format!("{name}.pub.pem"));
         println!("cargo:rerun-if-changed={}", path.display());
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
             panic!("trusted key {name:?}: cannot read {}: {e}", path.display())
         });
         let key = openebus_image::keys::parse_public_pem(&text).unwrap_or_else(|e| {

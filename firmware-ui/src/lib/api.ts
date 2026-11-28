@@ -20,6 +20,33 @@ export type Signature =
   | "error"
   | { signed_by: string[] };
 
+/** A Secure Boot key digest in the eFuses. */
+export interface ChipKey {
+  slot: number;
+  /** Key id: SHA-256 of the public key, lower-case hex. */
+  digest: string;
+  revoked: boolean;
+  /** `false`: the key block is read-protected, the digest is unknown. */
+  readable: boolean;
+  /** Name, if the firmware knows the key (a trusted key, or `test`). */
+  name: string | null;
+}
+
+/** What the chip's eFuses say about Secure Boot (read only). */
+export interface SecureBoot {
+  enabled: boolean;
+  keys: ChipKey[];
+  /** Anti-rollback counter in the eFuses. */
+  efuse_secure_version: number;
+  /** Enabled and the public test key is a usable chip key. */
+  test_key: boolean;
+  /** Enabled: the running image carries a valid signature by a chip key; `null` if off or still checking. */
+  image_signed_by_chip_key: boolean | null;
+  dis_download_mode: boolean;
+  security_download: boolean;
+  jtag: { pad_disabled: boolean; usb_disabled: boolean; soft_disabled: boolean };
+}
+
 export interface Status {
   firmware: {
     board: string;
@@ -34,6 +61,7 @@ export interface Status {
     secure_version: number;
     /** Boot self-check of the image in flash. */
     signature: Signature;
+    secure_boot: SecureBoot;
   };
   board: string;
   uptime_secs: number;

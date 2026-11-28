@@ -102,7 +102,8 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
     match route {
         Route::File(path) => file(socket, path).await,
         Route::StatusText => {
-            let status = status_text(&status_info(wifi));
+            let secure_boot = crate::secure_boot::state();
+            let status = status_text(&status_info(wifi, &secure_boot));
             let _ = respond(
                 socket,
                 "200 OK",
@@ -113,8 +114,9 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         }
         Route::Status => {
             let ssid = wifi::ssid();
+            let secure_boot = crate::secure_boot::state();
             let json = status_json(
-                &status_info(wifi),
+                &status_info(wifi, &secure_boot),
                 &StatusExtra {
                     ssid: ssid.as_deref(),
                     password_set: auth::password_set(),
@@ -351,7 +353,10 @@ async fn respond(
     socket.write_all(body).await
 }
 
-fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
+fn status_info<'a>(
+    wifi: &WifiManager,
+    secure_boot: &'a openebus_device::secureboot::SecureBootState,
+) -> StatusInfo<'a> {
     let (bus, arbitration) = bus::stats();
     let (image_size, slot_size) = crate::image_and_slot_size();
     let free_heap = esp_alloc::HEAP.free();
@@ -371,6 +376,9 @@ fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
         secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
         signature: crate::image::signature(),
         trusted_names: &crate::image::TRUSTED_KEY_NAMES,
+        trusted_keys: &crate::image::TRUSTED_KEYS,
+        secure_boot,
+        chip_signed: crate::image::chip_signed(),
         uptime_secs: Instant::now().as_secs(),
         ip: wifi.ip(),
         rssi: wifi.rssi(),
@@ -481,9 +489,11 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
     let metadata = crate::image::block()
         .metadata()
         .expect("firmware block is valid");
+    let secure_boot = crate::secure_boot::enforced();
     let running = Running {
         metadata,
         trusted_keys: &crate::image::TRUSTED_KEYS,
+        secure_boot: secure_boot.as_ref(),
         slot_size: crate::inactive_slot_size().unwrap_or(0),
         now_ms: || Instant::now().as_millis(),
     };
