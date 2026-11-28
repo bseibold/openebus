@@ -84,7 +84,11 @@ TLS handshake: well below 1 s each; waiting for WiFi or the setup access
 point does not block). After such a reset the log shows
 `--- boot N, reset reason CoreMwdt0, log kept ---`. A hang therefore costs
 about 30 s of downtime. A new firmware that hangs before it confirms itself
-counts as a failed boot (see [updates.md](updates.md)).
+is rolled back to the previous firmware by the next boot (see
+[Rollback](updates.md#rollback); the bundled bootloader does not do that). A
+new firmware is confirmed only when WiFi and, if the adapter had an eBUS signal
+before the update, the eBUS signal are back; the status page shows the trial
+and a banner after a rollback.
 
 ## WiFi
 

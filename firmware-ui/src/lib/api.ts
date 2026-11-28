@@ -87,6 +87,10 @@ export interface Status {
     /** Boot self-check of the image in flash. */
     signature: Signature;
     secure_boot: SecureBoot;
+    /** A new firmware on trial: rolled back unless healthy in time. */
+    trial: { deadline_s: number; waiting_for: ("wifi" | "ebus")[] } | null;
+    /** The last firmware that was rolled back to the previous one. */
+    last_rollback: { build: string; reason: string } | null;
   };
   board: string;
   uptime_secs: number;

@@ -23,18 +23,8 @@ use openebus_device::ringlog::{Attach, RingLog};
 /// TCP port of the log server.
 pub const PORT: u16 = 3333;
 
-/// Size of the log memory (header included).
-const LOG_MEMORY: usize = 6144;
 /// Longest log line (longer ones are cut).
 const MAX_LINE: usize = 256;
-
-/// The log memory: RTC fast RAM (8 KB on the ESP32-C3), which is neither
-/// cleared nor initialised by software, panic, watchdog or deep-sleep resets
-/// (the `persistent` attribute zeroes it only after a power-on reset). It is
-/// not used by anything else in this firmware. The ring buffer validates its
-/// own header, so garbage (e.g. a reset during a write) is discarded.
-#[esp_hal::ram(unstable(rtc_fast, persistent))]
-static mut LOG_MEMORY_AREA: [u8; LOG_MEMORY] = [0; LOG_MEMORY];
 
 static RING: Mutex<RefCell<Option<RingLog<'static>>>> = Mutex::new(RefCell::new(None));
 /// Signalled whenever a line was added (wakes the TCP server).
@@ -119,7 +109,7 @@ fn push(line: &[u8]) {
     NEW_LINE.signal(());
 }
 
-/// Installs the logger and attaches the log memory, keeping the previous boot's
+/// Installs the logger and attaches the log memory (its entry in `rtcmem`), keeping the previous boot's
 /// lines unless this is a power-on reset (or the memory is invalid). The level
 /// comes from `ESP_LOG` at build time (see `.cargo/esp-config.toml`), default
 /// `info`.
@@ -127,9 +117,9 @@ pub fn init() {
     use esp_hal::rtc_cntl::SocResetReason::{ChipPowerOn, SysBrownOut};
     let reason = esp_hal::system::reset_reason();
     let keep = !matches!(reason, None | Some(ChipPowerOn | SysBrownOut));
-    // SAFETY: called once at startup, before any other task runs; nothing else
-    // refers to the static.
-    let memory: &'static mut [u8] = unsafe { &mut *core::ptr::addr_of_mut!(LOG_MEMORY_AREA) };
+    crate::rtcmem::init();
+    // SAFETY: called once at startup, before any other task runs.
+    let memory = unsafe { crate::rtcmem::log() };
     let (ring, attach) = RingLog::attach(memory, keep);
     let boot = ring.boot();
     critical_section::with(|cs| *RING.borrow_ref_mut(cs) = Some(ring));

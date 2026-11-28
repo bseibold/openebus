@@ -31,6 +31,18 @@ pub fn app_slots(table: &[u8]) -> Vec<Slot> {
     slots.into_iter().map(|(_, slot)| slot).collect()
 }
 
+/// Offset of the `otadata` partition (data, subtype 0) in a raw partition table.
+pub fn otadata_offset(table: &[u8]) -> Option<u32> {
+    table
+        .as_chunks::<ENTRY>()
+        .0
+        .iter()
+        .take(MAX_ENTRIES)
+        .take_while(|e| e[0] == 0xaa && e[1] == 0x50)
+        .find(|e| e[2] == 0x01 && e[3] == 0x00)
+        .map(|e| u32::from_le_bytes([e[4], e[5], e[6], e[7]]))
+}
+
 /// Size in bytes of the app image starting at `offset`, read through
 /// `read(offset, buf)`; `None` if there is no valid image header.
 pub fn image_size<E>(
@@ -96,6 +108,8 @@ mod tests {
             [(0x10000, 0x1f0000), (0x210000, 0x1f0000)]
         );
         assert!(app_slots(&[0xff; 64]).is_empty());
+        assert_eq!(otadata_offset(&table), Some(0x200000));
+        assert_eq!(otadata_offset(&[0xff; 64]), None);
     }
 
     #[test]

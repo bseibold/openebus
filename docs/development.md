@@ -114,6 +114,27 @@ stops reading at the `DONE:`/`ERROR:` line.
   (`OPENEBUS_TRUSTED_KEYS`, default all of `firmware/keys/*.pub.pem`) and the web
   interface.
 
+### RTC memory
+
+What survives a reset lives in 7 KB of RTC fast RAM (`firmware/src/rtcmem.rs`,
+layout in `openebus-device/src/rtcmem.rs`): a header (magic `OERT`, entry
+count, CRC-32 over the header and the entry headers) followed by
+tag-length-value entries, 4-byte aligned:
+
+| Tag | Content | Size |
+|---|---|---|
+| 1 `TAG_LOG` | log ring buffer (`ringlog`) | 6144 |
+| 2 `TAG_ROLLBACK` | state before the last update (`rollback::Record`) | 20 |
+
+At boot (`rtcmem::init`, first thing after the heap) the firmware lays out
+its entries and moves over the content of every entry the previous firmware
+had with the same tag and length, wherever it was. So a new firmware keeps
+the log and the rollback record even when entries were added, dropped,
+reordered or resized; an entry whose length changed starts zeroed. Each entry
+still validates its own content. Never reuse a tag for different content:
+give changed content a new tag (or a new length). The memory is zeroed by a
+power-on reset only.
+
 ### Testing automatic updates with a local server
 
 ```sh
@@ -296,18 +317,33 @@ Only trigger it after the boot was confirmed (uptime > 60 s):
 `CARGO_ARGS="--features test-hang" tools/ota-update.sh <ip>`, then install a
 normal build again.
 
+### Testing the rollback
+
+Test hooks (never in normal builds); install them over WiFi from a normal
+build, the adapter must come back with the normal build by itself:
+
+- `--features test-hang-boot`: hangs 20 s after boot, before the boot is
+  confirmed; the watchdog resets the chip after 30 s, the next boot finds the
+  unconfirmed trial and rolls back (about 1 minute).
+- `--features test-no-health`: WiFi and eBUS count as absent during the trial
+  (and as required), so the firmware is rolled back when the deadline is
+  reached. Set a short deadline with the build environment, e.g.
+  `OPENEBUS_TRIAL_DEADLINE_S=90 CARGO_ARGS="--features test-no-health"
+  tools/ota-update.sh <ip>` (default 300 s; the 60 s confirmation time is
+  fixed, so use more than 60).
+
+Check `GET /api/status` (`firmware.trial`, `firmware.last_rollback`) and the
+log (`nc <ip> 3333`, lines `rollback:`). The unit tests of the decisions
+(power loss at every step, eBUS present or absent before the update) are in
+`openebus-device/src/rollback.rs`.
+
 ## Open points
 
-- [ ] Verify OTA rollback with the bundled bootloader: the new firmware boots
-  as "pending" and confirms itself after 60 s, but whether a broken update is
-  rolled back depends on the bootloader's rollback support. Without it, a
-  firmware that crashes at boot needs USB to recover. Test updates on the
-  bench first. The hardware watchdog (above) turns a hang into a reset, which
-  the bootloader counts as a failed boot if rollback is enabled (any reset
-  while the image is `pending verify`). Whether espflash 4.7.0's bundled
-  ESP-IDF bootloader (`esp32c3-bootloader.bin`) is built with
-  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` could not be determined from the
-  binary (its log strings are stripped); still to test on the bench.
+- [x] OTA rollback: the bundled bootloader does not roll back (a
+  `test-hang-boot` build was reset by the watchdog for ever), so the firmware
+  does it itself, see [updates.md](updates.md#rollback). Open: a crash before
+  the early boot check (in `esp_hal::init` etc.) is not caught; that needs a
+  rollback-capable ESP-IDF bootloader (custom build).
 - [ ] Slave function: answering requests to the adapter's slave address, and
   ACK for master-master telegrams to it.
 - [ ] Python bindings for the host library.

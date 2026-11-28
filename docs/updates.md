@@ -120,9 +120,9 @@ offset of up to 10 % so many adapters do not all ask at once):
    (**no downgrades from a server**, so a server cannot push an older, signed
    image with a known bug). A manual `POST /update` by the user may still
    downgrade.
-4. Activate the new slot and restart. The new firmware confirms itself after
-   it has run for a while (`CONFIRM_BOOT_AFTER`); with a rollback-capable
-   bootloader a firmware that does not get that far is rolled back.
+4. Activate the new slot (as `New`) and restart. The new firmware is on trial
+   and rolls back by itself unless it proves to work, see
+   [Rollback](#rollback).
 
 While the eBUS is busy sending for a client (an active WebSocket session that
 sent in the last minute) an *automatic* install is postponed to the next check
@@ -206,14 +206,80 @@ default), `default_*` the build's. The state is not stored: after a restart
 shows as the new running build; `"installed"` is only visible until the
 restart). `/status` has a one-line `updates:` summary.
 
+## Rollback
+
+The bootloader that espflash bundles does **not** roll back: it boots the
+`otadata` entry with the highest sequence number whatever its state, so a new
+firmware that hangs is reset by the watchdog and started again for ever
+(measured with `test-hang-boot`). The firmware therefore rolls back by itself
+(`firmware/src/rollback.rs`, decisions in `openebus-device/src/rollback.rs`).
+
+The trial state is the `ota_state` of the booted slot's `otadata` entry (flash,
+survives power loss). An update is activated as `New`.
+
+1. Very early in `main` (flash and watchdog ready, before WiFi and anything
+   else that can hang) the firmware reads the state of its slot:
+   - `New`: first boot of an update. It is written back as `PendingVerify`
+     and the trial starts.
+   - `PendingVerify` (or `Invalid`/`Aborted`): this firmware started before
+     and never confirmed itself, i.e. a watchdog reset, panic, power loss or
+     restart during the trial. The other slot becomes the boot partition
+     again (new `otadata` entry, state `Valid`) and the chip restarts. This
+     only happens if the other slot holds a usable image (valid ESP image
+     header and segments within the slot, openebus metadata for this board);
+     otherwise the firmware stays, confirms itself and logs an error: it never
+     bricks the adapter.
+   - `Valid`, `Undefined`, or no entry for the slot (USB flashing erases
+     `otadata`): no trial, the firmware is the boot firmware.
+2. A separate task checks once a second (it runs independently of the WiFi
+   setup, which may block in provisioning mode). The firmware is confirmed
+   (`Valid`) when it has run for 60 s **and** WiFi was connected **and** an
+   eBUS signal was seen, each only if it was there before the update: when
+   the update is activated (`FlashSink::finish`, for `POST /update` and for
+   server updates) the adapter saves its WiFi and eBUS state in a 20-byte
+   record in RTC RAM (entry `TAG_ROLLBACK`, see [RTC memory](development.md#rtc-memory);
+   survives the software restart and watchdog resets, not a power loss). Without a record (power loss, update by an older firmware) only
+   the 60 s count.
+3. Not healthy at the deadline (5 minutes of uptime, build time setting
+   `OPENEBUS_TRIAL_DEADLINE_S`): rollback with the reason (`no WiFi
+   connection`, `no eBUS signal`, both).
+4. The rolled-back build is stored in NVS (`oe_rb_time`, `oe_rb_build`,
+   `oe_rb_reason`). Automatic updates skip a manifest with that build time
+   (log `was rolled back before`, result `up-to-date`); a manual `POST
+   /update` or a USB flash of it is allowed and clears the mark when that
+   build runs again.
+
+`GET /api/status` shows `firmware.trial` (`null` or `{"deadline_s": seconds
+left, "waiting_for": ["wifi", "ebus"]}`) and `firmware.last_rollback` (`null` or
+`{"build", "reason"}`); the web interface shows a banner for both, `/status`
+has `trial:` and `rolled back:` lines.
+
+Limits:
+
+- A crash before the early check (in `esp_hal::init`, the allocator, the
+  flash or NVS setup) is not caught: the chip boot-loops until a USB flash. A
+  rollback-capable ESP-IDF bootloader (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`,
+  custom bootloader build) would also cover that; deferred. With such a
+  bootloader the state machine here must change (the bootloader itself
+  moves `New` to `PendingVerify`).
+- During the trial the adapter refuses what would restart it or replace the
+  firmware to fall back to: `POST /update`, `POST /api/reboot`, the WiFi
+  settings (`POST /api/wifi`, `/api/wifi/forget`) and server installs (`POST
+  /api/updates/install` answers 409; a scheduled install is skipped and
+  happens at the next check). The answer is `409 Conflict` with "the new
+  firmware is still being checked (at most N s more), try again afterwards"
+  (`ERROR:` line for `/update`). A restart for another reason (power loss,
+  crash, watchdog) still counts as a failure.
+- eBUS "was present" is the driver's signal flag at activation time; a bus that
+  was only briefly dead then does not demand a signal.
+- The fallback check does not verify the signature (hashing takes seconds).
+
 ## Before switching it on by default
 
 - Hardware watchdog: done (30 s, resets a hung firmware; see
-  [adapter.md](adapter.md)). It makes a hang before the confirmation a reset,
-  which a rollback-capable bootloader treats as a failed boot.
-- Verify the rollback of the bundled bootloader
-  ([development.md](development.md), open task): an automatic update that
-  boots but never confirms must fall back to the previous firmware.
+  [adapter.md](adapter.md)).
+- Rollback: done in the firmware, see above (host-tested; still to be tried on the bench with
+  `test-hang-boot` and `test-no-health`, [development.md](development.md)).
 - An official server and an official release key.
 
 ## Code

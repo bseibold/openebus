@@ -37,7 +37,7 @@ use openebus_device::secureboot::SecureBootState;
 use openebus_device::status::{StatusExtra, StatusInfo, status_json, status_text};
 use openebus_image::SECTOR_SIZE;
 
-use crate::{auth, board, bus, config, netlog, ui, updates, wifi, ws};
+use crate::{auth, board, bus, config, netlog, rollback, ui, updates, wifi, ws};
 
 /// Number of HTTP workers (each serves one connection at a time; a WebSocket
 /// client occupies one for as long as it is connected).
@@ -179,6 +179,8 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 Err(e) => error(socket, "400 Bad Request", &alloc::format!("{e}")).await,
             }
         }
+        Route::Wifi | Route::WifiForget | Route::Reboot | Route::Update
+            if refuse_during_trial(socket, &route).await => {}
         Route::Wifi => {
             #[derive(serde::Deserialize)]
             struct Body {
@@ -280,6 +282,25 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let _ = respond(socket, "404 Not Found", "text/plain", b"Not Found\n").await;
         }
     }
+}
+
+/// Refuses requests that restart the adapter or replace the previous
+/// firmware while a new firmware is on trial (see `rollback`); `true` if it
+/// answered.
+async fn refuse_during_trial(socket: &mut TcpSocket<'_>, route: &Route<'_>) -> bool {
+    let Some(secs) = rollback::trial_remaining() else {
+        return false;
+    };
+    let message = rollback::trial_refusal(secs);
+    warn!("refused during the firmware trial: {message}");
+    if matches!(route, Route::Update) {
+        // the upload tools read a plain `ERROR:` line
+        let body = alloc::format!("ERROR:{message}\n");
+        let _ = respond(socket, "409 Conflict", "text/plain", body.as_bytes()).await;
+    } else {
+        error(socket, "409 Conflict", &message).await;
+    }
+    true
 }
 
 /// A file of the web interface; paths without a file extension get the
@@ -448,6 +469,7 @@ fn status_info<'a>(
         arbitration,
         log_port: netlog::PORT,
         updates: updates::status(),
+        rollback: crate::rollback::status(),
     }
 }
 
@@ -473,8 +495,10 @@ impl OtaSink for FlashSink {
 
     fn finish(&mut self) -> Result<(), Self::Error> {
         self.clear_stale_sector()?;
-        // booted as `New`: a rollback-capable bootloader falls back unless the
-        // new firmware confirms itself (see `confirm_boot` in main.rs)
+        // what the adapter looks like now, for the trial of the new firmware
+        crate::rollback::record_update(self.ota.booted_partition(), self.slot);
+        // activated as `New`: the new firmware's first boot starts a trial,
+        // it rolls back unless it confirms itself (`rollback.rs`)
         self.ota.finish(true)
     }
 }

@@ -10,6 +10,8 @@
 //! - [`ota`]: firmware update core (upload and download)
 //! - [`updates`]: automatic updates from a server (settings, manifest, schedule)
 //! - [`ringlog`]: ring buffer of log lines (survives restarts)
+//! - [`rollback`]: trial of a new firmware, rollback decisions
+//! - [`rtcmem`]: tagged entries in the memory that survives resets
 //! - [`selfcheck`]: signature check of the running image
 //! - [`config`]: settings storage
 //! - [`status`]: status page and status JSON
@@ -33,6 +35,8 @@ pub mod image;
 pub mod leds;
 pub mod ota;
 pub mod ringlog;
+pub mod rollback;
+pub mod rtcmem;
 pub mod secureboot;
 pub mod selfcheck;
 pub mod status;

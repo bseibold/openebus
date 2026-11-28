@@ -215,7 +215,7 @@
           <input
             type="text"
             bind:value={server}
-            placeholder={up.default_server || "http://updates.example/openebus"}
+            placeholder={up.default_server || "https://updates.example/openebus"}
             maxlength="128"
             spellcheck="false"
             aria-invalid={!serverOk}

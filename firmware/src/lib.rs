@@ -17,6 +17,8 @@ pub mod http;
 pub mod image;
 pub mod leds;
 pub mod netlog;
+pub mod rollback;
+pub mod rtcmem;
 pub mod secure_boot;
 pub mod status_log;
 pub mod ui;

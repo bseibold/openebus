@@ -9,6 +9,7 @@ use core::net::Ipv4Addr;
 use openebus_api::Config;
 
 use crate::driver::DriverStats;
+use crate::rollback::{LastRollback, RollbackStatus, TrialStatus};
 use crate::secureboot::{SecureBootState, hex};
 use crate::selfcheck::SignatureStatus;
 use crate::timing::{ArbitrationStats, T_VMAX_US, T_ZMIN_US};
@@ -63,6 +64,8 @@ pub struct StatusInfo<'a> {
     pub log_port: u16,
     /// Automatic updates: settings and last result.
     pub updates: UpdatesStatus,
+    /// Trial of a new firmware, last rollback.
+    pub rollback: RollbackStatus,
 }
 
 impl StatusInfo<'_> {
@@ -107,6 +110,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          heap:       {heap_used} of {heap_total} bytes used (RAM {ram_kb} KB)\n\
          firmware:   {image} of {slot} (flash {flash_kb} KB)\n\
          updates:    {updates}\n\
+         {rollback}\
          \n\
          address:    {address:02x}\n\
          sending:    {tx}\n\
@@ -151,6 +155,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         slot = kb(info.slot_size),
         flash_kb = info.flash_size / 1024,
         updates = info.updates.summary(),
+        rollback = rollback_lines(&info.rollback),
         address = config.address.0,
         tx = if config.tx_enabled {
             "enabled"
@@ -177,6 +182,27 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         missed = info.arbitration.missed,
         log_port = info.log_port,
     );
+    s
+}
+
+/// Lines under `updates:` while a new firmware is on trial and after a
+/// rollback, each ending in a newline and indented to continue the block.
+fn rollback_lines(r: &RollbackStatus) -> String {
+    let mut s = String::new();
+    if let Some(t) = &r.trial {
+        let _ = write!(
+            s,
+            "trial:      new firmware, rollback in {} s",
+            t.deadline_s
+        );
+        if !t.waiting_for.is_empty() {
+            let _ = write!(s, " unless {} is seen", t.waiting_for.join(" and "));
+        }
+        s.push('\n');
+    }
+    if let Some(l) = &r.last_rollback {
+        let _ = writeln!(s, "rolled back: build {} ({})", l.build, l.reason);
+    }
     s
 }
 
@@ -252,6 +278,10 @@ struct JsonFirmware<'a> {
     secure_version: u32,
     signature: JsonSignature<'a>,
     secure_boot: JsonSecureBoot<'a>,
+    /// A new firmware on trial (rolled back unless healthy in time), or `null`.
+    trial: &'a Option<TrialStatus>,
+    /// The last firmware that was rolled back, or `null`.
+    last_rollback: &'a Option<LastRollback>,
 }
 
 #[derive(serde::Serialize)]
@@ -345,6 +375,8 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
                 },
                 other => JsonSignature::State(other.name()),
             },
+            trial: &info.rollback.trial,
+            last_rollback: &info.rollback.last_rollback,
             secure_boot: {
                 let sb = info.secure_boot;
                 JsonSecureBoot {
@@ -503,6 +535,7 @@ mod tests {
             arbitration,
             log_port: 3333,
             updates: Default::default(),
+            rollback: Default::default(),
         };
         let text = status_text(&info);
         for expected in [
@@ -559,6 +592,7 @@ mod tests {
             arbitration: ArbitrationStats::new(),
             log_port: 1,
             updates: Default::default(),
+            rollback: Default::default(),
         };
         let text = status_text(&info);
         assert!(text.contains("rssi:       -\n"));
@@ -629,6 +663,7 @@ mod tests {
             arbitration: ArbitrationStats::new(),
             log_port: 3333,
             updates: Default::default(),
+            rollback: Default::default(),
         };
         let extra = StatusExtra {
             ssid: Some("home"),
@@ -686,6 +721,7 @@ mod tests {
             arbitration: ArbitrationStats::new(),
             log_port: 1,
             updates: Default::default(),
+            rollback: Default::default(),
         };
         let extra = StatusExtra {
             ssid: None,
@@ -759,7 +795,47 @@ mod tests {
             arbitration: ArbitrationStats::new(),
             log_port: 1,
             updates: Default::default(),
+            rollback: Default::default(),
         }
+    }
+
+    #[test]
+    fn rollback_in_status() {
+        let sb = SecureBootState::from_raw(&crate::secureboot::RawEfuse::BLANK);
+        let mut info = base_info(&sb);
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        assert!(v["firmware"]["trial"].is_null());
+        assert!(v["firmware"]["last_rollback"].is_null());
+        let text = status_text(&info);
+        assert!(
+            !text.contains("trial:") && !text.contains("rolled back"),
+            "{text}"
+        );
+        info.rollback = RollbackStatus {
+            trial: Some(TrialStatus {
+                deadline_s: 240,
+                waiting_for: alloc::vec!["wifi", "ebus"],
+            }),
+            last_rollback: Some(LastRollback {
+                build: "20261128-135114".into(),
+                reason: "no eBUS signal".into(),
+            }),
+        };
+        let text = status_text(&info);
+        assert!(
+            text.contains(
+                "trial:      new firmware, rollback in 240 s unless wifi and ebus is seen\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("rolled back: build 20261128-135114 (no eBUS signal)\n"),
+            "{text}"
+        );
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        assert_eq!(v["firmware"]["trial"]["deadline_s"], 240);
+        assert_eq!(v["firmware"]["trial"]["waiting_for"][1], "ebus");
+        assert_eq!(v["firmware"]["last_rollback"]["reason"], "no eBUS signal");
     }
 
     #[test]

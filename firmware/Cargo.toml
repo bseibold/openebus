@@ -20,6 +20,13 @@ tls = ["dep:embedded-tls", "dep:rand_core"]
 # Test hook, never in normal builds: `POST /api/test/hang` (password) blocks the
 # executor so the hardware watchdog has to reset the chip.
 test-hang = []
+# Rollback test, never in normal builds: hangs 20 s after boot, before the boot
+# is confirmed, so the watchdog resets a not yet confirmed update.
+test-hang-boot = ["test-hang"]
+# Rollback test, never in normal builds: WiFi and the eBUS count as absent
+# during the trial of a new firmware, so it is rolled back at the deadline
+# (shorten it with OPENEBUS_TRIAL_DEADLINE_S=<seconds> at build time).
+test-no-health = []
 
 # Boards: exactly one must be enabled. Each board selects its chip below.
 # To add a board: add a feature here, a module in src/board/, and see README.md.

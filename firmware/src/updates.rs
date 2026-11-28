@@ -224,6 +224,8 @@ pub enum RequestError {
     NoServer,
     /// The task did not answer in time.
     Timeout,
+    /// A new firmware is on trial (seconds it runs at most still).
+    Trial(u64),
 }
 
 impl RequestError {
@@ -232,6 +234,7 @@ impl RequestError {
             Self::Busy => "409 Conflict",
             Self::NoServer => "400 Bad Request",
             Self::Timeout => "504 Gateway Timeout",
+            Self::Trial(_) => "409 Conflict",
         }
     }
 
@@ -240,6 +243,7 @@ impl RequestError {
             Self::Busy => "an update check or download is already running".into(),
             Self::NoServer => SettingsError::NoServer.message().into(),
             Self::Timeout => "the check takes too long, see the status".into(),
+            Self::Trial(secs) => crate::rollback::trial_refusal(*secs),
         }
     }
 }
@@ -288,6 +292,9 @@ pub async fn check_now() -> Result<UpdatesStatus, RequestError> {
 /// `POST /api/updates/install`: installs the offered update (checking first
 /// if none is known); returns at once, the status shows the progress.
 pub fn install_now() -> Result<(), RequestError> {
+    if let Some(secs) = crate::rollback::trial_remaining() {
+        return Err(RequestError::Trial(secs));
+    }
     queue(Command::Install, "checking")
 }
 
@@ -757,6 +764,7 @@ fn running_build(metadata: &openebus_image::Metadata<'_>) -> RunningBuild<'stati
         build_time: metadata.build_time,
         secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
         slot_size: crate::inactive_slot_size().unwrap_or(0),
+        rolled_back: crate::rollback::rolled_back_build(),
     }
 }
 
@@ -820,6 +828,18 @@ async fn run_check<C: Connector>(connector: &mut C, stack: Stack<'static>) -> Op
         }
         Ok((Decision::UpToDate, _)) => {
             info!("updates: up to date");
+            with_state(|s| {
+                s.last_result = Some(LastResult::UpToDate);
+                s.last_error = None;
+                s.available = None;
+            });
+            None
+        }
+        Ok((Decision::RolledBack, manifest)) => {
+            info!(
+                "updates: {} (build {}) was rolled back before, not installing it again",
+                manifest.version, manifest.build_time
+            );
             with_state(|s| {
                 s.last_result = Some(LastResult::UpToDate);
                 s.last_error = None;
@@ -910,6 +930,15 @@ async fn download<C: Connector>(
 
 /// Downloads and activates `manifest`; restarts on success.
 async fn run_install<C: Connector>(connector: &mut C, stack: Stack<'static>, manifest: Manifest) {
+    // the download would overwrite the previous firmware, the rollback target
+    if let Some(secs) = crate::rollback::trial_remaining() {
+        info!(
+            "updates: not installing {} while this firmware is on trial (at most {secs} s more)",
+            manifest.version
+        );
+        with_state(|s| s.busy = None);
+        return;
+    }
     with_state(|s| s.busy = Some("downloading"));
     let result = download(connector, stack, &manifest).await;
     match result {

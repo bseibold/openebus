@@ -18,10 +18,10 @@ use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
-use log::{error, info, warn};
+use log::{error, info};
 use openebus_firmware::{
-    auth, board, bus, config, console, http, leds, netlog, status_log, take_board, updates,
-    watchdog, wifi,
+    auth, board, bus, config, console, http, leds, netlog, rollback, status_log, take_board,
+    updates, watchdog, wifi,
 };
 use static_cell::StaticCell;
 
@@ -31,23 +31,21 @@ extern crate alloc;
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// A new firmware confirms itself after running this long with WiFi up.
-const CONFIRM_BOOT_AFTER: Duration = Duration::from_secs(60);
-
 #[allow(
     clippy::large_stack_frames,
     reason = "it's not unusual to allocate larger buffers etc. in main"
 )]
 #[esp_rtos::main]
+#[cfg_attr(feature = "test-hang-boot", allow(unreachable_code))]
 async fn main(spawner: Spawner) -> ! {
+    // WiFi needs ~50 KB, provisioning (AP + captive portal) another ~35 KB.
+    // First: laying out the RTC memory for the log needs the heap.
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 66320);
+    esp_alloc::heap_allocator!(size: 72 * 1024);
     netlog::init();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-
-    // WiFi needs ~50 KB, provisioning (AP + captive portal) another ~35 KB.
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 66320);
-    esp_alloc::heap_allocator!(size: 72 * 1024);
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
@@ -66,7 +64,7 @@ async fn main(spawner: Spawner) -> ! {
         flash_size / 1024
     );
 
-    // --- settings (NVS is shared with the WiFi setup) ---
+    // --- NVS (shared with the WiFi setup) and the rollback check ---
 
     let nvs = match Nvs::new(peripherals.FLASH) {
         Ok(nvs) => Some(nvs),
@@ -75,6 +73,15 @@ async fn main(spawner: Spawner) -> ! {
             None
         }
     };
+    // A new firmware (first boot after an update) is on trial; one that
+    // started before without confirming itself is rolled back here (does not
+    // return). Before anything that can hang, WiFi first of all.
+    if let Some(required) = rollback::boot(nvs).await {
+        spawner.spawn(rollback::trial(required).expect("spawn trial"));
+    }
+
+    // --- settings ---
+
     config::load(nvs).await;
     auth::load().await;
     wifi::load().await;
@@ -161,9 +168,13 @@ async fn main(spawner: Spawner) -> ! {
     // check the signature of our own image in flash (takes a few seconds)
     spawner.spawn(openebus_firmware::image::self_check().expect("spawn self-check"));
 
-    // --- confirm a freshly updated firmware once it has proven to work ---
-    Timer::after(CONFIRM_BOOT_AFTER).await;
-    confirm_boot();
+    #[cfg(feature = "test-hang-boot")]
+    {
+        Timer::after_secs(20).await;
+        log::warn!("test hook: hanging before the boot is confirmed (rollback test)");
+        Timer::after_millis(200).await;
+        openebus_firmware::watchdog::hang();
+    }
 
     // WiFi state for the LEDs every second, a status line every minute
     let mut seconds = 0u64;
@@ -174,16 +185,5 @@ async fn main(spawner: Spawner) -> ! {
         }
         seconds += 1;
         Timer::after_secs(1).await;
-    }
-}
-
-/// Marks the running firmware as valid, so a rollback-capable bootloader keeps it.
-fn confirm_boot() {
-    match esp_hal_ota::Ota::new(openebus_firmware::flash()) {
-        Ok(mut ota) => match ota.mark_app_valid() {
-            Ok(()) => info!("firmware confirmed as valid"),
-            Err(e) => warn!("could not confirm firmware: {e:?}"),
-        },
-        Err(e) => warn!("could not open OTA data: {e:?}"),
     }
 }

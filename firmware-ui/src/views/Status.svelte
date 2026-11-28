@@ -43,6 +43,22 @@
 </script>
 
 {#if s}
+  {#if s.firmware.last_rollback}
+    <p class="banner" role="alert">
+      {t("status.rolled_back", { build: s.firmware.last_rollback.build, reason: s.firmware.last_rollback.reason })}
+    </p>
+  {/if}
+  {#if s.firmware.trial}
+    <p class="banner" role="status">
+      {t("status.trial", {
+        s: s.firmware.trial.deadline_s,
+        waiting: [
+          ...s.firmware.trial.waiting_for.map((w) => t(w === "wifi" ? "status.trial_wifi" : "status.trial_ebus")),
+          t("status.trial_time"),
+        ].join(", "),
+      })}
+    </p>
+  {/if}
   {#if s.firmware.secure_boot.test_key}
     <p class="banner bad" role="alert">{t("status.sb_test_key")}</p>
   {/if}

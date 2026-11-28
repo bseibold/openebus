@@ -371,6 +371,8 @@ pub struct RunningBuild<'a> {
     pub secure_version: u32,
     /// Size of the slot an update goes into.
     pub slot_size: u32,
+    /// Build time of a firmware that was rolled back: not offered again.
+    pub rolled_back: Option<u64>,
 }
 
 /// Why an offered manifest is refused (a server problem, not "up to date").
@@ -402,6 +404,9 @@ impl Refusal {
 pub enum Decision {
     /// Nothing newer.
     UpToDate,
+    /// The offered build was installed and rolled back before (it did not
+    /// work on this adapter): not installed again automatically.
+    RolledBack,
     /// A newer image is offered.
     Available,
     Refused(Refusal),
@@ -419,6 +424,9 @@ pub fn decide(manifest: &Manifest, running: &RunningBuild<'_>, channel: &str) ->
     }
     if manifest.build_time <= running.build_time {
         return Decision::UpToDate;
+    }
+    if running.rolled_back == Some(manifest.build_time) {
+        return Decision::RolledBack;
     }
     if manifest.secure_version < running.secure_version {
         return Decision::Refused(Refusal::SecureVersion);
@@ -592,6 +600,7 @@ mod tests {
         build_time: 1_000,
         secure_version: 1,
         slot_size: 0x1f0000,
+        rolled_back: None,
     };
 
     fn manifest() -> Manifest {
@@ -914,6 +923,38 @@ mod tests {
             ..manifest()
         };
         assert_eq!(decide(&m2, &RUNNING, "release"), Decision::Available);
+    }
+
+    #[test]
+    fn rolled_back_build_is_not_offered_again() {
+        let m = manifest();
+        let running = RunningBuild {
+            rolled_back: Some(2_000),
+            ..RUNNING
+        };
+        assert_eq!(decide(&m, &running, "release"), Decision::RolledBack);
+        // a different (newer) build is offered
+        let newer = Manifest {
+            build_time: 2_001,
+            ..manifest()
+        };
+        assert_eq!(decide(&newer, &running, "release"), Decision::Available);
+        // the mark of another build does not matter
+        let other = RunningBuild {
+            rolled_back: Some(1_500),
+            ..RUNNING
+        };
+        assert_eq!(decide(&m, &other, "release"), Decision::Available);
+        // older than the running build: up to date, as before
+        let old = RunningBuild {
+            rolled_back: Some(500),
+            ..RUNNING
+        };
+        let m = Manifest {
+            build_time: 500,
+            ..manifest()
+        };
+        assert_eq!(decide(&m, &old, "release"), Decision::UpToDate);
     }
 
     #[test]
