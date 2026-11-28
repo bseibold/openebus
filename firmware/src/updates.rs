@@ -4,10 +4,12 @@
 //! the checks of the downloaded image) is in
 //! `openebus_device::{updates, httpclient, ota}`.
 //!
-//! The client is generic over [`Connector`]: [`Plain`] opens a TCP socket
-//! (`http://`); a TLS connector wrapping the same socket (`https://`) plugs
-//! in there without touching the rest.
+//! The client is generic over [`Connector`]: [`Net`] opens a TCP socket
+//! (`http://`) and, with the `tls` feature, a TLS 1.3 session over it
+//! (`https://`, no certificate verification: the images are signed).
 
+#[cfg(feature = "tls")]
+use alloc::boxed::Box;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -20,10 +22,10 @@ use embassy_net::{IpAddress, Stack};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use embedded_io_async::{ErrorType, Read, Write};
+use embedded_io_async::{Error as IoError, ErrorKind, ErrorType, Read, Write};
 use esp_hal_wifimanager::Key;
 use log::{info, warn};
-use openebus_device::httpclient::{self, HeadError, MAX_HEAD};
+use openebus_device::httpclient::{self, Head, HeadError, MAX_HEAD, MAX_REDIRECTS, Target};
 use openebus_device::ota::{OtaError, OtaParams, OtaSession, SignatureCheck, Source};
 use openebus_device::updates::{
     self as core_updates, Available, Decision, LastResult, MAX_MANIFEST_LEN, Manifest,
@@ -297,6 +299,10 @@ pub fn install_now() -> Result<(), RequestError> {
 pub enum Error {
     /// The server URL is invalid or not supported (https without TLS).
     Url(&'static str),
+    /// The TLS handshake failed (the server must speak TLS 1.3).
+    Tls,
+    /// More than [`MAX_REDIRECTS`] redirects.
+    TooManyRedirects,
     Dns,
     Connect,
     Timeout,
@@ -321,6 +327,8 @@ impl Error {
     fn message(&self) -> String {
         match self {
             Self::Url(m) => (*m).into(),
+            Self::Tls => "TLS handshake failed (the server must support TLS 1.3)".into(),
+            Self::TooManyRedirects => "too many redirects".into(),
             Self::Dns => "server name not found".into(),
             Self::Connect => "could not connect to the server".into(),
             Self::Timeout => "the server did not answer in time".into(),
@@ -337,8 +345,8 @@ impl Error {
     }
 }
 
-/// Opens a connection to a server (the TLS plug-in point): `Stream` is any
-/// byte stream; a TLS connector returns a TLS session over the TCP socket.
+/// Opens a connection to a server: `Stream` is any byte stream (TCP, or TLS
+/// over TCP).
 #[allow(
     async_fn_in_trait,
     reason = "single-core executor: the futures are never required to be Send"
@@ -348,27 +356,51 @@ pub trait Connector {
     where
         Self: 'a;
 
-    /// Connects to `addr:url.port`; `url.host` is the name (for SNI/Host).
+    /// Connects to `addr:target.port`; `target.host` is the name (for SNI).
     async fn connect<'a>(
         &'a mut self,
-        url: &ServerUrl,
+        target: &Target,
         addr: IpAddress,
     ) -> Result<Self::Stream<'a>, Error>;
 }
 
-/// Plain TCP (`http://`). The buffers live on the heap while connected.
-pub struct Plain {
+/// TLS record buffers: a record is up to 16 KB, so the read buffer must
+/// hold one (plus the record header and the AEAD tag); the write buffer only
+/// has to hold what we send (a request, the client handshake messages).
+#[cfg(feature = "tls")]
+const TLS_READ_BUF: usize = 16 * 1024 + 256;
+#[cfg(feature = "tls")]
+const TLS_WRITE_BUF: usize = 2048;
+
+/// Free heap bytes, for the log.
+fn heap_free() -> usize {
+    esp_alloc::HEAP.free()
+}
+
+/// The connector: plain TCP (`http://`) or, with the `tls` feature, TLS 1.3
+/// over TCP (`https://`). All buffers live on the heap, only while a check
+/// or download runs (the TLS ones only while an `https://` connection is
+/// open).
+pub struct Net {
     stack: Stack<'static>,
     rx: Vec<u8>,
     tx: Vec<u8>,
+    #[cfg(feature = "tls")]
+    tls_read: Vec<u8>,
+    #[cfg(feature = "tls")]
+    tls_write: Vec<u8>,
 }
 
-impl Plain {
+impl Net {
     pub fn new(stack: Stack<'static>) -> Self {
         Self {
             stack,
             rx: vec![0; 4096],
             tx: vec![0; 512],
+            #[cfg(feature = "tls")]
+            tls_read: Vec::new(),
+            #[cfg(feature = "tls")]
+            tls_write: Vec::new(),
         }
     }
 }
@@ -402,26 +434,178 @@ impl Drop for PlainStream<'_> {
     }
 }
 
-impl Connector for Plain {
-    type Stream<'a> = PlainStream<'a>;
+/// The error of a [`NetStream`].
+#[derive(Debug)]
+pub struct NetError(ErrorKind);
+
+impl core::fmt::Display for NetError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{:?}", self.0)
+    }
+}
+
+impl core::error::Error for NetError {}
+
+impl IoError for NetError {
+    fn kind(&self) -> ErrorKind {
+        self.0
+    }
+}
+
+/// A connection of the [`Net`] connector.
+pub enum NetStream<'a> {
+    Plain(PlainStream<'a>),
+    #[cfg(feature = "tls")]
+    Tls(Box<embedded_tls::TlsConnection<'a, PlainStream<'a>, embedded_tls::Aes128GcmSha256>>),
+}
+
+impl ErrorType for NetStream<'_> {
+    type Error = NetError;
+}
+
+impl Read for NetStream<'_> {
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, NetError> {
+        match self {
+            Self::Plain(s) => s.read(buf).await.map_err(|e| NetError(e.kind())),
+            #[cfg(feature = "tls")]
+            Self::Tls(s) => s.read(buf).await.map_err(|e| NetError(e.kind())),
+        }
+    }
+}
+
+impl Write for NetStream<'_> {
+    async fn write(&mut self, buf: &[u8]) -> Result<usize, NetError> {
+        match self {
+            Self::Plain(s) => s.write(buf).await.map_err(|e| NetError(e.kind())),
+            #[cfg(feature = "tls")]
+            Self::Tls(s) => s.write(buf).await.map_err(|e| NetError(e.kind())),
+        }
+    }
+
+    async fn flush(&mut self) -> Result<(), NetError> {
+        match self {
+            Self::Plain(s) => s.flush().await.map_err(|e| NetError(e.kind())),
+            #[cfg(feature = "tls")]
+            Self::Tls(s) => s.flush().await.map_err(|e| NetError(e.kind())),
+        }
+    }
+}
+
+/// The hardware RNG as `rand_core` RNG for TLS (the key exchange and the
+/// client random). With WiFi running it is a true random number generator.
+#[cfg(feature = "tls")]
+struct HwRng(esp_hal::rng::Rng);
+
+#[cfg(feature = "tls")]
+impl rand_core::RngCore for HwRng {
+    fn next_u32(&mut self) -> u32 {
+        self.0.random()
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        (u64::from(self.0.random()) << 32) | u64::from(self.0.random())
+    }
+
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        for chunk in dest.chunks_mut(4) {
+            chunk.copy_from_slice(&self.0.random().to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+#[cfg(feature = "tls")]
+impl rand_core::CryptoRng for HwRng {}
+
+impl Connector for Net {
+    type Stream<'a> = NetStream<'a>;
 
     async fn connect<'a>(
         &'a mut self,
-        url: &ServerUrl,
+        target: &Target,
         addr: IpAddress,
-    ) -> Result<PlainStream<'a>, Error> {
-        if url.https {
+    ) -> Result<NetStream<'a>, Error> {
+        #[cfg(not(feature = "tls"))]
+        if target.https {
             return Err(Error::Url(
-                "https:// is not supported in this firmware yet, use http://",
+                "https:// is not supported by this firmware build (without TLS), use http://",
             ));
         }
-        let mut socket = TcpSocket::new(self.stack, &mut self.rx, &mut self.tx);
+        #[cfg(feature = "tls")]
+        {
+            // the TLS buffers only while a TLS connection is open
+            if target.https {
+                self.tls_read = vec![0; TLS_READ_BUF];
+                self.tls_write = vec![0; TLS_WRITE_BUF];
+            } else {
+                self.tls_read = Vec::new();
+                self.tls_write = Vec::new();
+            }
+        }
+        #[cfg(feature = "tls")]
+        let Self {
+            stack,
+            rx,
+            tx,
+            tls_read,
+            tls_write,
+        } = self;
+        #[cfg(not(feature = "tls"))]
+        let Self { stack, rx, tx } = self;
+        let mut socket = TcpSocket::new(*stack, rx, tx);
         socket.set_timeout(Some(IO_TIMEOUT));
-        with_timeout(CONNECT_TIMEOUT, socket.connect((addr, url.port)))
+        with_timeout(CONNECT_TIMEOUT, socket.connect((addr, target.port)))
             .await
             .map_err(|_| Error::Timeout)?
             .map_err(|_| Error::Connect)?;
-        Ok(PlainStream(socket))
+        let socket = PlainStream(socket);
+        #[cfg(feature = "tls")]
+        if target.https {
+            use embedded_tls::{
+                Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext, UnsecureProvider,
+            };
+            info!(
+                "updates: TCP connected, TLS handshake with {} (heap free {} bytes)",
+                target.host,
+                heap_free()
+            );
+            let started = Instant::now();
+            // RSA signature schemes: embedded-tls offers only ECDSA/Ed25519 by
+            // default, and servers with an RSA certificate (Fastly: raw./
+            // release-assets.githubusercontent.com) then abort the handshake
+            // (seen as InvalidRecord). The signature is not verified anyway.
+            let mut config = TlsConfig::new().enable_rsa_signatures();
+            // SNI carries a name, never an address
+            if target.host.parse::<core::net::Ipv4Addr>().is_err() {
+                config = config.with_server_name(&target.host);
+            }
+            let mut tls = Box::new(TlsConnection::<_, Aes128GcmSha256>::new(
+                socket, tls_read, tls_write,
+            ));
+            // no certificate verification (UnsecureProvider): the image
+            // signature is what authenticates the update
+            let provider =
+                UnsecureProvider::new::<Aes128GcmSha256>(HwRng(esp_hal::rng::Rng::new()));
+            match with_timeout(IO_TIMEOUT, tls.open(TlsContext::new(&config, provider))).await {
+                Err(_) => return Err(Error::Timeout),
+                Ok(Err(e)) => {
+                    warn!("updates: TLS handshake failed: {e:?}");
+                    return Err(Error::Tls);
+                }
+                Ok(Ok(())) => {}
+            }
+            info!(
+                "updates: TLS handshake took {} ms (heap free {} bytes)",
+                started.elapsed().as_millis(),
+                heap_free()
+            );
+            return Ok(NetStream::Tls(tls));
+        }
+        Ok(NetStream::Plain(socket))
     }
 }
 
@@ -475,57 +659,93 @@ impl<S: Read + Write> Response<S> {
     }
 }
 
-/// `GET path` on the server: connects, sends the request, reads the head.
-/// Anything but a 200 with a `Content-Length` is an error.
-async fn get<'c, C: Connector>(
-    connector: &'c mut C,
+/// `GET target` on the server, following up to [`MAX_REDIRECTS`] redirects
+/// (http and https both; the signature protects the image), and runs `f` on
+/// the response (a 200 with a `Content-Length`; anything else is an error).
+/// `f` runs inside because the response borrows the connector.
+async fn get<C: Connector, T>(
+    connector: &mut C,
     stack: Stack<'static>,
-    url: &ServerUrl,
-    path: &str,
-) -> Result<Response<C::Stream<'c>>, Error> {
-    let addr = resolve(stack, &url.host).await?;
-    let mut io = connector.connect(url, addr).await?;
-    let request = httpclient::get_request(&url.host_header(), path, USER_AGENT);
-    let sent = with_timeout(IO_TIMEOUT, async {
-        io.write_all(request.as_bytes()).await?;
-        io.flush().await
-    })
-    .await;
-    match sent {
-        Err(_) => return Err(Error::Timeout),
-        Ok(Err(_)) => return Err(Error::Io),
-        Ok(Ok(())) => {}
-    }
-    let mut buf = vec![0u8; MAX_HEAD];
-    let mut end = 0;
-    let head = loop {
-        if end == buf.len() {
-            return Err(Error::HeadTooLarge);
-        }
-        match with_timeout(IO_TIMEOUT, io.read(&mut buf[end..])).await {
+    mut target: Target,
+    f: impl AsyncFnOnce(&mut Response<C::Stream<'_>>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    for hop in 0..=MAX_REDIRECTS {
+        let addr = resolve(stack, &target.host).await?;
+        let mut io = connector.connect(&target, addr).await?;
+        let request = httpclient::get_request(&target.host_header(), &target.path, USER_AGENT);
+        let sent = with_timeout(IO_TIMEOUT, async {
+            io.write_all(request.as_bytes()).await?;
+            io.flush().await
+        })
+        .await;
+        match sent {
             Err(_) => return Err(Error::Timeout),
-            Ok(Err(_) | Ok(0)) => return Err(Error::Io),
-            Ok(Ok(n)) => end += n,
+            Ok(Err(_)) => return Err(Error::Io),
+            Ok(Ok(())) => {}
         }
-        match httpclient::parse_response_head(&buf[..end]) {
-            Ok(Some(head)) => break head,
-            Ok(None) => {}
-            Err(e) => return Err(Error::Head(e)),
+        let mut buf = vec![0u8; MAX_HEAD];
+        let mut end = 0;
+        let head = loop {
+            if end == buf.len() {
+                return Err(Error::HeadTooLarge);
+            }
+            match with_timeout(IO_TIMEOUT, io.read(&mut buf[end..])).await {
+                Err(_) => return Err(Error::Timeout),
+                Ok(Err(_) | Ok(0)) => return Err(Error::Io),
+                Ok(Ok(n)) => end += n,
+            }
+            match httpclient::parse_response_head(&buf[..end]) {
+                Ok(Some(head)) => break head,
+                Ok(None) => {}
+                Err(e) => return Err(Error::Head(e)),
+            }
+        };
+        let head = match head {
+            Head::Ok(head) => head,
+            Head::Redirect { status, location } => {
+                drop(io);
+                if hop == MAX_REDIRECTS {
+                    return Err(Error::TooManyRedirects);
+                }
+                let next = target
+                    .follow(&location)
+                    .ok_or(Error::Head(HeadError::Redirect(status)))?;
+                info!(
+                    "updates: HTTP {status}, redirected to {}://{}{}",
+                    if next.https { "https" } else { "http" },
+                    next.host_header(),
+                    next.path.split('?').next().unwrap_or("")
+                );
+                target = next;
+                continue;
+            }
+        };
+        if let Some(date) = head.date {
+            with_state(|s| s.anchor = Some((date, uptime())));
         }
-    };
-    if let Some(date) = head.date {
-        with_state(|s| s.anchor = Some((date, uptime())));
+        // body bytes beyond the announced length are ignored
+        let end = end.min(head.head_len + head.content_length as usize);
+        let mut response = Response {
+            io,
+            buf,
+            pos: head.head_len,
+            end,
+            remaining: head.content_length,
+            head,
+        };
+        return f(&mut response).await;
     }
-    // body bytes beyond the announced length are ignored
-    let end = end.min(head.head_len + head.content_length as usize);
-    Ok(Response {
-        io,
-        buf,
-        pos: head.head_len,
-        end,
-        remaining: head.content_length,
-        head,
-    })
+    Err(Error::TooManyRedirects)
+}
+
+/// The request target of `path` on the configured server.
+fn target_of(url: &ServerUrl, path: String) -> Target {
+    Target {
+        https: url.https,
+        host: url.host.clone(),
+        port: url.port,
+        path,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -555,16 +775,18 @@ async fn check<C: Connector>(
         .map_err(|_| Error::Url("the update server URL is invalid"))?;
     let path = url.manifest_path(board::ID, &channel);
     info!("updates: checking {}{}", url.host_header(), path);
-    let mut response = get(connector, stack, &url, &path).await?;
-    if response.head.content_length > MAX_MANIFEST_LEN as u64 {
-        return Err(Error::BodySize);
-    }
-    let mut body = vec![0u8; response.head.content_length as usize];
-    let mut len = 0;
-    while len < body.len() {
-        len += response.read(&mut body[len..]).await?;
-    }
-    drop(response);
+    let body = get(connector, stack, target_of(&url, path), async |response| {
+        if response.head.content_length > MAX_MANIFEST_LEN as u64 {
+            return Err(Error::BodySize);
+        }
+        let mut body = vec![0u8; response.head.content_length as usize];
+        let mut len = 0;
+        while len < body.len() {
+            len += response.read(&mut body[len..]).await?;
+        }
+        Ok(body)
+    })
+    .await?;
     let manifest = Manifest::parse(&body).map_err(|e| Error::Manifest(e.message()))?;
     let metadata = crate::image::block()
         .metadata()
@@ -656,26 +878,33 @@ async fn download<C: Connector>(
     // the image must be what the manifest announces, and the checks of the
     // session refuse everything else before the first byte is written
     let mut session = OtaSession::new(params, source, &running, &mut sink).map_err(Error::Image)?;
-    let mut response = get(connector, stack, &url, &path).await?;
-    if response.head.content_length != u64::from(manifest.size) {
-        return Err(Error::BodySize);
-    }
-    let mut chunk = vec![0u8; 4096];
-    let mut last_log = 0;
-    loop {
-        let n = response.read(&mut chunk).await?;
-        if n == 0 {
-            break;
+    get(connector, stack, target_of(&url, path), async |response| {
+        if response.head.content_length != u64::from(manifest.size) {
+            return Err(Error::BodySize);
         }
-        let done = session.feed(&chunk[..n]).map_err(Error::Image)?;
-        if done - last_log >= 128 * 1024 {
-            last_log = done;
-            info!("updates: {} of {} bytes", done, manifest.size);
+        let mut chunk = vec![0u8; 4096];
+        let mut last_log = 0;
+        loop {
+            let n = response.read(&mut chunk).await?;
+            if n == 0 {
+                break;
+            }
+            let done = session.feed(&chunk[..n]).map_err(Error::Image)?;
+            if done - last_log >= 128 * 1024 {
+                last_log = done;
+                info!(
+                    "updates: {} of {} bytes (heap free {} bytes)",
+                    done,
+                    manifest.size,
+                    heap_free()
+                );
+            }
+            // the eBUS driver and the web server keep running between chunks
+            Timer::after_millis(1).await;
         }
-        // the eBUS driver and the web server keep running between chunks
-        Timer::after_millis(1).await;
-    }
-    drop(response);
+        Ok(())
+    })
+    .await?;
     session.finish().map_err(Error::Image)
 }
 
@@ -715,8 +944,12 @@ pub async fn run(stack: Stack<'static>) {
         let wait = next.saturating_sub(uptime()).clamp(1, 30);
         match select(REQUEST.wait(), Timer::after_secs(wait)).await {
             Either::First(command) => {
-                let mut connector = Plain::new(stack);
-                command_run(command, &mut connector, stack).await;
+                {
+                    info!("updates: heap free {} bytes before", heap_free());
+                    let mut connector = Net::new(stack);
+                    command_run(command, &mut connector, stack).await;
+                }
+                info!("updates: heap free {} bytes after", heap_free());
                 FINISHED.signal(());
             }
             Either::Second(()) => {
@@ -757,7 +990,7 @@ async fn scheduled(stack: Stack<'static>) {
     if !auto || !try_begin("checking") {
         return;
     }
-    let mut connector = Plain::new(stack);
+    let mut connector = Net::new(stack);
     let Some(manifest) = run_check(&mut connector, stack).await else {
         return;
     };

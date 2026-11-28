@@ -13,6 +13,7 @@
 //! - `GET /api/updates`, `POST /api/updates`  settings of the automatic updates
 //! - `POST /api/updates/check`, `POST /api/updates/install`
 //! - `POST /update?size=<bytes>&crc=<zlib crc32>[&signature=skip]`  firmware upload (OTA)
+//! - `POST /api/test/hang`     only with the feature `test-hang`: hangs the executor (watchdog test)
 //! - `GET /ws`                  WebSocket API (see `openebus-api`)
 //!
 //! Changes need the password (HTTP Basic, any user name) once one is set.
@@ -89,6 +90,25 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             break request;
         }
     };
+
+    #[cfg(feature = "test-hang")]
+    if request.method == "POST" && request.path == "/api/test/hang" {
+        if !auth::check_header(request.authorization).await {
+            let _ = respond(
+                socket,
+                "401 Unauthorized",
+                JSON,
+                br#"{"error":"login required"}"#,
+            )
+            .await;
+            return;
+        }
+        info!("test hook: blocking the executor, the watchdog must reset the chip");
+        let _ = respond_json(socket, "200 OK", r#"{"ok":true,"hang":true}"#).await;
+        let _ = socket.flush().await;
+        Timer::after_millis(200).await;
+        crate::watchdog::hang();
+    }
 
     let route = http::route(&request);
     if route.needs_password() && !auth::check_header(request.authorization).await {

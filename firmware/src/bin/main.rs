@@ -20,7 +20,8 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal_wifimanager::{Nvs, WifiManager, WmSettings};
 use log::{error, info, warn};
 use openebus_firmware::{
-    auth, board, bus, config, console, http, leds, netlog, status_log, take_board, updates, wifi,
+    auth, board, bus, config, console, http, leds, netlog, status_log, take_board, updates,
+    watchdog, wifi,
 };
 use static_cell::StaticCell;
 
@@ -50,6 +51,10 @@ async fn main(spawner: Spawner) -> ! {
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    // hardware watchdog (esp-hal disabled it in init): armed before anything
+    // that can block, fed by a task from the start, also during WiFi setup
+    let wdt = watchdog::start(timg0.wdt);
+    spawner.spawn(watchdog::run(wdt).expect("spawn watchdog"));
 
     let board = take_board!(peripherals);
     let flash_size = openebus_firmware::init_flash();

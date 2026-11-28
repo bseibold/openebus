@@ -73,6 +73,19 @@ starts with `--- boot N, reset reason X, log kept ---`; a power-on reset
 clears the buffer. When the buffer is full, the oldest lines are dropped.
 Debug-level bus telegrams fill it quickly.
 
+## Watchdog
+
+A hardware watchdog (main system watchdog of timer group 0) resets the whole
+chip if the firmware stops running: a task that blocks or loops without
+yielding, a deadlock, or a panic (the panic handler halts). A low-priority
+task feeds it every 5 s; the timeout is 30 s, far above the longest
+legitimate blocking operation (flash sector erase and write, RSA check,
+TLS handshake: well below 1 s each; waiting for WiFi or the setup access
+point does not block). After such a reset the log shows
+`--- boot N, reset reason CoreMwdt0, log kept ---`. A hang therefore costs
+about 30 s of downtime. A new firmware that hangs before it confirms itself
+counts as a failed boot (see [updates.md](updates.md)).
+
 ## WiFi
 
 - Without a saved network, or if it cannot be reached at boot, the adapter

@@ -125,6 +125,28 @@ curl -u :pw -X POST http://<adapter>/api/updates/check        # "available"
 curl -u :pw -X POST http://<adapter>/api/updates/install      # downloads, restarts
 ```
 
+For `https://` use a self-signed certificate (it is not checked) and a TLS 1.3
+server, e.g. Python's `ssl` module:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost
+python3 - <<'PY'
+import http.server, ssl, functools
+srv = http.server.ThreadingHTTPServer(("0.0.0.0", 8443),
+    functools.partial(http.server.SimpleHTTPRequestHandler, directory="/tmp/updsrv"))
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain("cert.pem", "key.pem")
+ctx.minimum_version = ssl.TLSVersion.TLSv1_3   # TLSv1_2 as maximum: must be refused
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+srv.serve_forever()
+PY
+curl -u :pw -X POST http://<adapter>/api/updates -d '{"server":"https://<host-ip>:8443"}'
+```
+
+A `do_GET` that answers `302` with a `Location` to another port or scheme
+tests the redirects.
+
 The channel defaults to the build's `OPENEBUS_CHANNEL` (`dev`), so publish a
 `dev` build or set `{"channel": ...}`. To see the automatic path within
 minutes build the running firmware with
@@ -254,13 +276,38 @@ are untested sketches; see [hardware/README.md](../hardware/README.md).
   and fail towards not sending.
 - **Commits:** small, with a message that says what changed and why.
 
+## Watchdog
+
+`firmware/src/watchdog.rs`: MWDT0 (esp-hal disables all watchdogs in `init`),
+armed right after `esp_rtos::start` with a 30 s timeout, action reset of the
+whole system, fed every 5 s by the `watchdog::run` task, which starts before
+the WiFi setup (waiting there is `await`ing). Longest blocking operations
+found: flash writes erase per 4 KB sector inside `FlashStorage::write` (a
+chunk takes tens to a few hundred ms, `esp-hal-ota` does not erase the slot in
+`begin`), RSA verify ~145 ms, TLS handshake ~150 ms; the boot self-check hashes
+in chunks with `await`s. The feed is unconditional (no per-task heartbeat:
+WiFi down, provisioning and a silent bus are normal states). A panic spins in
+esp-backtrace's halt loop, so the watchdog resets after 30 s.
+
+Test hook: build with `--features test-hang` (never in normal builds) and
+`POST /api/test/hang` (password) blocks the executor. Measured on the bench:
+the adapter answered again 28 s later, log `reset reason CoreMwdt0, log kept`.
+Only trigger it after the boot was confirmed (uptime > 60 s):
+`CARGO_ARGS="--features test-hang" tools/ota-update.sh <ip>`, then install a
+normal build again.
+
 ## Open points
 
 - [ ] Verify OTA rollback with the bundled bootloader: the new firmware boots
   as "pending" and confirms itself after 60 s, but whether a broken update is
   rolled back depends on the bootloader's rollback support. Without it, a
   firmware that crashes at boot needs USB to recover. Test updates on the
-  bench first.
+  bench first. The hardware watchdog (above) turns a hang into a reset, which
+  the bootloader counts as a failed boot if rollback is enabled (any reset
+  while the image is `pending verify`). Whether espflash 4.7.0's bundled
+  ESP-IDF bootloader (`esp32c3-bootloader.bin`) is built with
+  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` could not be determined from the
+  binary (its log strings are stripped); still to test on the bench.
 - [ ] Slave function: answering requests to the adapter's slave address, and
   ACK for master-master telegrams to it.
 - [ ] Python bindings for the host library.

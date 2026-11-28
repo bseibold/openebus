@@ -1,8 +1,8 @@
 # Automatic updates from a server
 
-Status: **implemented (HTTP)**. `http://` servers work; `https://` URLs are
-accepted in the settings but the connection is refused with a clear error
-until the TLS transport is added (phase 2, see [HTTP and HTTPS](#http-and-https)).
+Status: **implemented (HTTP and HTTPS)**. `http://` and `https://` servers
+work (HTTPS needs the firmware's `tls` feature, on by default; without it an
+`https://` server gives a clear error). Redirects are followed.
 The adapter can fetch signed firmware images from an update server by itself.
 This is off by default; the user can switch it on, pick a release channel,
 and optionally use their own server.
@@ -132,10 +132,14 @@ sent in the last minute) an *automatic* install is postponed to the next check
 
 The client is a minimal HTTP/1.1 `GET` (`Connection: close`) over a TCP
 socket with DNS (IPv4). It needs `200` and a `Content-Length`; **chunked
-transfer encoding, compressed bodies and redirects are refused with a clear
-error** (static file servers send `Content-Length`; redirects, which GitHub
-release downloads use, come with the TLS phase). Timeouts: 15 s to connect,
-20 s without data. The manifest may not exceed 2 KB. The download must be
+transfer encoding and compressed bodies are refused with a clear error**
+(static file servers send `Content-Length`). **Redirects** (301, 302, 303,
+307, 308 with a `Location`: absolute, `//host/...`, absolute path or relative)
+are followed up to 3 times, also between `http://` and `https://` and to
+another host or port (GitHub release downloads redirect to another host); the
+signature protects the image whatever route it took. The response head may be
+up to 6 KB. Timeouts: 15 s to connect, 20 s without data. The manifest may not
+exceed 2 KB. The download must be
 exactly `size` bytes; a `Date` header sets the clock for `last_check`.
 
 ### HTTP and HTTPS
@@ -159,16 +163,22 @@ clock). The web server stays plain HTTP (see [adapter.md](adapter.md));
 TLS there would cost about 40 KB RAM per connection and needs a certificate
 browsers trust.
 
-Phase 1 (done) has no TLS. The client is written against a `Connector`
-trait (`firmware/src/updates.rs`) that turns host and address into any
-`embedded-io-async` `Read + Write` stream; the plain TCP connector is one
-implementation, the TLS connector will wrap the same socket. Everything above
-the connector (HTTP, the update session) is shared.
+The client is written against a `Connector` trait
+(`firmware/src/updates.rs`) that turns a target (scheme, host, port) and an
+address into an `embedded-io-async` `Read + Write` stream; the `Net`
+connector returns plain TCP or, for `https://`, TLS over the same socket.
+Everything above the connector (HTTP, redirects, the update session) is shared.
 
-TLS is a build feature (`tls`, on by default if it fits): embedded-tls (TLS
-1.3, client only, about 60–100 KB flash, about 20–35 KB RAM while a download
-runs, dominated by the 16 KB record buffer). TLS 1.3 only, by
-decision: servers without it need `http://` or a mirror.
+TLS is the firmware feature `tls` (default on): embedded-tls 0.19 (TLS 1.3
+only, client only, AES-128-GCM-SHA256, P-256, no allocator), by decision TLS
+1.3 only: a server without it gives "TLS handshake failed (the server must
+support TLS 1.3)" and needs `http://` or a mirror. The certificate chain is
+not verified (`UnsecureProvider`), but the server name is sent (SNI; not for
+an IP address as host). Random numbers come from the hardware RNG (a true RNG
+while WiFi runs). The TLS buffers (16 KB + 256 B record read buffer, 2 KB write
+buffer) are allocated when an `https://` connection opens and freed with the
+connection; nothing is held between checks. Build without it with
+`cargo build --release --no-default-features --features board-ebus-v5`.
 
 ## Status
 
@@ -198,6 +208,9 @@ restart). `/status` has a one-line `updates:` summary.
 
 ## Before switching it on by default
 
+- Hardware watchdog: done (30 s, resets a hung firmware; see
+  [adapter.md](adapter.md)). It makes a hang before the confirmation a reset,
+  which a rollback-capable bootloader treats as a failed boot.
 - Verify the rollback of the bundled bootloader
   ([development.md](development.md), open task): an automatic update that
   boots but never confirms must fall back to the previous firmware.
@@ -215,5 +228,16 @@ restart). `/status` has a one-line `updates:` summary.
 | `firmware-ui` | update page: auto on/off, channel, server, interval, check now, install |
 | `openebus-cli` | `image publish` |
 
-Measured: +60 KB image size (937984 to 999424 bytes signed), about 30 KB/s
-download on the XIAO test device, RSA verification 145 ms.
+Measured: +60 KB image size for HTTP (937984 to 999424 bytes signed), about
+30 KB/s download on the XIAO test device, RSA verification 145 ms.
+
+HTTPS and redirects (XIAO test device): the signed image grows from 999424 to
+1097728 bytes (+96 KB, the slot is 2031616 bytes); without `tls` the
+redirect code alone costs about 8 KB. The TLS 1.3 handshake takes about 145 ms
+(P-256 in software) and about 24 KB of heap; free heap is about 88 KB idle,
+about 65 KB after the handshake, and 47 to 52 KB during an HTTPS download
+(about 72 KB during a plain HTTP download). Download speed over TLS is about
+45 KB/s. Checked against a local TLS 1.3 server with a self-signed
+certificate, redirects https to http and http to https, and github.com
+(handshake and HTTP 404); a TLS 1.2-only server is refused with the message
+above.

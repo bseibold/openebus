@@ -46,7 +46,7 @@
 
 <header class="top">
   <div class="inner">
-    <span class="brand">open<strong>ebus</strong></span>
+    <span class="brand">openebus-<strong>adapter</strong></span>
     <nav aria-label={t("nav.main")}>
       <ul>
         {#each ROUTES as r (r)}

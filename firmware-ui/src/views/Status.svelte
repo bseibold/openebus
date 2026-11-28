@@ -6,34 +6,39 @@
 
   const s = $derived(device.status);
 
-  /** Text and badge class for the boot self-check of the firmware image. */
+  /** Badge (short), note (longer, wraps) and badge class for the boot self-check. */
   const signature = $derived.by(() => {
     const sig = s?.firmware.signature;
-    if (sig === undefined) return { text: "", cls: "" };
+    if (sig === undefined) return { badge: "", note: "", cls: "" };
     if (typeof sig === "object") {
       const only = sig.signed_by.length === 1 && sig.signed_by[0] === "test";
       return only
-        ? { text: t("status.signed_test"), cls: "warn" }
-        : { text: t("status.signed_by", { keys: sig.signed_by.join(", ") }), cls: "ok" };
+        ? { badge: t("status.sig_test"), note: t("status.sig_test_note"), cls: "warn" }
+        : { badge: t("status.sig_signed"), note: t("status.sig_signed_by", { keys: sig.signed_by.join(", ") }), cls: "ok" };
     }
     const cls = { pending: "", unsigned: "warn", untrusted: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[sig];
-    return { text: t(`status.sig_${sig}`), cls };
+    const notes: Record<string, string> = {
+      untrusted: t("status.sig_untrusted_note"),
+      invalid: t("status.sig_invalid_note"),
+      mismatch: t("status.sig_mismatch_note"),
+      error: t("status.sig_error_note"),
+    };
+    return { badge: t(`status.sig_${sig}`), note: notes[sig] ?? "", cls };
   });
 
-  /** `off`, or `on (keys: release, test)`; revoked keys are marked. */
+  /** `off` / `on` badge; burned keys (revoked ones marked) as the note. */
   const secureBoot = $derived.by(() => {
     const sb = s?.firmware.secure_boot;
-    if (!sb) return { text: "", cls: "" };
+    if (!sb) return { badge: "", note: "", cls: "" };
     const keys = sb.keys
       .map((k) => {
         const name = !k.readable ? t("status.sb_unreadable") : (k.name ?? k.digest.slice(0, 12));
         return k.revoked ? t("status.sb_revoked", { key: name }) : name;
       })
       .join(", ");
-    if (!sb.enabled) {
-      return { text: keys ? t("status.sb_off_keys", { keys }) : t("status.sb_off"), cls: "" };
-    }
-    return { text: keys ? t("status.sb_on", { keys }) : t("status.sb_on_nokeys"), cls: sb.test_key ? "bad" : "ok" };
+    const note = keys ? t("status.sb_keys", { keys }) : sb.enabled ? t("status.sb_no_keys") : "";
+    if (!sb.enabled) return { badge: t("status.sb_off"), note, cls: "" };
+    return { badge: t("status.sb_on"), note, cls: sb.test_key ? "bad" : "ok" };
   });
 </script>
 
@@ -53,11 +58,17 @@
         <dt>{t("status.channel")}</dt>
         <dd>{s.firmware.channel}</dd>
         <dt>{t("status.signature")}</dt>
-        <dd><span class="badge {signature.cls}">{signature.text}</span></dd>
+        <dd>
+          <span class="badge {signature.cls}">{signature.badge}</span>
+          {#if signature.note}<span class="badge-note">{signature.note}</span>{/if}
+        </dd>
         <dt>{t("status.secure_version")}</dt>
         <dd class="num">{s.firmware.secure_version}</dd>
         <dt>{t("status.secure_boot")}</dt>
-        <dd><span class="badge {secureBoot.cls}">{secureBoot.text}</span></dd>
+        <dd>
+          <span class="badge {secureBoot.cls}">{secureBoot.badge}</span>
+          {#if secureBoot.note}<span class="badge-note">{secureBoot.note}</span>{/if}
+        </dd>
         {#if s.firmware.secure_boot.enabled}
           <dt>{t("status.sb_efuse_version")}</dt>
           <dd class="num">{s.firmware.secure_boot.efuse_secure_version}</dd>
@@ -69,6 +80,7 @@
               <span class="badge ok">{t("status.sb_image_yes")}</span>
             {:else}
               <span class="badge bad">{t("status.sb_image_no")}</span>
+              <span class="badge-note">{t("status.sb_image_no_note")}</span>
             {/if}
           </dd>
         {/if}
