@@ -1,9 +1,10 @@
 //! The compiled form of the definitions, and decoding with it.
 //!
-//! Everything here works without `std`: strings and lists are [`Cow`]s, so a
-//! [`Library`] is either built at run time from TOML files (`std` feature,
-//! owned) or generated at build time as a `static` (borrowed, in flash; see
-//! the `codegen` feature). Decoding borrows from the library and allocates
+//! Everything here works without `std`: strings and lists are [`Str`]s and
+//! [`List`]s (borrowed or owned, like a `Cow`), so a [`Library`] is either
+//! built at run time from TOML files (`std` feature, owned) or generated at
+//! build time as a `static` (borrowed, in flash; see the `codegen`
+//! feature). Decoding borrows from the library and allocates
 //! only the list of readings and text values.
 //!
 //! Device files are compiled per device *type* ([`Scope::Type`],
@@ -19,33 +20,33 @@ use ebus_protocol::symbols::BROADCAST;
 
 use crate::{DataType, Frame, Value};
 
-/// A string of the library.
-pub type Str = Cow<'static, str>;
-/// A list of the library.
-pub type List<T> = Cow<'static, [T]>;
+pub use crate::compact::{List, Str};
 
-/// Separates a language code from its text in a [`Text`].
-pub const LANGUAGE_SEPARATOR: char = '\u{1f}';
+/// The languages of a [`Text`], in the order of its slots.
+pub const LANGUAGES: &[&str] = &["en", "de"];
 /// Separates the languages of a [`Text`].
 pub const TEXT_SEPARATOR: char = '\u{1e}';
 
-/// A text in several languages, English first, in one string (compact in
-/// flash): `en␟Outside temperature␞de␟Außentemperatur` (␟ =
-/// [`LANGUAGE_SEPARATOR`], ␞ = [`TEXT_SEPARATOR`]).
+/// A text in several languages in one string (compact in flash): the texts
+/// in the order of [`LANGUAGES`], separated by [`TEXT_SEPARATOR`] (␞):
+/// `Outside temperature␞Außentemperatur`. A missing language is an empty
+/// slot; trailing empty slots may be omitted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text(pub Str);
 
 impl Text {
-    /// (language, text) pairs, English first.
+    /// (language, text) pairs of the languages given, English first.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0
-            .split(TEXT_SEPARATOR)
-            .filter_map(|part| part.split_once(LANGUAGE_SEPARATOR))
+        LANGUAGES
+            .iter()
+            .copied()
+            .zip(self.0.split(TEXT_SEPARATOR))
+            .filter(|(_, t)| !t.is_empty())
     }
 
-    /// The English text.
+    /// The English text (empty if none).
     pub fn en(&self) -> &str {
-        self.iter().next().map_or("", |(_, t)| t)
+        self.0.split(TEXT_SEPARATOR).next().unwrap_or("")
     }
 
     /// The text in `language`, if given.
@@ -100,11 +101,15 @@ pub struct Field {
     pub id: u16,
     pub name: Str,
     pub kind: DataType,
-    /// Offset in the data bytes of `part`.
+    /// Offset in the data bytes of `part`; in a register set (entries and
+    /// default), from where the value starts ([`RegisterSet::base`]).
     pub at: u16,
+    /// Request or response; in a register set always `Response` and not
+    /// used: the set's [`RegisterSet::part`] applies, so the read and the
+    /// write command of a register share their fields (and field ids).
     pub part: Part,
-    /// Scale of numeric values; 1.0: none.
-    pub factor: f64,
+    /// Scale of numeric values.
+    pub factor: Factor,
     pub unit: Option<Str>,
     /// Bit of type `bit`.
     pub bit: u8,
@@ -126,14 +131,21 @@ pub struct FieldValue<'a> {
 }
 
 impl Field {
-    /// Reads the value from `frame`; `None` if the bytes are missing or
-    /// hold a replacement value.
+    /// Reads the value of a message field from `frame`; `None` if the bytes
+    /// are missing or hold a replacement value.
     pub fn read(&self, frame: &Frame<'_>) -> Option<FieldValue<'_>> {
-        let bytes = match self.part {
+        self.read_in(frame, self.part, 0)
+    }
+
+    /// Reads the value from `part` of `frame`, `at` counted from `base`
+    /// (the fields of a register set: [`RegisterSet::part`],
+    /// [`RegisterSet::base`]).
+    pub fn read_in(&self, frame: &Frame<'_>, part: Part, base: usize) -> Option<FieldValue<'_>> {
+        let bytes = match part {
             Part::Request => frame.data,
             Part::Response => frame.response?,
         };
-        let at = usize::from(self.at);
+        let at = base + usize::from(self.at);
         let bytes = bytes.get(at..at + self.kind.size(usize::from(self.len)))?;
         if let (Some(invalid), Some(raw)) = (self.invalid, self.kind.raw(bytes))
             && raw == invalid
@@ -150,11 +162,72 @@ impl Field {
             Value::Text(_) => None,
         };
         let value = match value {
-            Value::Number(n) if self.factor != 1.0 => Value::Number(round(n * self.factor)),
+            Value::Number(n) if self.factor != Factor::ONE => {
+                Value::Number(round(self.factor.apply(n)))
+            }
             value => value,
         };
         Some(FieldValue { value, label })
     }
+}
+
+/// The scale of a numeric value as an exact fraction: `0.1` is 1/10, and
+/// the value is divided by 10 (no binary approximation of 0.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Factor {
+    pub num: i32,
+    pub den: u32,
+}
+
+impl Factor {
+    pub const ONE: Factor = Factor { num: 1, den: 1 };
+
+    /// `x` scaled.
+    pub fn apply(self, x: f64) -> f64 {
+        x * f64::from(self.num) / f64::from(self.den)
+    }
+
+    pub fn to_f64(self) -> f64 {
+        f64::from(self.num) / f64::from(self.den)
+    }
+
+    /// The simplest fraction within 10⁻⁹ (relative) of `x`, e.g. 1/255 for
+    /// 0.003921568627; `None` if there is none with a 32-bit numerator and
+    /// denominator.
+    pub fn from_f64(x: f64) -> Option<Factor> {
+        if !x.is_finite() {
+            return None;
+        }
+        let tolerance = x.abs() * 1e-9;
+        // continued fraction convergents h/k of |x|
+        let (mut h0, mut h1, mut k0, mut k1) = (0.0_f64, 1.0_f64, 1.0_f64, 0.0_f64);
+        let mut rest = x.abs();
+        for _ in 0..64 {
+            let a = floor(rest);
+            let (h, k) = (a * h1 + h0, a * k1 + k0);
+            if h > f64::from(i32::MAX) || k > f64::from(u32::MAX) {
+                return None;
+            }
+            (h0, h1, k0, k1) = (h1, h, k1, k);
+            if (h / k - x.abs()).abs() <= tolerance {
+                let num = h as i32;
+                return Some(Factor {
+                    num: if x < 0.0 { -num } else { num },
+                    den: k as u32,
+                });
+            }
+            rest = 1.0 / (rest - a);
+            if !rest.is_finite() {
+                return None;
+            }
+        }
+        None
+    }
+}
+
+/// `x.floor()` for x ≥ 0 (also without `std`).
+fn floor(x: f64) -> f64 {
+    if x >= 9.0e15 { x } else { x as u64 as f64 }
 }
 
 /// Removes floating point noise from scaling (e.g. 23 × 0.1).
@@ -239,11 +312,19 @@ pub enum Scope {
 /// The fields of one register key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegisterEntry {
-    pub scope: Scope,
     pub key: u16,
-    pub device: Option<Str>,
     /// Several fields read e.g. single bits of the value.
     pub fields: List<Field>,
+}
+
+/// The register entries of one scope and device name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntryGroup {
+    pub scope: Scope,
+    /// Device name the values belong to (instead of the address's).
+    pub device: Option<Str>,
+    /// Sorted by key.
+    pub entries: List<RegisterEntry>,
 }
 
 /// A family of telegrams that differ only in a key after a fixed prefix.
@@ -260,8 +341,8 @@ pub struct RegisterSet {
     pub unknown: Option<Str>,
     /// The field of keys without entry.
     pub default: Field,
-    /// Sorted by (scope, key).
-    pub entries: List<RegisterEntry>,
+    /// Sorted by (scope, device).
+    pub groups: List<EntryGroup>,
 }
 
 impl RegisterSet {
@@ -304,11 +385,18 @@ impl RegisterSet {
         }
     }
 
-    fn entry(&self, scope: Scope, key: u16) -> Option<&RegisterEntry> {
-        self.entries
-            .binary_search_by(|e| (e.scope, e.key).cmp(&(scope, key)))
-            .ok()
-            .map(|i| &self.entries[i])
+    /// The entry of `key` in the groups of `scope`, with its group.
+    fn entry(&self, scope: Scope, key: u16) -> Option<(&EntryGroup, &RegisterEntry)> {
+        let start = self.groups.partition_point(|g| g.scope < scope);
+        self.groups[start..]
+            .iter()
+            .take_while(|g| g.scope == scope)
+            .find_map(|g| {
+                g.entries
+                    .binary_search_by_key(&key, |e| e.key)
+                    .ok()
+                    .map(|i| (g, &g.entries[i]))
+            })
     }
 }
 
@@ -371,10 +459,7 @@ impl<'a> ReadingRef<'a> {
     /// The value's name.
     pub fn name(&self) -> Cow<'a, str> {
         match self.unknown {
-            None => Cow::Borrowed(match &self.field.name {
-                Cow::Borrowed(s) => s,
-                Cow::Owned(s) => s.as_str(),
-            }),
+            None => Cow::Borrowed(self.field.name.as_str()),
             Some((pattern, key)) => Cow::Owned(unknown_name(pattern, key)),
         }
     }
@@ -426,8 +511,8 @@ impl Library {
         devices: &'d [Device],
         frame: &Frame<'_>,
     ) -> Option<DecodedRef<'l, 'd>> {
-        let read = |field: &'l Field, unknown| {
-            field.read(frame).map(|v| ReadingRef {
+        let read_in = |field: &'l Field, unknown, part, base| {
+            field.read_in(frame, part, base).map(|v| ReadingRef {
                 field,
                 unknown,
                 value: v.value,
@@ -441,13 +526,19 @@ impl Library {
                     Some(d) => DeviceName::Named(d),
                     None => Self::default_device(devices, frame),
                 },
-                readings: m.fields.iter().filter_map(|f| read(f, None)).collect(),
+                readings: m
+                    .fields
+                    .iter()
+                    .filter_map(|f| read_in(f, None, f.part, 0))
+                    .collect(),
             });
         }
         for set in self.registers.iter() {
             let Some(key) = set.key(frame) else {
                 continue;
             };
+            let (part, base) = (set.part, set.base());
+            let read = |f, unknown| read_in(f, unknown, part, base);
             let address = if frame.dst == BROADCAST {
                 frame.src
             } else {
@@ -458,9 +549,9 @@ impl Library {
                 .or_else(|| type_of(devices, address).and_then(|t| set.entry(Scope::Type(t), key)))
                 .or_else(|| set.entry(Scope::Any, key));
             let (readings, device) = match (entry, &set.unknown) {
-                (Some(entry), _) => (
+                (Some((group, entry)), _) => (
                     entry.fields.iter().filter_map(|f| read(f, None)).collect(),
-                    entry.device.as_deref(),
+                    group.device.as_deref(),
                 ),
                 (None, Some(pattern)) => (
                     read(&set.default, Some((&**pattern, key)))
@@ -488,7 +579,12 @@ impl Library {
             .iter()
             .flat_map(|m| m.fields.iter())
             .chain(self.registers.iter().flat_map(|r| {
-                core::iter::once(&r.default).chain(r.entries.iter().flat_map(|e| e.fields.iter()))
+                core::iter::once(&r.default).chain(
+                    r.groups
+                        .iter()
+                        .flat_map(|g| g.entries.iter())
+                        .flat_map(|e| e.fields.iter()),
+                )
             }))
     }
 }

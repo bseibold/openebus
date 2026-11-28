@@ -6,7 +6,6 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use alloc::borrow::Cow;
 use serde::Deserialize;
 
 use crate::table::{self, Device, KeyType, Library, Part, Scope, Text as TableText};
@@ -132,7 +131,10 @@ impl Text {
     fn into_texts(self) -> Result<Texts, String> {
         match self {
             Text::Plain(s) => Ok(Texts::from([(DEFAULT_LANGUAGE.to_string(), s)])),
-            Text::Languages(t) if t.contains_key(DEFAULT_LANGUAGE) => Ok(t),
+            Text::Languages(t) if t.contains_key(DEFAULT_LANGUAGE) => {
+                check_languages(&t)?;
+                Ok(t)
+            }
             Text::Languages(t) => Err(format!(
                 "text {t:?} lacks the default language {DEFAULT_LANGUAGE}"
             )),
@@ -298,28 +300,36 @@ struct RegisterDef {
 
 // ---------------------------------------------------------------- compiling
 
-/// The table form of `t` (English first); refuses the separator characters.
+/// The table form of `t`; refuses unknown languages and the separator
+/// character.
 fn texts_to_table(t: &Texts) -> Result<TableText, String> {
-    let separators = [table::LANGUAGE_SEPARATOR, table::TEXT_SEPARATOR];
-    let mut out = String::new();
-    let en = t.get_key_value(DEFAULT_LANGUAGE);
-    for (lang, text) in en
-        .into_iter()
-        .chain(t.iter().filter(|(l, _)| *l != DEFAULT_LANGUAGE))
-    {
-        if lang.contains(separators) || text.contains(separators) {
-            return Err(format!(
-                "text {text:?}: control characters 1e/1f are not allowed"
-            ));
-        }
-        if !out.is_empty() {
-            out.push(table::TEXT_SEPARATOR);
-        }
-        out.push_str(lang);
-        out.push(table::LANGUAGE_SEPARATOR);
-        out.push_str(text);
+    check_languages(t)?;
+    let mut slots: Vec<&str> = table::LANGUAGES
+        .iter()
+        .map(|l| t.get(*l).map_or("", String::as_str))
+        .collect();
+    while slots.last() == Some(&"") {
+        slots.pop();
     }
-    Ok(TableText(Cow::Owned(out)))
+    if let Some(text) = slots.iter().find(|s| s.contains(table::TEXT_SEPARATOR)) {
+        return Err(format!(
+            "text {text:?}: control character 1e is not allowed"
+        ));
+    }
+    Ok(TableText(Into::into(
+        slots.join(&table::TEXT_SEPARATOR.to_string()),
+    )))
+}
+
+/// Refuses languages the table cannot hold.
+fn check_languages(t: &Texts) -> Result<(), String> {
+    match t.keys().find(|l| !table::LANGUAGES.contains(&l.as_str())) {
+        Some(l) => Err(format!(
+            "unknown language {l:?} (supported: {})",
+            table::LANGUAGES.join(", ")
+        )),
+        None => Ok(()),
+    }
 }
 
 fn table_to_texts(t: &TableText) -> Texts {
@@ -383,19 +393,24 @@ fn new_field(
         None => None,
     };
     let category = opts.category.map(|c| categories[&c]);
+    let factor = match opts.factor {
+        None => table::Factor::ONE,
+        Some(x) => table::Factor::from_f64(x)
+            .ok_or_else(|| format!("{name}: factor {x} is not a fraction of 32-bit integers"))?,
+    };
     Ok(table::Field {
         id: 0,
-        name: Cow::Owned(name),
+        name: Into::into(name),
         kind,
         at,
         part,
-        factor: opts.factor.unwrap_or(1.0),
-        unit: opts.unit.map(Cow::Owned),
+        factor,
+        unit: opts.unit.map(Into::into),
         bit,
         len,
         invalid: opts.invalid,
         category,
-        labels: Cow::Owned(labels),
+        labels: Into::into(labels),
         text,
     })
 }
@@ -580,9 +595,9 @@ impl Definitions {
                 .map(|d| (d.title.clone(), d.description.clone()))
                 .unwrap_or_default();
             types.push(table::DeviceType {
-                name: Cow::Owned(kind.clone()),
-                title: Cow::Owned(title),
-                description: Cow::Owned(description),
+                name: Into::into(kind.clone()),
+                title: Into::into(title),
+                description: Into::into(description),
             });
             sources.push(Source {
                 file,
@@ -603,7 +618,7 @@ impl Definitions {
             .into_iter()
             .map(|(address, name, kind)| Device {
                 address,
-                name: Cow::Owned(name),
+                name: Into::into(name),
                 device_type: kind
                     .and_then(|k| type_names.iter().position(|n| *n == k))
                     .map(|i| i as u16),
@@ -667,7 +682,7 @@ impl Definitions {
             .iter()
             .map(|c| {
                 Ok(table::Category {
-                    name: Cow::Owned(c.name.clone()),
+                    name: Into::into(c.name.clone()),
                     title: texts_to_table(&c.titles)
                         .map_err(|e| format!("category {}: {e}", c.name))?,
                     collapsed: c.collapsed,
@@ -682,7 +697,7 @@ impl Definitions {
                             DEFAULT_LANGUAGE.to_string(),
                             name.clone(),
                         )]))?,
-                        name: Cow::Owned(name),
+                        name: Into::into(name),
                         collapsed: false,
                     });
                 }
@@ -721,16 +736,16 @@ impl Definitions {
                     None => None,
                 };
                 messages.push(table::Message {
-                    prefix: Cow::Owned(parse_pattern(&m.data).map_err(ctx)?),
-                    name: Cow::Owned(m.name),
+                    prefix: Into::into(parse_pattern(&m.data).map_err(ctx)?),
+                    name: Into::into(m.name),
                     src: m.src,
                     dst: m.dst,
                     pb: m.pb,
                     sb: m.sb,
                     len,
-                    device: m.device.map(Cow::Owned),
+                    device: m.device.map(Into::into),
                     device_type: source.device_type,
-                    fields: Cow::Owned(fields),
+                    fields: Into::into(fields),
                 });
             }
 
@@ -793,10 +808,10 @@ impl Definitions {
                         Some(i) => i,
                         None => {
                             let set = table::RegisterSet {
-                                name: Cow::Owned(r.name.clone()),
+                                name: Into::into(r.name.clone()),
                                 pb: cmd.pb,
                                 sb: cmd.sb,
-                                prefix: Cow::Owned(prefix),
+                                prefix: Into::into(prefix),
                                 key: r.key,
                                 part: cmd.part,
                                 unknown: None,
@@ -809,7 +824,7 @@ impl Definitions {
                                     &index,
                                 )
                                 .map_err(ctx)?,
-                                entries: Cow::Owned(Vec::new()),
+                                groups: Into::into(Vec::new()),
                             };
                             registers.push(SetBuilder {
                                 set,
@@ -818,32 +833,27 @@ impl Definitions {
                             registers.len() - 1
                         }
                     };
+                    // the fields are relative to the set's part and base
+                    // (`Field::read_in`), so all commands of the
+                    // register share them
                     let builder = &mut registers[i];
-                    let base = u16::try_from(builder.set.base()).unwrap_or(u16::MAX);
-                    let place = |mut field: table::Field| {
-                        field.part = cmd.part;
-                        field.at += base;
-                        field
-                    };
                     if builder.set.unknown.is_none() && r.unknown.is_some() {
-                        builder.set.unknown = r.unknown.clone().map(Cow::Owned);
-                        builder.set.default = place(
-                            new_field(
-                                "value".into(),
-                                r.value.kind,
-                                r.value.at,
-                                Part::Response,
-                                FieldOpts {
-                                    category: unknown_category.clone(),
-                                    ..r.value.opts()
-                                },
-                                &index,
-                            )
-                            .map_err(ctx)?,
-                        );
+                        builder.set.unknown = r.unknown.clone().map(Into::into);
+                        builder.set.default = new_field(
+                            "value".into(),
+                            r.value.kind,
+                            r.value.at,
+                            Part::Response,
+                            FieldOpts {
+                                category: unknown_category.clone(),
+                                ..r.value.opts()
+                            },
+                            &index,
+                        )
+                        .map_err(ctx)?;
                     }
                     for (e, field, scope) in &defs {
-                        let field = place(field.clone());
+                        let field = field.clone();
                         let entry = builder.entries.entry((*scope, e.key)).or_default();
                         if entry.1.iter().any(|f| f.name == field.name)
                             || (!entry.1.is_empty() && entry.0 != e.device)
@@ -859,26 +869,39 @@ impl Definitions {
 
         let registers = registers
             .into_iter()
-            .map(|b| table::RegisterSet {
-                entries: Cow::Owned(
-                    b.entries
-                        .into_iter()
-                        .map(|((scope, key), (device, fields))| table::RegisterEntry {
-                            scope,
+            .map(|b| {
+                let mut groups: BTreeMap<(Scope, Option<String>), Vec<table::RegisterEntry>> =
+                    BTreeMap::new();
+                // sorted by (scope, key): the entries of a group by key
+                for ((scope, key), (device, fields)) in b.entries {
+                    groups
+                        .entry((scope, device))
+                        .or_default()
+                        .push(table::RegisterEntry {
                             key,
-                            device: device.map(Cow::Owned),
-                            fields: Cow::Owned(fields),
-                        })
-                        .collect(),
-                ),
-                ..b.set
+                            fields: Into::into(fields),
+                        });
+                }
+                table::RegisterSet {
+                    groups: Into::into(
+                        groups
+                            .into_iter()
+                            .map(|((scope, device), entries)| table::EntryGroup {
+                                scope,
+                                device: device.map(Into::into),
+                                entries: Into::into(entries),
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                    ..b.set
+                }
             })
-            .collect();
+            .collect::<Vec<_>>();
         let mut library = Library {
-            types: Cow::Owned(types),
-            categories: Cow::Owned(table_categories),
-            messages: Cow::Owned(messages),
-            registers: Cow::Owned(registers),
+            types: Into::into(types),
+            categories: Into::into(table_categories),
+            messages: Into::into(messages),
+            registers: Into::into(registers),
         };
         number_fields(&mut library)?;
         Ok(Self {
@@ -988,9 +1011,11 @@ fn number_fields(library: &mut Library) -> Result<(), String> {
     }
     for r in library.registers.to_mut() {
         number(&mut r.default);
-        for e in r.entries.to_mut() {
-            for f in e.fields.to_mut() {
-                number(f);
+        for g in r.groups.to_mut() {
+            for e in g.entries.to_mut() {
+                for f in e.fields.to_mut() {
+                    number(f);
+                }
             }
         }
     }

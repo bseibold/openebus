@@ -1,6 +1,5 @@
 extern crate std;
 
-use alloc::borrow::Cow;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 use std::path::Path;
@@ -39,19 +38,34 @@ fn contents() {
     ids.dedup();
     assert_eq!(ids, (0..ids.len() as u16).collect::<Vec<_>>());
     assert!(ids.len() < all);
-    // within a device type, every field has its own id
-    for t in 0..LIBRARY.types.len() as u16 {
-        let mut ids: Vec<u16> = LIBRARY
-            .registers
-            .iter()
-            .flat_map(|r| r.entries.iter())
-            .filter(|e| e.scope == ebus_decode::table::Scope::Type(t))
-            .flat_map(|e| e.fields.iter().map(|f| f.id))
-            .collect();
-        let n = ids.len();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), n, "type {}", LIBRARY.types[usize::from(t)].name);
+    // within a device type and command, every field has its own id
+    for set in LIBRARY.registers.iter() {
+        for t in 0..LIBRARY.types.len() as u16 {
+            let mut ids: Vec<u16> = set
+                .groups
+                .iter()
+                .filter(|g| g.scope == ebus_decode::table::Scope::Type(t))
+                .flat_map(|g| g.entries.iter())
+                .flat_map(|e| e.fields.iter().map(|f| f.id))
+                .collect();
+            let n = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), n, "type {}", LIBRARY.types[usize::from(t)].name);
+        }
+    }
+}
+
+/// The read (50 22) and the write (50 23) command of the Wolf registers
+/// share one entry list in flash, so a register has one field (one id)
+/// whichever command carries it.
+#[test]
+fn register_commands_share_entries() {
+    let read = LIBRARY.registers.iter().find(|r| r.sb == 0x22).unwrap();
+    let write = LIBRARY.registers.iter().find(|r| r.sb == 0x23).unwrap();
+    assert_eq!(read.groups.as_ptr(), write.groups.as_ptr());
+    for (r, w) in read.groups.iter().zip(write.groups.iter()) {
+        assert_eq!(r.entries.as_ptr(), w.entries.as_ptr());
     }
 }
 
@@ -72,7 +86,7 @@ fn decodes_with_bound_type() {
     let cha = LIBRARY.type_index("wolf/cha").unwrap();
     let devices = [Device {
         address: 0x08,
-        name: Cow::Borrowed("heatpump"),
+        name: "heatpump".into(),
         device_type: Some(cha),
     }];
     // 50 22, register 12 (outside_temp), value 0x0053 = 8.3 °C
@@ -85,6 +99,13 @@ fn decodes_with_bound_type() {
     assert_eq!(d.readings.len(), 1);
     assert_eq!(d.readings[0].name(), "outside_temp");
     assert_eq!(d.readings[0].value, Value::Number(8.3));
+    // the write of the same register (50 23 <crc> <register> <value>):
+    // the same field, so the same value in the store
+    let write = [0x10, 0x08, 0x50, 0x23, 0x05, 0xcc, 0x0c, 0x00, 0x54, 0x00];
+    let w = LIBRARY.decode(&devices, &frame(&write, None)).unwrap();
+    assert_eq!(w.readings.len(), 1);
+    assert_eq!(w.readings[0].field.id, d.readings[0].field.id);
+    assert_eq!(w.readings[0].value, Value::Number(8.4));
     // unbound: no entry, and no unknown pattern on the adapter
     assert!(
         LIBRARY

@@ -9,26 +9,31 @@
 //! ```
 //!
 //! The device files of a library share many fields and label lists (device
-//! variants): each distinct field list and label list is emitted once as a
-//! `static` of its own and referenced wherever it occurs. Identical strings
-//! are merged by the compiler. Only borrowed [`Cow`]s are used.
+//! variants): each distinct field list, label list and register entry list
+//! (the commands of a register set) is emitted once as a
+//! `static` of its own and referenced wherever it occurs (every list is a
+//! `static`). Identical strings are merged by the compiler. Strings and
+//! lists are borrowed ([`Str::from_static`], [`List::from_static`]).
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use crate::DataType;
+#[cfg(doc)]
+use crate::table::List;
 use crate::table::{
-    Category, DeviceType, Field, KeyType, Library, Message, Part, RegisterEntry, RegisterSet,
-    Scope, Text,
+    Category, DeviceType, EntryGroup, Factor, Field, KeyType, Library, Message, Part,
+    RegisterEntry, RegisterSet, Scope, Str, Text,
 };
 
 /// The `use` lines the generated expression needs.
-pub const PRELUDE: &str = "#[allow(unused_imports)]\nuse ::alloc::borrow::Cow::Borrowed as B;\n\
-     #[allow(unused_imports)]\nuse ::ebus_decode::table::{Category, DeviceType, Field, KeyType, Library, \
-     Message, Part, RegisterEntry, RegisterSet, Scope, Text};\n\
-     #[allow(unused_imports)]\nuse ::ebus_decode::DataType;\n";
+pub const PRELUDE: &str = "#[allow(unused_imports)]\nuse ::ebus_decode::table::{Category, DeviceType, \
+     EntryGroup, Factor, Field, KeyType, Library, List, Message, Part, RegisterEntry, RegisterSet, \
+     Scope, Str, Text};\n\
+     #[allow(unused_imports)]\nuse ::ebus_decode::DataType;\n\
+     #[allow(non_snake_case, dead_code)]\nconst fn S(s: &'static str) -> Str { Str::from_static(s) }\n\
+     #[allow(non_snake_case, dead_code)]\nconst fn L<T>(l: &'static [T]) -> List<T> { List::from_static(l) }\n";
 
 /// Statics shared by several places: rendered content to name.
 #[derive(Default)]
@@ -45,7 +50,7 @@ thread_local! {
 /// A reference to a static holding `items` (shared when equal).
 fn shared_list(prefix: &str, element: &str, items: Vec<String>) -> String {
     if items.is_empty() {
-        return "B(&[])".into();
+        return "L(&[])".into();
     }
     let body = items.join(",");
     SHARED.with(|shared| {
@@ -66,7 +71,7 @@ fn shared_list(prefix: &str, element: &str, items: Vec<String>) -> String {
                 name
             })
             .clone();
-        format!("B(&{name})")
+        format!("L(&{name})")
     })
 }
 
@@ -76,10 +81,10 @@ pub fn module(library: &Library, name: &str) -> String {
     SHARED.with(|s| *s.borrow_mut() = Some(Shared::default()));
     let expression = format!(
         "Library {{ types: {}, categories: {}, messages: {}, registers: {} }}",
-        list(&library.types, device_type),
-        list(&library.categories, category),
-        list(&library.messages, message),
-        list(&library.registers, register_set),
+        list("T", "DeviceType", &library.types, device_type),
+        list("C", "Category", &library.categories, category),
+        list("M", "Message", &library.messages, message),
+        list("R", "RegisterSet", &library.registers, register_set),
     );
     let statics = SHARED.with(|s| s.borrow_mut().take().unwrap_or_default().statics);
     format!(
@@ -87,18 +92,12 @@ pub fn module(library: &Library, name: &str) -> String {
     )
 }
 
-fn list<X>(items: &[X], each: impl Fn(&X) -> String) -> String {
-    let mut out = String::from("B(&[");
-    for item in items {
-        out.push_str(&each(item));
-        out.push(',');
-    }
-    out.push_str("])");
-    out
+fn list<X>(prefix: &str, element: &str, items: &[X], each: impl Fn(&X) -> String) -> String {
+    shared_list(prefix, element, items.iter().map(each).collect())
 }
 
 fn str(s: &str) -> String {
-    format!("B({s:?})")
+    format!("S({s:?})")
 }
 
 fn opt<X>(o: &Option<X>, each: impl Fn(&X) -> String) -> String {
@@ -108,17 +107,12 @@ fn opt<X>(o: &Option<X>, each: impl Fn(&X) -> String) -> String {
     }
 }
 
-fn opt_str(o: &Option<Cow<'static, str>>) -> String {
+fn opt_str(o: &Option<Str>) -> String {
     opt(o, |s| str(s))
 }
 
-fn f64_lit(x: f64) -> String {
-    let s = format!("{x:?}");
-    if s.contains(['.', 'e', 'E']) || s.contains("inf") || s.contains("NaN") {
-        format!("{s}_f64")
-    } else {
-        format!("{s}.0_f64")
-    }
+fn factor(f: Factor) -> String {
+    format!("Factor {{ num: {}, den: {} }}", f.num, f.den)
 }
 
 fn text(t: &Text) -> String {
@@ -160,7 +154,7 @@ fn field(f: &Field) -> String {
         data_type(f.kind),
         f.at,
         part(f.part),
-        f64_lit(f.factor),
+        factor(f.factor),
         opt_str(&f.unit),
         f.bit,
         f.len,
@@ -179,7 +173,7 @@ fn field(f: &Field) -> String {
 }
 
 fn pattern(p: &[Option<u8>]) -> String {
-    list(p, |b| opt(b, |x| format!("{x}")))
+    list("P", "Option<u8>", p, |b| opt(b, |x| format!("{x}")))
 }
 
 fn message(m: &Message) -> String {
@@ -213,11 +207,18 @@ fn scope(s: Scope) -> String {
 
 fn entry(e: &RegisterEntry) -> String {
     format!(
-        "RegisterEntry {{ scope: {}, key: {}, device: {}, fields: {} }}",
-        scope(e.scope),
+        "RegisterEntry {{ key: {}, fields: {} }}",
         e.key,
-        opt_str(&e.device),
         fields(&e.fields),
+    )
+}
+
+fn group(g: &EntryGroup) -> String {
+    format!(
+        "EntryGroup {{ scope: {}, device: {}, entries: {} }}",
+        scope(g.scope),
+        opt_str(&g.device),
+        shared_list("E", "RegisterEntry", g.entries.iter().map(entry).collect()),
     )
 }
 
@@ -228,7 +229,7 @@ fn register_set(r: &RegisterSet) -> String {
     };
     format!(
         "RegisterSet {{ name: {}, pb: {}, sb: {}, prefix: {}, key: KeyType::{key}, \
-         part: {}, unknown: {}, default: {}, entries: {} }}",
+         part: {}, unknown: {}, default: {}, groups: {} }}",
         str(&r.name),
         r.pb,
         r.sb,
@@ -236,6 +237,8 @@ fn register_set(r: &RegisterSet) -> String {
         part(r.part),
         opt_str(&r.unknown),
         field(&r.default),
-        list(&r.entries, entry),
+        // shared: the read and the write command of registers have the
+        // same entries
+        shared_list("G", "EntryGroup", r.groups.iter().map(group).collect()),
     )
 }

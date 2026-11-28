@@ -43,17 +43,33 @@ flowchart LR
 - Unknown register keys are not stored on the adapter (no `unknown` pattern
   in `adapter.toml`): only defined values take memory.
 
-Size (flash): the Wolf library (39 device files, 2218 register entries,
-texts in English and German) adds about 430 KB; the image is 1.54 MB of the
-1.94 MB app slot. To keep it small the generated code shares what device
-variants have in common: equal field lists and label lists are one `static`
-each, equal fields share one id, a text is one string (`en␟…␞de␟…`).
+Size (flash): the Wolf library (39 device files, 2075 register entries,
+texts in English and German) takes about 175 KB (389 KB before the steps
+below); the image is 1.59 MB of the 1.94 MB app slot (TLS included). To
+keep it small the generated code shares what device variants have in
+common:
+
+- register fields are relative to their register set (`Field::read_in`
+  with the set's part and base), so the commands of a register (Wolf: reads
+  `50 22`, writes `50 23`) share one entry list, and a register has one
+  field id whichever command carries it;
+- entries are grouped by scope and device (`EntryGroup`): an entry is only
+  key and fields (14 bytes on the ESP32-C3);
+- equal field lists, label lists, entry lists and group lists are one
+  `static` each; equal fields share one id;
+- a text is one string in the fixed language order `table::LANGUAGES`
+  (`en`, `de`): `Outside temperature␞Außentemperatur`;
+- strings and lists are `table::Str` and `table::List`: a pointer and a
+  length (8 bytes; the top bit of the length marks an owned one) instead of
+  a 12-byte `Cow`; the factor is a fraction (`Factor`, 8 bytes instead of an
+  8-byte aligned `f64`): a field is 60 bytes (80 before).
+
 Further steps if more manufacturers are added:
 
-- register sets with several commands (Wolf: reads `50 22` and writes
-  `50 23`) share one entry list instead of one per command (about −150 KB);
 - choose the device files at build time (e.g. `OPENEBUS_LIBRARY=wolf/*`);
-- a string pool with 6-byte references instead of 12-byte `Cow`s.
+- a string pool with 4-byte references instead of the 8-byte `Str`s (a
+  field to ~44 bytes, ~17 KB for the Wolf library), at the cost of every
+  string access going through the library.
 
 ## Values
 

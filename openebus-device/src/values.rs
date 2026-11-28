@@ -8,7 +8,6 @@
 //! (text values own a string), kept in a `Vec` sorted by (device, field
 //! id). Names, units, labels and texts stay in the library (in flash).
 
-use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
@@ -94,7 +93,7 @@ pub fn bind(library: &Library, settings: &[DeviceSetting]) -> Result<Vec<Device>
         };
         devices.push(Device {
             address: s.address.0,
-            name: Cow::Owned(s.name.clone()),
+            name: s.name.clone().into(),
             device_type,
         });
     }
@@ -572,7 +571,10 @@ title = { en = "Outside", de = "Außen" }
         values.on_frame(&frame(0x08, &data, resp), 1);
 
         let (i, p) = values.take_unpublished(0).unwrap();
-        assert_eq!((i, p.device.as_str(), &*p.field.name), (0, "heater", "outside_temp"));
+        assert_eq!(
+            (i, p.device.as_str(), &*p.field.name),
+            (0, "heater", "outside_temp")
+        );
         assert!(p.value_changed && p.discovery);
         assert_eq!(p.category, Some("outside"));
         let (i, p) = values.take_unpublished(i + 1).unwrap();

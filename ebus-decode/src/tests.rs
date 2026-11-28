@@ -702,3 +702,261 @@ entries = [{ key = 12391, name = "mode", text = { en = "Mode", de = "Betriebsart
         .0;
     assert!(err.contains("default language"), "{err}");
 }
+
+fn table_field(id: u16, name: &'static str) -> table::Field {
+    table::Field {
+        id,
+        name: name.into(),
+        kind: DataType::U8,
+        at: 0,
+        part: table::Part::Response,
+        factor: table::Factor::ONE,
+        unit: None,
+        bit: 0,
+        len: 0,
+        invalid: None,
+        category: None,
+        labels: Vec::new().into(),
+        text: None,
+    }
+}
+
+fn group(
+    scope: table::Scope,
+    device: Option<&'static str>,
+    entries: &[(u16, &'static str)],
+) -> table::EntryGroup {
+    table::EntryGroup {
+        scope,
+        device: device.map(Into::into),
+        entries: entries
+            .iter()
+            .enumerate()
+            .map(|(i, (key, name))| table::RegisterEntry {
+                key: *key,
+                fields: vec![table_field(i as u16, name)].into(),
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+#[test]
+fn groups_of_one_scope_are_all_searched() {
+    use table::Scope;
+    let set = table::RegisterSet {
+        name: "r".into(),
+        pb: 0x50,
+        sb: 0x22,
+        prefix: Vec::new().into(),
+        key: table::KeyType::U8,
+        part: table::Part::Response,
+        unknown: None,
+        default: table_field(99, "value"),
+        groups: vec![
+            group(Scope::Any, None, &[(5, "any5")]),
+            group(Scope::Any, Some("a"), &[(1, "a1"), (3, "a3")]),
+            group(Scope::Any, Some("b"), &[(2, "b2"), (3 + 4, "b7")]),
+            group(Scope::Address(8), None, &[(3, "addr3")]),
+            group(Scope::Type(0), Some("t"), &[(1, "t1")]),
+        ]
+        .into(),
+    };
+    let lib = table::Library {
+        registers: vec![set].into(),
+        ..table::Library::default()
+    };
+    let devices = [
+        table::Device {
+            address: 8,
+            name: "d8".into(),
+            device_type: Some(0),
+        },
+        table::Device {
+            address: 9,
+            name: "d9".into(),
+            device_type: Some(0),
+        },
+    ];
+    let decode = |dst: u8, key: u8| {
+        let frame = Frame {
+            src: 0x10,
+            dst,
+            pb: 0x50,
+            sb: 0x22,
+            data: &[key],
+            response: Some(&[7]),
+        };
+        lib.decode(&devices, &frame)
+            .map(|d| (d.readings[0].name().into_owned(), d.device.to_string()))
+    };
+    let some = |n: &str, d: &str| Some((n.to_string(), d.to_string()));
+    // the device name comes from the group
+    assert_eq!(decode(0x20, 5), some("any5", "addr_20"));
+    assert_eq!(decode(0x20, 1), some("a1", "a"));
+    assert_eq!(decode(0x20, 3), some("a3", "a"));
+    assert_eq!(decode(0x20, 2), some("b2", "b"));
+    assert_eq!(decode(0x20, 7), some("b7", "b"));
+    assert_eq!(decode(0x20, 4), None);
+    // Address > Type > Any
+    assert_eq!(decode(8, 3), some("addr3", "d8"));
+    assert_eq!(decode(8, 1), some("t1", "t"));
+    assert_eq!(decode(9, 3), some("a3", "a"));
+    assert_eq!(decode(8, 2), some("b2", "b"));
+    assert_eq!(lib.fields().count(), 8);
+}
+
+#[test]
+fn loaded_entries_are_grouped() {
+    let defs = Definitions::from_toml(
+        r#"
+[[registers]]
+name = "r"
+pb = 1
+sb = 2
+key = "u8"
+entries = [
+  { key = 9, name = "c" },
+  { dst = 8, key = 3, name = "x" },
+  { key = 1, name = "a", device = "dev" },
+  { key = 2, name = "b" },
+  { key = 7, name = "d", device = "dev" },
+]
+"#,
+    )
+    .unwrap();
+    let set = &defs.library().registers[0];
+    let got: Vec<_> = set
+        .groups
+        .iter()
+        .map(|g| {
+            (
+                g.scope,
+                g.device.as_deref(),
+                g.entries.iter().map(|e| e.key).collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    use table::Scope::*;
+    assert_eq!(
+        got,
+        [
+            (Any, None, vec![2, 9]),
+            (Any, Some("dev"), vec![1, 7]),
+            (Address(8), None, vec![3]),
+        ]
+    );
+    let d = decode(&defs, "100801020107 / 0107");
+    assert_eq!(d.unwrap().device, "dev");
+}
+
+#[test]
+fn duplicate_keys_are_refused() {
+    let err = |entries: &str| {
+        Definitions::from_toml(&format!(
+            "[[registers]]\nname = \"r\"\npb = 1\nsb = 2\nkey = \"u8\"\nentries = [{entries}]"
+        ))
+        .unwrap_err()
+        .0
+    };
+    assert!(
+        err("{ key = 1, name = \"a\" }, { key = 1, name = \"a\" }")
+            .contains("duplicate key 0x0001")
+    );
+    // one key, two devices
+    assert!(
+        err("{ key = 1, name = \"a\" }, { key = 1, name = \"b\", device = \"x\" }")
+            .contains("duplicate key")
+    );
+    // same key in another scope or with another field name: fine
+    Definitions::from_toml(
+        "[[registers]]\nname = \"r\"\npb = 1\nsb = 2\nkey = \"u8\"\nentries = [{ key = 1, name = \"a\" }, { key = 1, name = \"b\", type = \"u8\", at = 0 }, { dst = 8, key = 1, name = \"a\" }]",
+    )
+    .unwrap();
+}
+
+#[test]
+fn text_languages() {
+    use table::Text;
+    let t = Text("Outside\u{1e}Außen".into());
+    assert_eq!(
+        t.iter().collect::<Vec<_>>(),
+        [("en", "Outside"), ("de", "Außen")]
+    );
+    assert_eq!(
+        (t.en(), t.get("de"), t.get("en"), t.get("fr")),
+        ("Outside", Some("Außen"), Some("Outside"), None)
+    );
+    // English only (trailing slot omitted or empty)
+    for s in ["Outside", "Outside\u{1e}"] {
+        let t = Text(s.into());
+        assert_eq!(t.iter().collect::<Vec<_>>(), [("en", "Outside")]);
+        assert_eq!((t.en(), t.get("de")), ("Outside", None));
+    }
+    // German only
+    let t = Text("\u{1e}Außen".into());
+    assert_eq!(t.iter().collect::<Vec<_>>(), [("de", "Außen")]);
+    assert_eq!(
+        (t.en(), t.get("en"), t.get("de")),
+        ("", None, Some("Außen"))
+    );
+    let t = Text("".into());
+    assert_eq!((t.iter().count(), t.en(), t.get("de")), (0, "", None));
+}
+
+#[test]
+fn unknown_language_is_refused() {
+    let err = |toml: &str| Definitions::from_toml(toml).unwrap_err().0;
+    let e = err("[[category]]\nname = \"x\"\ntitle = { en = \"X\", fr = \"Y\" }");
+    assert!(
+        e.contains("category x") && e.contains("\"fr\"") && e.contains("en, de"),
+        "{e}"
+    );
+    let e = err(
+        "[[message]]\nname = \"m\"\npb = 1\nsb = 2\nfields = [{ name = \"f\", type = \"u8\", at = 0, text = { en = \"F\", it = \"G\" } }]",
+    );
+    assert!(
+        e.contains("\"it\"") && e.contains("supported: en, de"),
+        "{e}"
+    );
+    let e = err(
+        "[[message]]\nname = \"m\"\npb = 1\nsb = 2\nfields = [{ name = \"f\", type = \"u8\", at = 0, values = { 1 = { en = \"a\", es = \"b\" } } }]",
+    );
+    assert!(e.contains("f: values: 1") && e.contains("\"es\""), "{e}");
+}
+
+#[test]
+fn loaded_texts_keep_languages() {
+    let defs = Definitions::from_toml(
+        "[[category]]\nname = \"x\"\ntitle = { en = \"X\", de = \"Ix\" }\n[[category]]\nname = \"y\"\ntitle = \"Y\"",
+    )
+    .unwrap();
+    let cats = &defs.library().categories;
+    assert_eq!(cats[0].title.0, "X\u{1e}Ix");
+    assert_eq!(cats[1].title.0, "Y");
+}
+
+#[test]
+fn factors_are_exact_fractions() {
+    use table::Factor;
+    let f = |x| Factor::from_f64(x).map(|f| (f.num, f.den));
+    assert_eq!(f(1.0), Some((1, 1)));
+    assert_eq!(f(0.1), Some((1, 10)));
+    assert_eq!(f(0.25), Some((1, 4)));
+    assert_eq!(f(100.0), Some((100, 1)));
+    assert_eq!(f(-0.5), Some((-1, 2)));
+    assert_eq!(f(0.0), Some((0, 1)));
+    assert_eq!(f(0.016666666667), Some((1, 60)));
+    assert_eq!(f(0.003921568627), Some((1, 255)));
+    assert_eq!(f(1e12), None);
+    assert_eq!(f(f64::NAN), None);
+    // 23.5, not 23.500000000000004 as 235 × 0.1 would be before rounding
+    assert_eq!(Factor { num: 1, den: 10 }.apply(235.0), 23.5);
+
+    let err = Definitions::from_toml(
+        "[[message]]\nname = \"m\"\npb = 1\nsb = 2\nfields = [{ name = \"x\", at = 0, type = \"u8\", factor = 1e12 }]",
+    )
+    .unwrap_err()
+    .0;
+    assert!(err.contains("factor"), "{err}");
+}

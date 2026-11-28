@@ -111,6 +111,10 @@ Further field options: `factor`, `unit`, `invalid` (raw value meaning "no
 value"), `values` (labels for raw values, e.g. `{ 0 = "off", 1 = "on" }`),
 `text` (description), `category`.
 
+A `factor` is stored as a fraction (`0.1` as 1/10, `0.003921568627` as
+1/255): the raw value is divided exactly, so `235 × 0.1` gives 23.5. A factor
+that is no fraction of 32-bit integers within 10⁻⁹ is a load error.
+
 ## Writing register entries
 
 In a device file, entries need no address; the installation binds the file to
@@ -142,6 +146,8 @@ files, so each device file can add its entries.
 - Mark unverified meanings with a comment (`# guess`) and confirmed ones
   (`# display`: seen on the controller's display).
 - Texts shown to people can be translated: `text = { en = "...", de = "..." }`.
+  Supported languages: `en` (required) and `de`; another language code is a
+  load error (add it to `LANGUAGES` in `ebus-decode/src/table.rs`).
 
 ## Testing a definition
 
