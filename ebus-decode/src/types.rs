@@ -5,7 +5,7 @@
 //! replacement values, which mean "no value". Multi-byte integers are
 //! low byte first unless the name ends in `be`.
 
-use serde::Deserialize;
+use alloc::string::{String, ToString};
 
 /// A decoded value.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,8 +14,8 @@ pub enum Value {
     Text(String),
 }
 
-impl std::fmt::Display for Value {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Value {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Value::Number(n) => write!(f, "{n}"),
             Value::Text(t) => write!(f, "{t:?}"),
@@ -24,8 +24,9 @@ impl std::fmt::Display for Value {
 }
 
 /// How to read a value from the data bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "std", derive(serde::Deserialize))]
+#[cfg_attr(feature = "std", serde(rename_all = "lowercase"))]
 pub enum DataType {
     U8,
     I8,
@@ -134,7 +135,7 @@ impl DataType {
             },
             DataType::Bit => n(((bytes[0] >> bit) & 1) as f64),
             DataType::Hex => Some(Value::Text(
-                bytes.iter().map(|b| format!("{b:02x}")).collect(),
+                bytes.iter().map(|b| alloc::format!("{b:02x}")).collect(),
             )),
             DataType::Ascii => {
                 let text: String = bytes.iter().map(|&b| b as char).collect();

@@ -103,6 +103,18 @@ pub enum Route<'a> {
     UpdatesInstall,
     /// `POST /update`: firmware upload.
     Update,
+    /// `GET /api/values`: the decoded values (`?lang=de` for the texts).
+    Values,
+    /// `GET /api/library`: the device types of the compiled-in definitions.
+    Library,
+    /// `GET /api/devices`: which device type is at which address.
+    Devices,
+    /// `POST /api/devices`: set them (JSON array of `values::DeviceSetting`).
+    DevicesSet,
+    /// `GET /api/mqtt`: MQTT settings (without password) and state.
+    Mqtt,
+    /// `POST /api/mqtt`: change them (`mqtt::MqttSettingsUpdate`).
+    MqttSet,
     /// `GET /ws` with upgrade: WebSocket API, with the client's key.
     WebSocket(&'a str),
     /// `GET /ws` without upgrade.
@@ -124,6 +136,9 @@ impl Route<'_> {
                 | Self::UpdatesCheck
                 | Self::UpdatesInstall
                 | Self::Update
+                | Self::DevicesSet
+                | Self::Mqtt
+                | Self::MqttSet
         )
     }
 }
@@ -147,6 +162,12 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
         ("POST", "/api/updates/check") => Route::UpdatesCheck,
         ("POST", "/api/updates/install") => Route::UpdatesInstall,
         ("POST", "/update") => Route::Update,
+        ("GET", "/api/values") => Route::Values,
+        ("GET", "/api/library") => Route::Library,
+        ("GET", "/api/devices") => Route::Devices,
+        ("POST", "/api/devices") => Route::DevicesSet,
+        ("GET", "/api/mqtt") => Route::Mqtt,
+        ("POST", "/api/mqtt") => Route::MqttSet,
         ("GET", path) if !path.starts_with("/api/") => {
             Route::File(path.strip_prefix('/').unwrap_or(path))
         }
@@ -198,6 +219,33 @@ mod tests {
     #[test]
     fn incomplete_head() {
         assert_eq!(parse(b"GET / HTTP/1.1\r\nHost: x\r\n"), None);
+    }
+
+    #[test]
+    fn value_routes() {
+        fn route_of(head: &[u8]) -> Route<'_> {
+            route(&parse(head).unwrap())
+        }
+        assert_eq!(
+            route_of(b"GET /api/values?lang=de HTTP/1.1\r\n\r\n"),
+            Route::Values
+        );
+        assert_eq!(
+            route_of(b"GET /api/library HTTP/1.1\r\n\r\n"),
+            Route::Library
+        );
+        assert_eq!(
+            route_of(b"GET /api/devices HTTP/1.1\r\n\r\n"),
+            Route::Devices
+        );
+        let set = route_of(b"POST /api/devices HTTP/1.1\r\n\r\n");
+        assert_eq!(set, Route::DevicesSet);
+        assert!(set.needs_password());
+        assert!(!Route::Values.needs_password());
+        assert_eq!(route_of(b"GET /api/mqtt HTTP/1.1\r\n\r\n"), Route::Mqtt);
+        // the settings name the broker and user: password also for reading
+        assert!(Route::Mqtt.needs_password());
+        assert!(route_of(b"POST /api/mqtt HTTP/1.1\r\n\r\n").needs_password());
     }
 
     #[test]

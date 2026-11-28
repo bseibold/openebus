@@ -1,0 +1,7 @@
+# The adapter's built-in definitions: the general files of the library, used
+# as they are. Every device file of the library is compiled in as a device
+# type (see build.rs); which type is at which address is a setting of the
+# adapter. Unknown register keys are not stored on the adapter (no
+# `unknown` pattern), so only defined values take memory.
+library = "../definitions"
+include = ["categories", "standard/ebus"]

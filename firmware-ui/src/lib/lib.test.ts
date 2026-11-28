@@ -4,7 +4,9 @@ import { bytes, isMasterAddress, parseHexByte, spacedHex, uptime } from "./forma
 import { MESSAGES, detectLanguage, translate } from "./i18n";
 import { appendBounded, entryOf, matches } from "./monitor";
 import { basicAuth, uploadResult } from "./api";
+import { validClientId, validHost, validPort, validTopic } from "./mqtt";
 import { hrefFor, parseHash } from "./router";
+import { age, groupValues, validDeviceName, valueText, type ValuesResponse } from "./values";
 
 describe("crc32", () => {
   it("matches zlib", () => {
@@ -99,5 +101,61 @@ describe("router", () => {
     expect(parseHash("#/nope")).toEqual({ name: "status", known: false });
     expect(hrefFor("status")).toBe("#/");
     expect(hrefFor("monitor")).toBe("#/monitor");
+  });
+});
+
+describe("values", () => {
+  const response: ValuesResponse = {
+    categories: [
+      { name: "outside", title: "Outside", collapsed: false },
+      { name: "water_side", title: "Water side", collapsed: false },
+    ],
+    devices: [
+      { address: "08", name: "heatpump", type: "wolf/cha" },
+      { address: "35", name: "controller", type: "wolf/bm-2" },
+    ],
+    count: 4,
+    dropped: 0,
+    values: [
+      { device: "controller", name: "b", value: 1, age_s: 1 },
+      { device: "heatpump", name: "flow", value: 30.5, unit: "°C", text: "Flow", category: "water_side", age_s: 2 },
+      { device: "heatpump", name: "out", value: 8.3, unit: "°C", text: "Outside", category: "outside", age_s: 3 },
+      { device: "heatpump", name: "mode", value: 1, label: "on", age_s: 4 },
+    ],
+  };
+  it("groups by device and category", () => {
+    const g = groupValues(response);
+    expect(g.map((d) => d.device)).toEqual(["heatpump", "controller"]);
+    expect(g[0]!.categories.map((c) => c.category?.name ?? null)).toEqual(["outside", "water_side", null]);
+    expect(g[0]!.categories[0]!.values.map((v) => v.name)).toEqual(["out"]);
+  });
+  it("formats", () => {
+    expect(valueText(response.values[2]!, "de")).toBe("8,3 °C");
+    expect(valueText(response.values[3]!, "en")).toBe("on");
+    expect(valueText({ device: "d", name: "t", value: "BAI", age_s: 0 }, "en")).toBe("BAI");
+    expect(age(12)).toBe("12 s");
+    expect(age(300)).toBe("5 min");
+    expect(age(7200)).toBe("2 h");
+    expect(validDeviceName("heat_pump-1")).toBe(true);
+    expect(validDeviceName("a b")).toBe(false);
+    expect(validDeviceName("")).toBe(false);
+  });
+});
+
+describe("mqtt validation", () => {
+  it("checks host, port, topic and client id", () => {
+    expect(validHost("broker.local")).toBe(true);
+    expect(validHost("a_b")).toBe(false);
+    expect(validHost("a".repeat(65))).toBe(false);
+    expect(validPort(1883)).toBe(true);
+    expect(validPort(0)).toBe(false);
+    expect(validPort(65536)).toBe(false);
+    expect(validPort(1.5)).toBe(false);
+    expect(validTopic("openebus/main")).toBe(true);
+    for (const bad of ["", "a/+", "a/#", "/a", "a/", "a//b", "a".repeat(65)]) expect(validTopic(bad)).toBe(false);
+    expect(validClientId("")).toBe(true);
+    expect(validClientId("open-ebus_1")).toBe(true);
+    expect(validClientId("a".repeat(24))).toBe(false);
+    expect(validClientId("a b")).toBe(false);
   });
 });

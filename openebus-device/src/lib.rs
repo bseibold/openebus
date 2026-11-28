@@ -19,6 +19,8 @@
 //! - [`console`]: serial console
 //! - [`image`]: partition table and app image size
 //! - [`leds`]: what the status LEDs show
+//! - [`values`]: decoded values, device bindings (standalone adapter)
+//! - [`mqtt`]: MQTT settings and status (standalone adapter)
 
 #![no_std]
 
@@ -33,6 +35,7 @@ pub mod http;
 pub mod httpclient;
 pub mod image;
 pub mod leds;
+pub mod mqtt;
 pub mod ota;
 pub mod ringlog;
 pub mod rollback;
@@ -42,6 +45,7 @@ pub mod selfcheck;
 pub mod status;
 pub mod timing;
 pub mod updates;
+pub mod values;
 
 /// Log level from a name (`ESP_LOG` at build time); default `info`.
 pub fn log_level(name: Option<&str>) -> log::LevelFilter {

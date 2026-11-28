@@ -86,6 +86,8 @@ async fn main(spawner: Spawner) -> ! {
     auth::load().await;
     wifi::load().await;
     updates::load().await;
+    openebus_firmware::values::load().await;
+    openebus_firmware::mqtt::load().await;
 
     // serial console on the USB serial port (WiFi setup, password)
     let (usb_rx, _usb_tx) =
@@ -99,6 +101,9 @@ async fn main(spawner: Spawner) -> ! {
     // The TX pin stays unconfigured (as after reset) until sending is enabled.
     bus::init(board.ebus_uart, board.ebus_rx, peripherals.IO_MUX);
     spawner.spawn(bus::run(Some(board.ebus_tx)).expect("spawn eBUS driver"));
+    spawner.spawn(openebus_firmware::values::run().expect("spawn decoder"));
+    #[cfg(feature = "test-replay")]
+    spawner.spawn(openebus_firmware::replay::run().expect("spawn replay"));
     spawner
         .spawn(leds::run(board.led_bus, board.led_network, board.led_error).expect("spawn LEDs"));
 
@@ -125,8 +130,8 @@ async fn main(spawner: Spawner) -> ! {
         settings.ssid
     );
 
-    // sockets: DHCP, DNS, log, update client, HTTP workers
-    static RESOURCES: StaticCell<StackResources<{ 4 + http::WORKERS }>> = StaticCell::new();
+    // sockets: DHCP, DNS, log, update client, MQTT, HTTP workers
+    static RESOURCES: StaticCell<StackResources<{ 5 + http::WORKERS }>> = StaticCell::new();
     let resources = RESOURCES.init(StackResources::new());
 
     static WIFI: StaticCell<WifiManager> = StaticCell::new();
@@ -164,6 +169,9 @@ async fn main(spawner: Spawner) -> ! {
     openebus_firmware::secure_boot::log_state();
 
     spawner.spawn(updates::run(stack).expect("spawn updates"));
+    let mac = esp_hal_wifimanager::get_efuse_mac().to_be_bytes();
+    let mac = [mac[2], mac[3], mac[4], mac[5], mac[6], mac[7]];
+    spawner.spawn(openebus_firmware::mqtt::run(stack, mac).expect("spawn MQTT"));
 
     // check the signature of our own image in flash (takes a few seconds)
     spawner.spawn(openebus_firmware::image::self_check().expect("spawn self-check"));

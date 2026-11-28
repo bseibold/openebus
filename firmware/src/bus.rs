@@ -51,8 +51,12 @@ pub struct Event {
     pub msg: FromDevice,
 }
 
+/// Subscribers of [`EVENTS`]: the API connections and the decoder
+/// (`values`).
+const SUBSCRIBERS: usize = MAX_CLIENTS + 1;
+
 /// Telegrams, results, status and settings for the API connections.
-pub static EVENTS: PubSubChannel<CriticalSectionRawMutex, Event, 16, MAX_CLIENTS, 1> =
+pub static EVENTS: PubSubChannel<CriticalSectionRawMutex, Event, 16, SUBSCRIBERS, 1> =
     PubSubChannel::new();
 
 /// Publishes an event to the API connections (dropped if a client is too slow).

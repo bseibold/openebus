@@ -16,13 +16,17 @@ pub mod console;
 pub mod http;
 pub mod image;
 pub mod leds;
+pub mod mqtt;
 pub mod netlog;
+#[cfg(feature = "test-replay")]
+pub mod replay;
 pub mod rollback;
 pub mod rtcmem;
 pub mod secure_boot;
 pub mod status_log;
 pub mod ui;
 pub mod updates;
+pub mod values;
 pub mod watchdog;
 pub mod wifi;
 pub mod ws;

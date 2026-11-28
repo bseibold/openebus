@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members  = ["ebus-protocol", "ebus-decode", "openebus-api", "openebus-device", "openebus", "openebus-cli", "openebus-daemon", "openebus-image"]
+members  = ["ebus-protocol", "ebus-decode", "openebus-api", "openebus-device", "openebus", "openebus-cli", "openebus-daemon", "openebus-image", "openebus-library", "openebus-mqtt"]
 # The firmware builds for the ESP target (see firmware/.cargo/config.toml).
 exclude  = ["firmware"]
 
@@ -9,6 +9,10 @@ edition      = "2024"
 rust-version = "1.95"
 license      = "GPL-3.0-only"
 version      = "0.1.0"
+
+# The generated definition table (1 MB of source) needs no debug info.
+[profile.dev.package.openebus-library]
+debug = 0
 
 # RSA-3072 key generation and signing are painfully slow without optimisation.
 [profile.dev.package.num-bigint-dig]

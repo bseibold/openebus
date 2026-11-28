@@ -37,7 +37,7 @@ use openebus_device::secureboot::SecureBootState;
 use openebus_device::status::{StatusExtra, StatusInfo, status_json, status_text};
 use openebus_image::SECTOR_SIZE;
 
-use crate::{auth, board, bus, config, netlog, rollback, ui, updates, wifi, ws};
+use crate::{auth, board, bus, config, mqtt, netlog, rollback, ui, updates, values, wifi, ws};
 
 /// Number of HTTP workers (each serves one connection at a time; a WebSocket
 /// client occupies one for as long as it is connected).
@@ -259,6 +259,72 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             }
             Err(e) => error(socket, e.status(), &e.message()).await,
         },
+        Route::Values => {
+            let language = request.query_param("lang").unwrap_or("en");
+            let language = String::from(language);
+            drop(buf);
+            send_values(socket, &language).await;
+        }
+        Route::Library => {
+            let json = openebus_device::values::types_json(&openebus_library::LIBRARY);
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::Devices => {
+            let json = serde_json::to_string(&values::settings()).unwrap_or_default();
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::DevicesSet => {
+            let Some(body) =
+                json_body::<Vec<openebus_device::values::DeviceSetting>>(socket, &request).await
+            else {
+                return;
+            };
+            match values::set(&body).await {
+                Ok(()) => {
+                    let json = serde_json::to_string(&values::settings()).unwrap_or_default();
+                    let _ = respond_json(socket, "200 OK", &json).await;
+                }
+                Err(values::SetError::Invalid(e)) => {
+                    error(socket, "400 Bad Request", &alloc::format!("{e}")).await
+                }
+                Err(values::SetError::Storage) => {
+                    error(
+                        socket,
+                        "500 Internal Server Error",
+                        "could not save the devices",
+                    )
+                    .await
+                }
+            }
+        }
+        Route::Mqtt => {
+            let json = serde_json::to_string(&mqtt::status()).unwrap_or_default();
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::MqttSet => {
+            let Some(body) =
+                json_body::<openebus_device::mqtt::MqttSettingsUpdate>(socket, &request).await
+            else {
+                return;
+            };
+            match mqtt::set(&body).await {
+                Ok(status) => {
+                    let json = serde_json::to_string(&status).unwrap_or_default();
+                    let _ = respond_json(socket, "200 OK", &json).await;
+                }
+                Err(mqtt::SetError::Invalid(e)) => {
+                    error(socket, "400 Bad Request", &e.message()).await
+                }
+                Err(mqtt::SetError::Storage) => {
+                    error(
+                        socket,
+                        "500 Internal Server Error",
+                        "could not save the settings",
+                    )
+                    .await
+                }
+            }
+        }
         Route::Update => {
             let initial = request.body.to_vec();
             update(socket, OtaParams::from_request(&request), &initial).await
@@ -282,6 +348,34 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let _ = respond(socket, "404 Not Found", "text/plain", b"Not Found\n").await;
         }
     }
+}
+
+/// `GET /api/values`: streamed one value at a time (no `Content-Length`,
+/// the end of the connection ends the body), so the heap never holds more
+/// than one value's JSON.
+async fn send_values(socket: &mut TcpSocket<'_>, language: &str) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+    if socket.write_all(head.as_bytes()).await.is_err() {
+        return;
+    }
+    if socket
+        .write_all(values::head_json(language).as_bytes())
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let mut index = 0;
+    while let Some(json) = values::value_json(index, language) {
+        if index > 0 && socket.write_all(b",").await.is_err() {
+            return;
+        }
+        if socket.write_all(json.as_bytes()).await.is_err() {
+            return;
+        }
+        index += 1;
+    }
+    let _ = socket.write_all(b"]}").await;
 }
 
 /// Refuses requests that restart the adapter or replace the previous

@@ -292,7 +292,7 @@ mod tests {
         }
         let (n, _) = log.read_from(pos, &mut out);
         assert_eq!(n, 8);
-        assert_eq!(&out[..n], b"cccccc\nc"[..8].as_ref());
+        assert_eq!(&out[..n], &b"cccccc\nc"[..8]);
         // a position beyond the end reads nothing
         assert_eq!(log.read_from(log.end().wrapping_add(5), &mut out).0, 0);
     }

@@ -1,0 +1,11 @@
+[package]
+name        = "openebus-mqtt"
+description = "MQTT for openebus: MQTT 3.1.1 packets and the topic layout with Home Assistant discovery, shared by the daemon and the adapter"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+
+# no_std + alloc: used by the firmware and the daemon, tested on the host.
+[dependencies]
+serde_json = { version = "1.0.154", default-features = false, features = ["alloc"] }

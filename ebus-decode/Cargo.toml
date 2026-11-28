@@ -6,7 +6,15 @@ edition.workspace      = true
 rust-version.workspace = true
 license.workspace      = true
 
+[features]
+default = ["std"]
+# TOML loading and the owned API (`Definitions`, `Decoded`); without it the
+# crate is `no_std` + alloc: the compiled tables (`table`) and decoding only.
+std = ["dep:serde", "dep:toml"]
+# Rust source of a compiled library, for a `static` built at build time.
+codegen = ["std"]
+
 [dependencies]
 ebus-protocol = { path = "../ebus-protocol" }
-serde = { version = "1", features = ["derive"] }
-toml  = "1"
+serde = { version = "1", features = ["derive"], optional = true }
+toml  = { version = "1", optional = true }

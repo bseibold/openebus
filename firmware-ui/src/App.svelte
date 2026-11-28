@@ -3,6 +3,7 @@
   import Badge from "./components/Badge.svelte";
   import Status from "./views/Status.svelte";
   import Monitor from "./views/Monitor.svelte";
+  import Values from "./views/Values.svelte";
   import Settings from "./views/Settings.svelte";
   import Update from "./views/Update.svelte";
   import { router } from "./lib/router.svelte";
@@ -91,6 +92,8 @@
   {/if}
   {#if router.route.name === "status"}
     <Status />
+  {:else if router.route.name === "values"}
+    <Values />
   {:else if router.route.name === "monitor"}
     <Monitor />
   {:else if router.route.name === "settings"}

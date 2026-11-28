@@ -143,12 +143,18 @@ Used in `result.error` and `error.error`:
 | POST | `/api/wifi` | yes | `{"ssid": "...", "password": "..."}`; saves and restarts |
 | POST | `/api/wifi/forget` | yes | restarts into the setup access point |
 | POST | `/api/password` | yes | `{"password": "new"}` or `{"password": null}` to remove it |
-| POST | `/api/reboot` | yes | restarts |
+| POST | `/api/reboot` | yes | restarts (409 while a new firmware is on trial) |
 | GET | `/api/updates` | – | settings and state of the automatic updates (the `updates` object below) |
 | POST | `/api/updates` | yes | `{"auto": false, "channel": "release", "server": "http://host/path", "interval_h": 24}`, any subset; answers the `updates` object, or 400 `{"error": ...}` (also: `auto` without a server) |
 | POST | `/api/updates/check` | yes | asks the update server now; answers the `updates` object (409 if busy, 400 without server) |
 | POST | `/api/updates/install` | yes | installs the offered update (checks first if needed); 202, then the adapter restarts. See [updates.md](updates.md) |
 | POST | `/update?size=<bytes>&crc=<crc32>[&signature=skip]` | yes | firmware image as body (below) |
+| GET | `/api/values[?lang=de]` | – | decoded values, categories and devices; see [standalone.md](standalone.md#values) |
+| GET | `/api/library` | – | device types of the compiled-in definitions |
+| GET | `/api/devices` | – | which device type is at which address: `[{"address": "08", "name": "heatpump", "type": "wolf/cha"}]` |
+| POST | `/api/devices` | yes | the same, replaces all; 400 `{"error": ...}` if invalid |
+| GET | `/api/mqtt` | yes | MQTT settings (without password) and state; see [standalone.md](standalone.md#mqtt) |
+| POST | `/api/mqtt` | yes | any subset of the settings; answers the same as GET, or 400 `{"error": ...}` |
 | GET | `/ws` | – | WebSocket API |
 
 "Password: yes" applies once a password is set: HTTP Basic authentication

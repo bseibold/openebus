@@ -25,9 +25,11 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use ebus_decode::{Reading, Value};
 use futures_util::future::BoxFuture;
+use openebus_mqtt::ha::{
+    DEFAULT_DIAGNOSTIC, DEFAULT_EXCLUDE, Entity, Layout, OFFLINE, ONLINE, number_payload,
+};
 use rumqttc::{AsyncClient, LastWill, MqttOptions, QoS};
 use serde::Deserialize;
-use serde_json::json;
 use tokio::task::JoinHandle;
 
 use crate::plugin::{Context, Event, Plugin};
@@ -83,10 +85,10 @@ fn default_discovery_prefix() -> String {
     "homeassistant".into()
 }
 fn default_exclude() -> Vec<String> {
-    vec!["unknown".into(), "duplicates".into()]
+    DEFAULT_EXCLUDE.iter().map(|s| s.to_string()).collect()
 }
 fn default_diagnostic() -> Vec<String> {
-    vec!["device".into(), "settings".into(), "secondary".into()]
+    DEFAULT_DIAGNOSTIC.iter().map(|s| s.to_string()).collect()
 }
 fn default_queue() -> usize {
     10_000
@@ -106,97 +108,54 @@ impl MqttConfig {
         }
     }
 
+    /// Runs `f` with the topic layout of this configuration.
+    fn with_layout<R>(&self, f: impl FnOnce(&Layout<'_>) -> R) -> R {
+        let exclude: Vec<&str> = self
+            .discovery_exclude_categories
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let diagnostic: Vec<&str> = self
+            .diagnostic_categories
+            .iter()
+            .map(String::as_str)
+            .collect();
+        f(&Layout {
+            base_topic: &self.base_topic,
+            discovery_prefix: &self.discovery_prefix,
+            exclude_categories: &exclude,
+            diagnostic_categories: &diagnostic,
+            origin_name: "openebus-daemon",
+            origin_version: env!("CARGO_PKG_VERSION"),
+        })
+    }
+
     fn status_topic(&self) -> String {
-        format!("{}/status", self.base_topic)
-    }
-
-    fn value_topic(&self, device: &str, name: &str) -> String {
-        format!("{}/{device}/{name}", self.base_topic)
-    }
-
-    fn discovery_topic(&self, device: &str, name: &str) -> String {
-        format!(
-            "{}/sensor/ebus_{device}/{name}/config",
-            self.discovery_prefix
-        )
+        self.with_layout(|l| l.status_topic())
     }
 
     /// The Home Assistant discovery message of a value, if it gets an entity.
-    fn discovery_message(&self, device: &str, r: &Reading) -> Option<serde_json::Value> {
-        if r.name.starts_with("reg_")
-            || r.category
-                .as_ref()
-                .is_some_and(|c| self.discovery_exclude_categories.contains(c))
-        {
-            return None;
-        }
-        let topic = self.value_topic(device, &r.name);
-        let mut m = json!({
-            "name": pretty(&r.name),
-            "unique_id": format!("ebus_{device}_{}", r.name),
-            "object_id": format!("ebus_{device}_{}", r.name),
-            "availability_topic": self.status_topic(),
-            "device": {
-                "identifiers": [format!("ebus_{device}")],
-                "name": format!("eBUS {}", pretty(device)),
-                "model": device,
-            },
-            "origin": {"name": "openebus-daemon", "sw_version": env!("CARGO_PKG_VERSION")},
-        });
-        if r.label.is_some() {
-            // the label is the state; the number is in the plain topic
-            m["state_topic"] = json!(format!("{topic}/label"));
-        } else {
-            m["state_topic"] = json!(topic);
-            if let Value::Number(_) = r.value {
-                let (class, state_class) = classes(r.unit.as_deref());
-                if let Some(unit) = &r.unit {
-                    m["unit_of_measurement"] = json!(unit);
-                }
-                if let Some(class) = class {
-                    m["device_class"] = json!(class);
-                }
-                m["state_class"] = json!(state_class);
-            }
-        }
-        if r.category
-            .as_ref()
-            .is_some_and(|c| self.diagnostic_categories.contains(c))
-        {
-            m["entity_category"] = json!("diagnostic");
-        }
-        Some(m)
+    #[cfg(test)]
+    fn discovery_message(&self, device: &str, r: &Reading) -> Option<String> {
+        self.with_layout(|l| l.discovery_message(&entity(device, r)))
     }
 }
 
-/// `outside_temp` -> `Outside temp`.
-fn pretty(name: &str) -> String {
-    let words = name.replace('_', " ");
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(c) => c.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
-}
-
-/// Home Assistant device class and state class for a unit.
-fn classes(unit: Option<&str>) -> (Option<&'static str>, &'static str) {
-    match unit {
-        Some("°C") => (Some("temperature"), "measurement"),
-        Some("kWh" | "Wh" | "MWh") => (Some("energy"), "total_increasing"),
-        Some("W" | "kW") => (Some("power"), "measurement"),
-        Some("bar") => (Some("pressure"), "measurement"),
-        Some("h" | "min" | "s") => (Some("duration"), "measurement"),
-        Some("Hz") => (Some("frequency"), "measurement"),
-        Some("V") => (Some("voltage"), "measurement"),
-        _ => (None, "measurement"),
+fn entity<'a>(device: &'a str, r: &'a Reading) -> Entity<'a> {
+    Entity {
+        device,
+        name: &r.name,
+        unit: r.unit.as_deref(),
+        category: r.category.as_deref(),
+        has_label: r.label.is_some(),
+        numeric: matches!(r.value, Value::Number(_)),
     }
 }
 
 /// A value as MQTT payload: numbers without trailing `.0`.
 fn payload(value: &Value) -> String {
     match value {
-        Value::Number(n) => format!("{n}"),
+        Value::Number(n) => number_payload(*n),
         Value::Text(t) => t.clone(),
     }
 }
@@ -246,7 +205,7 @@ impl Plugin for MqttPlugin {
             options.set_keep_alive(Duration::from_secs(30));
             options.set_last_will(LastWill::new(
                 c.status_topic(),
-                "offline",
+                OFFLINE,
                 QoS::AtLeastOnce,
                 true,
             ));
@@ -276,10 +235,10 @@ impl Plugin for MqttPlugin {
                 return Ok(());
             };
             let mut out = Vec::new();
-            {
+            self.config.with_layout(|layout| {
                 let mut p = self.published.lock().unwrap_or_else(|e| e.into_inner());
                 for r in &d.readings {
-                    let topic = self.config.value_topic(&d.device, &r.name);
+                    let topic = layout.value_topic(&d.device, &r.name);
                     let mut changed = |topic: String, payload: String| {
                         if p.values.get(&topic) != Some(&payload) {
                             p.values.insert(topic.clone(), payload.clone());
@@ -287,19 +246,19 @@ impl Plugin for MqttPlugin {
                         }
                     };
                     if let Some(label) = &r.label {
-                        changed(format!("{topic}/label"), label.clone());
+                        changed(layout.label_topic(&d.device, &r.name), label.clone());
                     }
                     changed(topic, payload(&r.value));
                     if self.config.discovery
                         && p.seen.insert((d.device.clone(), r.name.clone()))
-                        && let Some(m) = self.config.discovery_message(&d.device, r)
+                        && let Some(m) = layout.discovery_message(&entity(&d.device, r))
                     {
-                        let topic = self.config.discovery_topic(&d.device, &r.name);
-                        p.discovery.insert(topic.clone(), m.to_string());
-                        out.push((topic, m.to_string()));
+                        let topic = layout.discovery_topic(&d.device, &r.name);
+                        p.discovery.insert(topic.clone(), m.clone());
+                        out.push((topic, m));
                     }
                 }
-            }
+            });
             for (topic, payload) in out {
                 self.publish(topic, payload);
             }
@@ -310,12 +269,8 @@ impl Plugin for MqttPlugin {
     fn stop(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             if let Some(client) = self.client.take() {
-                let _ = client.try_publish(
-                    self.config.status_topic(),
-                    QoS::AtLeastOnce,
-                    true,
-                    "offline",
-                );
+                let _ =
+                    client.try_publish(self.config.status_topic(), QoS::AtLeastOnce, true, OFFLINE);
                 let _ = client.try_disconnect();
             }
             if let Some(task) = self.task.take() {
@@ -349,7 +304,7 @@ async fn connection(
                 backoff = Duration::from_secs(1);
                 log::info!("MQTT: connected to {}:{}", config.host, config.port);
                 ctx.set_status(format!("connected to {}:{}", config.host, config.port));
-                let _ = client.try_publish(config.status_topic(), QoS::AtLeastOnce, true, "online");
+                let _ = client.try_publish(config.status_topic(), QoS::AtLeastOnce, true, ONLINE);
                 let p = published.lock().unwrap_or_else(|e| e.into_inner());
                 for (topic, payload) in p.discovery.iter().chain(&p.values) {
                     let _ =
@@ -399,51 +354,34 @@ mod tests {
     }
 
     #[test]
-    fn defaults_and_topics() {
+    fn defaults() {
         let c = config();
         assert_eq!(
             (c.host.as_str(), c.port, c.base_topic.as_str()),
             ("localhost", 1883, "ebus")
         );
-        assert_eq!(
-            c.value_topic("heatpump", "outside_temp"),
-            "ebus/heatpump/outside_temp"
-        );
-        assert_eq!(
-            c.discovery_topic("heatpump", "outside_temp"),
-            "homeassistant/sensor/ebus_heatpump/outside_temp/config"
-        );
+        assert_eq!(c.status_topic(), "ebus/status");
         assert_eq!(payload(&Value::Number(8.0)), "8");
         assert_eq!(payload(&Value::Number(8.3)), "8.3");
         assert!(toml::from_str::<MqttConfig>("typo = 1").is_err());
     }
 
     #[test]
-    fn discovery_messages() {
+    fn discovery_messages_are_unchanged() {
         let c = config();
+        let v = env!("CARGO_PKG_VERSION");
         let m = c
             .discovery_message(
                 "heatpump",
                 &reading("outside_temp", 8.3, Some("°C"), "outside", None),
             )
             .unwrap();
-        assert_eq!(m["name"], "Outside temp");
-        assert_eq!(m["state_topic"], "ebus/heatpump/outside_temp");
-        assert_eq!(m["device_class"], "temperature");
-        assert_eq!(m["state_class"], "measurement");
-        assert_eq!(m["unit_of_measurement"], "°C");
-        assert_eq!(m["availability_topic"], "ebus/status");
-        assert_eq!(m["device"]["identifiers"][0], "ebus_heatpump");
-        assert!(m.get("entity_category").is_none());
-
-        let m = c
-            .discovery_message(
-                "heatpump",
-                &reading("energy_heating", 39242.0, Some("kWh"), "energy", None),
+        assert_eq!(
+            m,
+            format!(
+                r#"{{"availability_topic":"ebus/status","device":{{"identifiers":["ebus_heatpump"],"model":"heatpump","name":"eBUS Heatpump"}},"device_class":"temperature","name":"Outside temp","object_id":"ebus_heatpump_outside_temp","origin":{{"name":"openebus-daemon","sw_version":"{v}"}},"state_class":"measurement","state_topic":"ebus/heatpump/outside_temp","unique_id":"ebus_heatpump_outside_temp","unit_of_measurement":"°C"}}"#
             )
-            .unwrap();
-        assert_eq!(m["state_class"], "total_increasing");
-
+        );
         let m = c
             .discovery_message(
                 "heatpump",
@@ -456,27 +394,15 @@ mod tests {
                 ),
             )
             .unwrap();
-        assert_eq!(m["state_topic"], "ebus/heatpump/operating_mode/label");
-        assert!(m.get("state_class").is_none());
-
-        let m = c
-            .discovery_message(
-                "heatpump",
-                &reading("compressor_mode", 0.0, None, "settings", None),
+        assert_eq!(
+            m,
+            format!(
+                r#"{{"availability_topic":"ebus/status","device":{{"identifiers":["ebus_heatpump"],"model":"heatpump","name":"eBUS Heatpump"}},"name":"Operating mode","object_id":"ebus_heatpump_operating_mode","origin":{{"name":"openebus-daemon","sw_version":"{v}"}},"state_topic":"ebus/heatpump/operating_mode/label","unique_id":"ebus_heatpump_operating_mode"}}"#
             )
-            .unwrap();
-        assert_eq!(m["entity_category"], "diagnostic");
-
-        assert!(
-            c.discovery_message("heatpump", &reading("reg_13086", 1.0, None, "energy", None))
-                .is_none()
         );
         assert!(
-            c.discovery_message(
-                "heatpump",
-                &reading("boiler_temp_0503", 1.0, None, "duplicates", None)
-            )
-            .is_none()
+            c.discovery_message("heatpump", &reading("reg_1", 1.0, None, "energy", None))
+                .is_none()
         );
     }
 }

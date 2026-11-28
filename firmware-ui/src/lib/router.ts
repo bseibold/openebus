@@ -1,5 +1,5 @@
 /** Tiny hash router, pure part (tested). The reactive part is router.svelte.ts. */
-export const ROUTES = ["status", "monitor", "settings", "update"] as const;
+export const ROUTES = ["status", "values", "monitor", "settings", "update"] as const;
 export type RouteName = (typeof ROUTES)[number];
 
 export interface Route {

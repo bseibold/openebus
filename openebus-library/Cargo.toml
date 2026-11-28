@@ -1,0 +1,18 @@
+[package]
+name        = "openebus-library"
+description = "The device definition library (definitions/) compiled into a static table, for the adapter firmware"
+version.workspace      = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+build                  = "build.rs"
+
+# no_std + alloc: the table is a `static` (in flash on the adapter).
+[dependencies]
+ebus-decode = { path = "../ebus-decode", default-features = false }
+
+[build-dependencies]
+ebus-decode = { path = "../ebus-decode", features = ["codegen"] }
+
+[dev-dependencies]
+ebus-decode = { path = "../ebus-decode" }

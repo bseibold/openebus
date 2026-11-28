@@ -357,34 +357,7 @@ log (`nc <ip> 3333`, lines `rollback:`). The unit tests of the decisions
 Done: RX/TX polarity, LED polarity and sending on the v5 board (arbitration
 delay 4321 µs with `ARBITRATION_ADVANCE_US = 0`).
 
-## Idea: a standalone adapter
+## Standalone adapter
 
-Decoding, MQTT and polling on the adapter itself, so it needs no host.
-Checked, not started:
-
-```mermaid
-flowchart LR
-    bus(["eBUS"]) --> fw["adapter firmware<br/>+ decoding tables in flash<br/>+ latest values in RAM<br/>+ MQTT client + polling"]
-    fw -- MQTT --> broker["MQTT broker"] --> ha["Home Assistant"]
-```
-
-- **Decoding:** port `ebus-decode` to `no_std` + alloc (file loading stays an
-  optional feature for hosts) and generate fixed tables from the definition
-  library at build time. Names, units, labels and texts then live in flash;
-  the whole library (590 KB of TOML, 41 device files) is estimated at
-  150–250 KB of tables. Which device type is at which address becomes a
-  setting.
-- **Latest values:** no strings in RAM. Per value an index into the tables
-  (2 bytes), the value (4), the time (4) and flags (changed, discovery sent):
-  about 12 bytes, ~5 KB for 400 values. A fixed array with one slot per
-  field of the configured devices needs no allocation.
-- **MQTT:** an embedded async MQTT client as one more task and socket:
-  retained per-value topics and Home Assistant discovery. A few KB of
-  buffers.
-- **Polling:** read list as a setting; requests go straight into the bus
-  driver's queue, paced as on the host.
-- **Shared code:** the poll and MQTT logic in `no_std` crates used by both the
-  firmware and host programs.
-- **Budget:** firmware about 1.2 of 1.98 MB per app slot; about 75–80 KB of
-  the ~90 KB free heap left (to be checked under load). History and databases
-  stay on a host (fed from MQTT if needed).
+Decoding, values, MQTT and polling on the adapter itself: see
+[standalone.md](standalone.md).

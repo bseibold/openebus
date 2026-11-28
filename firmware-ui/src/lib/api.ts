@@ -1,3 +1,4 @@
+import type { DeviceSetting, LibraryType, ValuesResponse } from "./values";
 /** The adapter's HTTP API (see firmware/src/http.rs). */
 
 export interface Config {
@@ -71,6 +72,29 @@ export interface Updates {
 }
 
 export type UpdatesUpdate = Partial<Pick<Updates, "auto" | "channel" | "interval_h">> & { server?: string };
+
+/** MQTT publishing (`GET /api/mqtt`). The password is never returned. */
+export interface Mqtt {
+  enabled: boolean;
+  host: string;
+  port: number;
+  username: string;
+  password_set: boolean;
+  base_topic: string;
+  discovery: boolean;
+  discovery_prefix: string;
+  client_id: string;
+  state: "off" | "connecting" | "connected" | "error";
+  last_error?: string;
+  published: number;
+  /** Seconds since the connection was made. */
+  connected_s?: number;
+}
+
+/** `password: ""` removes the password; leave it out to keep it. */
+export type MqttUpdate = Partial<
+  Pick<Mqtt, "enabled" | "host" | "port" | "username" | "base_topic" | "discovery" | "discovery_prefix" | "client_id">
+> & { password?: string };
 
 export interface Status {
   firmware: {
@@ -185,7 +209,14 @@ export const api = {
     request<Updates>("POST", "/api/updates", password, update),
   checkUpdates: (password: string | null) => request<Updates>("POST", "/api/updates/check", password, {}),
   installUpdates: (password: string | null) => request<unknown>("POST", "/api/updates/install", password, {}),
+  mqtt: (password: string | null) => request<Mqtt>("GET", "/api/mqtt", password),
+  setMqtt: (password: string | null, update: MqttUpdate) => request<Mqtt>("POST", "/api/mqtt", password, update),
   reboot: (password: string | null) => request<unknown>("POST", "/api/reboot", password, {}),
+  values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`, null),
+  library: () => request<{ types: LibraryType[] }>("GET", "/api/library", null),
+  devices: () => request<DeviceSetting[]>("GET", "/api/devices", null),
+  setDevices: (password: string | null, devices: DeviceSetting[]) =>
+    request<DeviceSetting[]>("POST", "/api/devices", password, devices),
 };
 
 /** The final line of the upload's streamed answer: `DONE:..` or `ERROR:..`. */

@@ -10,6 +10,7 @@ default-run  = "openebus-daemon"
 
 [dependencies]
 openebus          = { path = "../openebus" }
+openebus-mqtt     = { path = "../openebus-mqtt" }
 ebus-decode       = { path = "../ebus-decode" }
 anyhow            = "1"
 argon2            = { version = "0.5", features = ["std"] }

@@ -27,6 +27,9 @@ test-hang-boot = ["test-hang"]
 # during the trial of a new firmware, so it is rolled back at the deadline
 # (shorten it with OPENEBUS_TRIAL_DEADLINE_S=<seconds> at build time).
 test-no-health = []
+# Decoding test, never in normal builds: publishes a fixed list of telegrams
+# (Wolf CHA at 08, a date/time broadcast) every 2 s as if from the bus.
+test-replay = []
 
 # Boards: exactly one must be enabled. Each board selects its chip below.
 # To add a board: add a feature here, a module in src/board/, and see README.md.
@@ -91,6 +94,9 @@ serde = { version = "1", default-features = false, features = ["derive", "alloc"
 edge-ws = { version = "0.8.0", features = ["io", "log"] }
 openebus-device = { version = "0.1.0", path = "../openebus-device" }
 openebus-image = { path = "../openebus-image" }
+ebus-decode = { path = "../ebus-decode", default-features = false }
+openebus-library = { path = "../openebus-library" }
+openebus-mqtt = { path = "../openebus-mqtt" }
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
@@ -104,6 +110,12 @@ codegen-units = 1     # LLVM can perform better optimizations using a single thr
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
+
+# The generated definition table (1 MB of source) needs no debug info.
+[profile.release.package.openebus-library]
+debug = 0
+[profile.dev.package.openebus-library]
+debug = 0
 
 [build-dependencies]
 flate2 = "1.1"
