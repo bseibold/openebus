@@ -124,11 +124,11 @@ pub fn measure_image() {
         .ok()
         .and_then(|ota| ota.booted_partition())
         .or_else(|| {
-            let compiled = &image::FIRMWARE_BLOCK.as_bytes()[..104];
+            let compiled = image::FIRMWARE_BLOCK.as_bytes();
             slots.iter().position(|&(offset, _)| {
-                let mut block = [0u8; 104];
+                let mut block = [0u8; openebus_image::BLOCK_SIZE];
                 let at = offset + openebus_image::BLOCK_OFFSET as u32;
-                ReadStorage::read(&mut flash, at, &mut block).is_ok() && block == compiled
+                ReadStorage::read(&mut flash, at, &mut block).is_ok() && block == *compiled
             })
         });
     let Some(&(offset, size)) = booted.and_then(|i| slots.get(i)) else {
@@ -146,6 +146,27 @@ pub fn running_slot() -> Option<(u32, u32)> {
     use core::sync::atomic::Ordering;
     let size = SLOT_SIZE.load(Ordering::Relaxed);
     (size != 0).then(|| (SLOT_OFFSET.load(Ordering::Relaxed), size))
+}
+
+/// Size of the app slot an update goes into (the other OTA slot), from the
+/// partition table.
+pub fn inactive_slot_size() -> Option<u32> {
+    inactive_slot().map(|(_, size)| size)
+}
+
+/// Offset and size of the app slot an update goes into (the other OTA slot),
+/// from the partition table.
+pub fn inactive_slot() -> Option<(u32, u32)> {
+    use openebus_device::image::{PARTITION_TABLE, app_slots};
+    let (running, size) = running_slot()?;
+    let mut table = [0u8; 32 * 16];
+    ReadStorage::read(&mut flash(), PARTITION_TABLE, &mut table).ok()?;
+    let slots = app_slots(&table);
+    slots
+        .iter()
+        .find(|&&(offset, _)| offset != running)
+        .copied()
+        .or(Some((running, size)))
 }
 
 /// Size of the running firmware image and of its app slot, if known.

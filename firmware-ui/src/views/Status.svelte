@@ -16,7 +16,7 @@
         ? { text: t("status.signed_test"), cls: "warn" }
         : { text: t("status.signed_by", { keys: sig.signed_by.join(", ") }), cls: "ok" };
     }
-    const cls = { pending: "", unsigned: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[sig];
+    const cls = { pending: "", unsigned: "warn", untrusted: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[sig];
     return { text: t(`status.sig_${sig}`), cls };
   });
 </script>
@@ -35,6 +35,8 @@
         <dd>{s.firmware.channel}</dd>
         <dt>{t("status.signature")}</dt>
         <dd><span class="badge {signature.cls}">{signature.text}</span></dd>
+        <dt>{t("status.secure_version")}</dt>
+        <dd class="num">{s.firmware.secure_version}</dd>
         <dt>{t("status.board")}</dt>
         <dd>{s.board}</dd>
         <dt>{t("status.uptime")}</dt>

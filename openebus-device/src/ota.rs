@@ -4,15 +4,18 @@
 //! `docs/firmware-signing.md`. An upload is rejected before anything is
 //! written to flash if its header does not pass [`check_header`]; if it passes,
 //! the response is streamed: `PROGRESS:<received>,<total>` lines, then a final
-//! `DONE:` or `ERROR:` line. The slot is activated only after the signature
-//! over the whole image verified.
+//! `DONE:` or `ERROR:` line. The signature sector is the last 4096 bytes of the
+//! upload, so the signature can only be verified at the end; the slot is
+//! activated only after that.
 
+use alloc::boxed::Box;
 use alloc::format;
+use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use embedded_io_async::{Read, Write};
 use openebus_image::{
-    Digest, HEADER_LEN, Metadata, SLOT_COUNT, Slot, TRAILER_LEN, key_id, slots, verify,
+    Digest, HEADER_LEN, Metadata, Outcome, SECTOR_SIZE, SectorReport, verify_sector,
 };
 
 use crate::http::Request;
@@ -89,8 +92,13 @@ pub fn update_allowed(running: &Metadata<'_>, new: &Metadata<'_>) -> Result<(), 
 #[derive(Debug, Clone, Copy)]
 pub struct Running<'a> {
     pub metadata: Metadata<'a>,
-    /// Public keys the firmware trusts.
+    /// Public keys (key ids) the firmware trusts.
     pub trusted_keys: &'a [[u8; 32]],
+    /// Size of the app slot the update goes into.
+    pub slot_size: u32,
+    /// Milliseconds since some start, to log how long the RSA verification
+    /// took.
+    pub now_ms: fn() -> u64,
 }
 
 /// Why an update is rejected.
@@ -100,14 +108,15 @@ pub enum OtaError {
     Layout(openebus_image::Error),
     /// The update policy refuses the image.
     Policy(PolicyError),
-    /// Unsigned image (`signed_len` 0 or all slots empty).
+    /// The image is larger than the app slot.
+    TooLarge,
+    /// Unsigned image: the size is not a multiple of 4096 (header check) or
+    /// the signature sector holds no signature block (end).
     Unsigned,
-    /// `signed_len` is not the upload size minus the 33 trailer bytes.
-    SignedLen,
-    /// No slot holds a key id the firmware trusts.
+    /// Signature blocks present, none by a trusted key.
     UntrustedKey,
-    /// A trusted key's slot (or all) holds an invalid signature: the image
-    /// was modified or damaged.
+    /// A block by a trusted key does not verify (and no other does): the
+    /// image was modified or damaged.
     BadSignature,
     /// The upload ended early or the connection was lost.
     ConnectionLost,
@@ -129,8 +138,8 @@ impl OtaError {
             OtaError::Layout(_) => "not an openebus firmware image",
             OtaError::Policy(PolicyError::Board) => "image is for another board",
             OtaError::Policy(PolicyError::Chip) => "image is for another chip",
+            OtaError::TooLarge => "image does not fit the update slot",
             OtaError::Unsigned => "image is not signed",
-            OtaError::SignedLen => "signed length does not match the image size",
             OtaError::UntrustedKey => "image is not signed by a trusted key",
             OtaError::BadSignature => "invalid signature, image modified or damaged",
             OtaError::ConnectionLost => "connection lost",
@@ -142,27 +151,13 @@ impl OtaError {
     }
 
     /// HTTP status line for an error that is reported before the streamed
-    /// response started ([`OtaError::is_early`]).
+    /// response started ([`OtaOutcome::Rejected`]).
     pub fn http_status(&self) -> &'static str {
         match self {
-            OtaError::Layout(_) | OtaError::SignedLen | OtaError::Policy(_) => "400 Bad Request",
+            OtaError::Layout(_) | OtaError::Policy(_) | OtaError::TooLarge => "400 Bad Request",
             OtaError::Unsigned | OtaError::UntrustedKey | OtaError::BadSignature => "403 Forbidden",
             _ => "500 Internal Server Error",
         }
-    }
-
-    /// Rejected by the header check, before the response stream started and
-    /// before anything was written to the sink. The caller answers with
-    /// [`OtaError::http_status`].
-    pub fn is_early(&self) -> bool {
-        matches!(
-            self,
-            OtaError::Layout(_)
-                | OtaError::Policy(_)
-                | OtaError::Unsigned
-                | OtaError::SignedLen
-                | OtaError::UntrustedKey
-        )
     }
 }
 
@@ -172,20 +167,22 @@ impl OtaError {
 /// [`HEADER_LEN`] (a foreign image); if it holds a firmware block, the
 /// update policy applies, otherwise the image must be an ESP app image for
 /// the running chip and the metadata is `None` (no board check possible).
-/// Returns the metadata and the slots.
+/// An image that exceeds the slot is [`OtaError::TooLarge`] in both modes.
 pub fn check_header<'a>(
     header: &'a [u8],
     size: u32,
     running: &Running<'_>,
     signature: SignatureCheck,
-) -> Result<(Option<Metadata<'a>>, [Slot; SLOT_COUNT]), OtaError> {
+) -> Result<Option<Metadata<'a>>, OtaError> {
+    if size > running.slot_size {
+        return Err(OtaError::TooLarge);
+    }
     if signature == SignatureCheck::Skip {
         // the signature is judged (and only logged) by `receive`
         return match Metadata::parse(header) {
             Ok(meta) => {
                 update_allowed(&running.metadata, &meta).map_err(OtaError::Policy)?;
-                let slots = slots(header).map_err(OtaError::Layout)?;
-                Ok((Some(meta), slots))
+                Ok(Some(meta))
             }
             Err(_) => {
                 // no openebus block: at least an ESP app image for this chip
@@ -196,32 +193,21 @@ pub fn check_header<'a>(
                 if chip != running.metadata.chip_id {
                     return Err(OtaError::Policy(PolicyError::Chip));
                 }
-                let empty = Slot {
-                    key_id: [0; 8],
-                    signature: [0; 64],
-                };
-                Ok((None, [empty; SLOT_COUNT]))
+                Ok(None)
             }
         };
     }
     let meta = Metadata::parse(header).map_err(OtaError::Layout)?;
     update_allowed(&running.metadata, &meta).map_err(OtaError::Policy)?;
-    if meta.signed_len == 0 {
+    if !is_signable_size(size as usize) {
         return Err(OtaError::Unsigned);
     }
-    if meta.signed_len as usize + TRAILER_LEN != size as usize {
-        return Err(OtaError::SignedLen);
-    }
-    let slots = slots(header).map_err(OtaError::Layout)?;
-    if slots.iter().all(Slot::is_empty) {
-        return Err(OtaError::Unsigned);
-    }
-    let trusted =
-        |s: &Slot| !s.is_empty() && running.trusted_keys.iter().any(|k| key_id(k) == s.key_id);
-    if !slots.iter().any(trusted) {
-        return Err(OtaError::UntrustedKey);
-    }
-    Ok((Some(meta), slots))
+    Ok(Some(meta))
+}
+
+/// A signed image is the 4096-aligned ESP image plus the signature sector.
+fn is_signable_size(size: usize) -> bool {
+    size.is_multiple_of(SECTOR_SIZE) && size >= 2 * SECTOR_SIZE
 }
 
 /// Magic byte at offset 0 of an ESP app image.
@@ -248,9 +234,43 @@ pub trait OtaSink {
 pub enum OtaOutcome {
     /// The image is written, verified and activated: restart now.
     Done,
-    /// Rejected or failed. For [`OtaError::is_early`] nothing was sent to the
-    /// socket yet.
+    /// Rejected by the header check: nothing was written to the sink or sent
+    /// to the socket. The caller answers with [`OtaError::http_status`].
+    Rejected(OtaError),
+    /// Failed after the response stream started; the `ERROR:` line was sent.
     Failed(OtaError),
+}
+
+/// The digest of everything before the last 4096 bytes, and those last 4096
+/// bytes (the signature sector), collected while the image streams past.
+struct Tracker {
+    digest: Digest,
+    /// Offset of the signature sector (upload size minus 4096).
+    sector_at: usize,
+    sector: Vec<u8>,
+}
+
+impl Tracker {
+    fn new(size: usize) -> Self {
+        Self {
+            digest: Digest::new(),
+            sector_at: size - SECTOR_SIZE,
+            sector: Vec::with_capacity(SECTOR_SIZE),
+        }
+    }
+
+    fn update(&mut self, chunk: &[u8]) {
+        let pos = self.digest.position() + self.sector.len();
+        let data = self.sector_at.saturating_sub(pos).min(chunk.len());
+        self.digest.update(&chunk[..data]);
+        self.sector.extend_from_slice(&chunk[data..]);
+    }
+
+    /// Verifies the sector against the digest, once all bytes arrived.
+    fn report(self, trusted: &[[u8; 32]]) -> Option<SectorReport> {
+        let sector: Box<[u8; SECTOR_SIZE]> = self.sector.into_boxed_slice().try_into().ok()?;
+        Some(verify_sector(&self.digest.finalize(), &sector, trusted))
+    }
 }
 
 /// Receives the body into `sink`, streaming progress to `socket`.
@@ -269,19 +289,23 @@ where
 {
     let total_len = params.size as usize;
     let mut initial = initial;
+    let rejected = OtaOutcome::Rejected;
 
     // The header: the first network chunk may be smaller than HEADER_LEN.
     // A skipped check accepts foreign images, which may be shorter.
     let skip = params.signature == SignatureCheck::Skip;
+    if params.size > running.slot_size {
+        return rejected(OtaError::TooLarge);
+    }
     let mut header = [0u8; HEADER_LEN];
     let need = if skip {
         if total_len < ESP_HEADER_LEN {
-            return OtaOutcome::Failed(OtaError::Layout(openebus_image::Error::TooShort));
+            return rejected(OtaError::Layout(openebus_image::Error::TooShort));
         }
         total_len.min(HEADER_LEN)
     } else {
-        if total_len < HEADER_LEN + TRAILER_LEN {
-            return OtaOutcome::Failed(OtaError::Layout(openebus_image::Error::TooShort));
+        if total_len < HEADER_LEN {
+            return rejected(OtaError::Layout(openebus_image::Error::TooShort));
         }
         HEADER_LEN
     };
@@ -299,20 +323,14 @@ where
             Ok(n) => len += n,
         }
     }
-    let (meta, slots) = match check_header(&header[..need], params.size, running, params.signature)
-    {
-        Ok(ok) => ok,
-        Err(e) => return OtaOutcome::Failed(e),
+    let meta = match check_header(&header[..need], params.size, running, params.signature) {
+        Ok(meta) => meta,
+        Err(e) => return rejected(e),
     };
-    let mut digest = match meta
-        .as_ref()
-        .map(|m| (Digest::new(m.signed_len), m.signed_len))
-    {
-        Some((Ok(d), signed_len)) if signed_len as usize + TRAILER_LEN == total_len => Some(d),
-        // unsigned, inconsistent or foreign: only acceptable when skipping
-        _ if skip => None,
-        _ => return OtaOutcome::Failed(OtaError::SignedLen),
-    };
+    // digest and signature sector: always when signing is required (the
+    // header check made sure the size fits); when skipping, if the size
+    // allows a signature sector, only to log what it says
+    let mut tracker = is_signable_size(total_len).then(|| Tracker::new(total_len));
     if skip {
         log::warn!("OTA: signature check skipped by request");
     }
@@ -339,8 +357,8 @@ where
     let mut complete;
     let mut next: &[u8] = &header[..need];
     let outcome = loop {
-        if let Some(d) = digest.as_mut() {
-            d.update(next);
+        if let Some(t) = tracker.as_mut() {
+            t.update(next);
         }
         match sink.write(next) {
             Ok(done) => complete = done,
@@ -354,15 +372,7 @@ where
             .write_all(format!("PROGRESS:{total},{total_len}\n").as_bytes())
             .await;
         if total >= total_len {
-            break finish(
-                sink,
-                digest,
-                &slots,
-                running,
-                complete,
-                skip,
-                meta.is_none(),
-            );
+            break finish(sink, tracker, running, complete, skip, meta.is_none());
         }
 
         // fill one chunk (or up to the end of the body)
@@ -389,20 +399,19 @@ where
 
     let line = match outcome {
         OtaOutcome::Done => "DONE:OTA Update Successful. Restarting...\n".into(),
-        OtaOutcome::Failed(e) => format!("ERROR:{}\n", e.message()),
+        OtaOutcome::Failed(e) | OtaOutcome::Rejected(e) => format!("ERROR:{}\n", e.message()),
     };
     let _ = socket.write_all(line.as_bytes()).await;
     let _ = socket.flush().await;
     outcome
 }
 
-/// Verifies the signature over the whole image; activates only on success.
-/// With `skip` the signature is still evaluated and logged, but never
-/// refuses the image.
+/// Verifies the signature sector against the digest of the image; activates
+/// only on success. With `skip` the signature is still evaluated and logged
+/// (if there can be one), but never refuses the image.
 fn finish<K: OtaSink>(
     sink: &mut K,
-    digest: Option<Digest>,
-    slots: &[Slot; SLOT_COUNT],
+    tracker: Option<Tracker>,
     running: &Running<'_>,
     complete: bool,
     skip: bool,
@@ -411,22 +420,36 @@ fn finish<K: OtaSink>(
     if !complete {
         return OtaOutcome::Failed(OtaError::Incomplete);
     }
-    let result = digest.map(|d| verify(&d.finalize(), slots, running.trusted_keys));
+    let started = (running.now_ms)();
+    let report = tracker.and_then(|t| t.report(running.trusted_keys));
+    let outcome = report.map(|r| r.outcome());
+    if report.is_some_and(|r| {
+        r.blocks
+            .iter()
+            .any(|b| !matches!(b, openebus_image::BlockStatus::Empty))
+    }) {
+        log::info!(
+            "OTA: RSA signature verification took {} ms",
+            (running.now_ms)().saturating_sub(started)
+        );
+    }
     if skip {
-        match result {
-            None if foreign => {
-                log::warn!("OTA: signature check skipped by request: foreign image, no signature")
-            }
-            None => log::warn!("OTA: signature check skipped by request: image unsigned"),
-            Some(Ok(by)) => log::warn!(
-                "OTA: signature check skipped by request: image signed by a trusted key ({by:?})"
-            ),
-            Some(Err(_)) => {
-                log::warn!("OTA: signature check skipped by request: INVALID signature")
-            }
+        let image = if foreign { "foreign image, " } else { "" };
+        let what = match outcome {
+            None => "no signature sector (size not a multiple of 4096)",
+            Some(Outcome::Unsigned) => "image unsigned",
+            Some(Outcome::Signed) => "image signed by a trusted key",
+            Some(Outcome::Untrusted) => "image signed only by untrusted keys",
+            Some(Outcome::Invalid) => "INVALID signature",
+        };
+        log::warn!("OTA: signature check skipped by request: {image}{what}");
+    } else {
+        match outcome {
+            Some(Outcome::Signed) => {}
+            Some(Outcome::Unsigned) | None => return OtaOutcome::Failed(OtaError::Unsigned),
+            Some(Outcome::Untrusted) => return OtaOutcome::Failed(OtaError::UntrustedKey),
+            Some(Outcome::Invalid) => return OtaOutcome::Failed(OtaError::BadSignature),
         }
-    } else if !matches!(result, Some(Ok(_))) {
-        return OtaOutcome::Failed(OtaError::BadSignature);
     }
     match sink.finish() {
         Ok(()) => OtaOutcome::Done,
@@ -450,19 +473,18 @@ mod tests {
     extern crate std;
     use std::collections::VecDeque;
     use std::string::String;
+    use std::sync::OnceLock;
     use std::vec;
     use std::vec::Vec;
 
     use embassy_futures::block_on;
     use embedded_io_async::ErrorType;
-    use openebus_image::{APP_DESC_MAGIC, BLOCK_OFFSET, Block, SLOTS_END, esp, keys, sign};
+    use openebus_image::{APP_DESC_MAGIC, BLOCK_OFFSET, Block, HEADER_LEN, esp, keys, sign};
 
     use super::*;
     use crate::http::parse;
 
-    const SEED_A: [u8; 32] = [1; 32];
-    const SEED_B: [u8; 32] = [2; 32];
-    const SEED_C: [u8; 32] = [3; 32];
+    const SLOT: u32 = 0x1f0000;
 
     /// Socket delivering `input` in pieces, recording output.
     struct MockSocket {
@@ -531,15 +553,36 @@ mod tests {
         }
     }
 
-    fn pubkey(seed: &[u8; 32]) -> [u8; 32] {
-        keys::public_key(seed)
+    // keys a..c of the image crate's fixtures (private PEMs; the public half is used for trust)
+    const KEY_PEMS: [&str; 3] = [
+        include_str!("../../openebus-image/tests/fixtures/keys/a.pem"),
+        include_str!("../../openebus-image/tests/fixtures/keys/b.pem"),
+        include_str!("../../openebus-image/tests/fixtures/keys/c.pem"),
+    ];
+    const A: usize = 0;
+    const B: usize = 1;
+    const C: usize = 2;
+
+    fn key_id(k: usize) -> [u8; 32] {
+        keys::key_id(&keys::parse_public_pem(KEY_PEMS[k]).unwrap()).unwrap()
+    }
+
+    fn sign_with(file: &[u8], ks: &[usize]) -> Vec<u8> {
+        let mut v = file.to_vec();
+        for &k in ks {
+            v = sign::sign(&v, &keys::parse_private_pem(KEY_PEMS[k]).unwrap())
+                .unwrap()
+                .0;
+        }
+        v
     }
 
     fn put32(v: &mut Vec<u8>, x: u32) {
         v.extend_from_slice(&x.to_le_bytes());
     }
 
-    /// Unsigned synthetic ESP image for `board`/`chip`, a few KB long.
+    /// Unsigned synthetic ESP image for `board`/`chip`, a few 4 KB sectors
+    /// long, as `espflash save-image` writes it (not padded).
     fn image(board: &str, chip: u16) -> Vec<u8> {
         let mut v = vec![0xe9, 3, 2, 0x2f];
         put32(&mut v, 0x4200_0000);
@@ -547,13 +590,13 @@ mod tests {
         v[12..14].copy_from_slice(&5u16.to_le_bytes());
         v.resize(24, 0);
         v[23] = 1;
-        let seg0 = 0x2c0 - 0x20 + 1000;
+        let seg0 = HEADER_LEN - 0x20 + 6000;
         put32(&mut v, 0x3c00_0020);
         put32(&mut v, seg0 as u32);
         let mut data: Vec<u8> = (0..seg0).map(|i| (i * 7 + 3) as u8).collect();
         data[..4].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
         let block = Block::new(board, "1.2.3", "dev", "5b6ef7f0", chip, 0, 1_700_000_000);
-        data[BLOCK_OFFSET - 0x20..SLOTS_END - 0x20].copy_from_slice(block.as_bytes());
+        data[BLOCK_OFFSET - 0x20..HEADER_LEN - 0x20].copy_from_slice(block.as_bytes());
         v.extend_from_slice(&data);
         for (addr, len) in [(0x3fc8_0000u32, 603usize), (0x4200_0020, 1001)] {
             put32(&mut v, addr);
@@ -566,23 +609,41 @@ mod tests {
         v
     }
 
-    fn signed(board: &str, chip: u16, seeds: &[&[u8; 32]]) -> Vec<u8> {
+    /// Unsigned image, padded to 4096, with an empty (0xFF) signature sector.
+    fn aligned_empty_sector(board: &str, chip: u16) -> Vec<u8> {
         let mut v = image(board, chip);
-        for seed in seeds {
-            sign::sign_image(&mut v, seed).unwrap();
-        }
+        v.resize(v.len().next_multiple_of(4096) + 4096, 0xff);
         v
     }
 
-    fn running(trusted: &[[u8; 32]]) -> (Vec<u8>, Vec<[u8; 32]>) {
-        (image("ebus-v5", 5), trusted.to_vec())
+    /// Signed images, made once (RSA is slow in debug builds).
+    struct Fixtures {
+        a: Vec<u8>,
+        c: Vec<u8>,
+        c_then_b: Vec<u8>,
+    }
+
+    fn fixtures() -> &'static Fixtures {
+        static F: OnceLock<Fixtures> = OnceLock::new();
+        F.get_or_init(|| {
+            let img = image("ebus-v5", 5);
+            Fixtures {
+                a: sign_with(&img, &[A]),
+                c: sign_with(&img, &[C]),
+                c_then_b: sign_with(&img, &[C, B]),
+            }
+        })
+    }
+
+    fn clock() -> u64 {
+        0
     }
 
     /// Runs `receive` with the running firmware "ebus-v5"/5 trusting `trusted`.
     /// The first `split` bytes come as `initial`, the rest in pieces of `piece`.
     fn run(
         img: &[u8],
-        trusted: &[[u8; 32]],
+        trusted: &[usize],
         split: usize,
         piece: usize,
         sink: &mut MockSink,
@@ -590,18 +651,22 @@ mod tests {
         run_with(img, trusted, split, piece, sink, SignatureCheck::Required)
     }
 
-    fn run_with(
+    fn run_slot(
         img: &[u8],
-        trusted: &[[u8; 32]],
+        trusted: &[usize],
+        slot_size: u32,
         split: usize,
         piece: usize,
         sink: &mut MockSink,
         signature: SignatureCheck,
     ) -> (OtaOutcome, String) {
-        let (run_img, keys) = running(trusted);
+        let run_img = image("ebus-v5", 5);
+        let keys: Vec<[u8; 32]> = trusted.iter().map(|&k| key_id(k)).collect();
         let running = Running {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
+            slot_size,
+            now_ms: clock,
         };
         let mut socket = MockSocket {
             input: img[split..].chunks(piece).map(|p| p.to_vec()).collect(),
@@ -624,23 +689,33 @@ mod tests {
         (outcome, String::from_utf8(socket.output).unwrap())
     }
 
-    fn rejected_early(img: &[u8], trusted: &[[u8; 32]], err: OtaError) {
+    fn run_with(
+        img: &[u8],
+        trusted: &[usize],
+        split: usize,
+        piece: usize,
+        sink: &mut MockSink,
+        signature: SignatureCheck,
+    ) -> (OtaOutcome, String) {
+        run_slot(img, trusted, SLOT, split, piece, sink, signature)
+    }
+
+    fn rejected_early(img: &[u8], trusted: &[usize], err: OtaError) {
         let mut sink = MockSink::default();
         let (outcome, output) = run(img, trusted, img.len(), 1000, &mut sink);
-        assert_eq!(outcome, OtaOutcome::Failed(err));
-        assert!(err.is_early());
+        assert_eq!(outcome, OtaOutcome::Rejected(err));
         assert!(!sink.begun && sink.written.is_empty() && !sink.finished);
         assert!(output.is_empty(), "nothing sent: {output:?}");
     }
 
     #[test]
     fn valid_signed_image() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
+        let img = &fixtures().a;
         let mut sink = MockSink::default();
-        let (outcome, output) = run(&img, &[pubkey(&SEED_A)], 20, 500, &mut sink);
+        let (outcome, output) = run(img, &[A], 20, 500, &mut sink);
         assert_eq!(outcome, OtaOutcome::Done);
         assert!(sink.finished);
-        assert_eq!(sink.written, img);
+        assert_eq!(&sink.written, img);
         assert!(output.starts_with("HTTP/1.1 200 OK\r\n"));
         assert!(output.contains(&format!("PROGRESS:{0},{0}\n", img.len())));
         assert!(output.ends_with("DONE:OTA Update Successful. Restarting...\n"));
@@ -648,24 +723,37 @@ mod tests {
 
     #[test]
     fn header_split_in_small_chunks() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
+        let img = &fixtures().a;
         let mut sink = MockSink::default();
-        let (outcome, _) = run(&img, &[pubkey(&SEED_A)], 3, 7, &mut sink);
+        let (outcome, _) = run(img, &[A], 3, 7, &mut sink);
         assert_eq!(outcome, OtaOutcome::Done);
-        assert_eq!(sink.written, img);
+        assert_eq!(&sink.written, img);
         assert!(sink.finished);
     }
 
     #[test]
+    fn chunk_sizes_around_the_sector_boundary() {
+        let img = &fixtures().a;
+        for piece in [1000, 4095, 4096, 4097, 5000] {
+            let mut sink = MockSink::default();
+            let (outcome, _) = run(img, &[A, B], 0, piece, &mut sink);
+            assert_eq!(outcome, OtaOutcome::Done, "piece {piece}");
+        }
+    }
+
+    #[test]
     fn extra_bytes_are_not_written() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
+        let img = &fixtures().a;
         let mut with_garbage = img.clone();
         with_garbage.extend([0xee; 8]);
         let mut sink = MockSink::default();
-        let (run_img, keys) = running(&[pubkey(&SEED_A)]);
+        let run_img = image("ebus-v5", 5);
+        let keys = [key_id(A)];
         let running = Running {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
+            slot_size: SLOT,
+            now_ms: clock,
         };
         let mut socket = MockSocket {
             input: VecDeque::new(),
@@ -685,15 +773,15 @@ mod tests {
             &mut [0u8; 64],
         ));
         assert_eq!(outcome, OtaOutcome::Done);
-        assert_eq!(sink.written, img);
+        assert_eq!(&sink.written, img);
     }
 
     #[test]
-    fn tampered_after_header_is_rejected_at_the_end() {
-        let mut img = signed("ebus-v5", 5, &[&SEED_A]);
+    fn tampered_is_rejected_at_the_end() {
+        let mut img = fixtures().a.clone();
         img[0x2c0 + 500] ^= 1;
         let mut sink = MockSink::default();
-        let (outcome, output) = run(&img, &[pubkey(&SEED_A)], 0, 333, &mut sink);
+        let (outcome, output) = run(&img, &[A], 0, 333, &mut sink);
         assert_eq!(outcome, OtaOutcome::Failed(OtaError::BadSignature));
         assert!(sink.begun);
         assert!(!sink.finished);
@@ -702,96 +790,146 @@ mod tests {
     }
 
     #[test]
-    fn tampered_signature_is_rejected_at_the_end() {
-        let mut img = signed("ebus-v5", 5, &[&SEED_A]);
-        img[SLOTS_START_FOR_TEST + 20] ^= 1;
+    fn tampered_padding_is_rejected_at_the_end() {
+        // the 0xFF padding is covered by the digest as well
+        let mut img = fixtures().a.clone();
+        let sector = img.len() - 4096;
+        img[sector - 1] = 0;
         let mut sink = MockSink::default();
-        let (outcome, _) = run(&img, &[pubkey(&SEED_A)], 0, 333, &mut sink);
+        let (outcome, _) = run(&img, &[A], 0, 333, &mut sink);
         assert_eq!(outcome, OtaOutcome::Failed(OtaError::BadSignature));
         assert!(!sink.finished);
     }
-    const SLOTS_START_FOR_TEST: usize = openebus_image::SLOTS_START;
 
     #[test]
-    fn untrusted_key_rejected_before_begin() {
-        let img = signed("ebus-v5", 5, &[&SEED_C]);
-        rejected_early(&img, &[pubkey(&SEED_A)], OtaError::UntrustedKey);
+    fn damaged_signature_block_is_rejected_at_the_end() {
+        // a block with a broken CRC is not present: unsigned
+        let mut img = fixtures().a.clone();
+        let sector = img.len() - 4096;
+        img[sector + 20] ^= 1;
+        let mut sink = MockSink::default();
+        let (outcome, _) = run(&img, &[A], 0, 333, &mut sink);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::Unsigned));
+        assert!(!sink.finished);
+    }
+
+    #[test]
+    fn untrusted_key_rejected_at_the_end() {
+        let img = &fixtures().c;
+        let mut sink = MockSink::default();
+        let (outcome, output) = run(img, &[A], 0, 700, &mut sink);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::UntrustedKey));
+        assert!(sink.begun && !sink.finished);
+        assert!(output.ends_with("ERROR:image is not signed by a trusted key\n"));
     }
 
     #[test]
     fn wrong_board_rejected_before_begin() {
-        let img = signed("other", 5, &[&SEED_A]);
-        rejected_early(
-            &img,
-            &[pubkey(&SEED_A)],
-            OtaError::Policy(PolicyError::Board),
-        );
+        let img = aligned_empty_sector("other", 5);
+        rejected_early(&img, &[A], OtaError::Policy(PolicyError::Board));
     }
 
     #[test]
     fn wrong_chip_rejected_before_begin() {
-        let img = signed("ebus-v5", 9, &[&SEED_A]);
-        rejected_early(
-            &img,
-            &[pubkey(&SEED_A)],
-            OtaError::Policy(PolicyError::Chip),
+        let img = aligned_empty_sector("ebus-v5", 9);
+        rejected_early(&img, &[A], OtaError::Policy(PolicyError::Chip));
+    }
+
+    #[test]
+    fn too_large_rejected_before_begin() {
+        let img = &fixtures().a;
+        let mut sink = MockSink::default();
+        let (outcome, output) = run_slot(
+            img,
+            &[A],
+            img.len() as u32 - 1,
+            img.len(),
+            1000,
+            &mut sink,
+            SignatureCheck::Required,
         );
+        assert_eq!(outcome, OtaOutcome::Rejected(OtaError::TooLarge));
+        assert!(!sink.begun && output.is_empty());
+        assert_eq!(OtaError::TooLarge.http_status(), "400 Bad Request");
+        // exactly the slot size fits
+        let mut sink = MockSink::default();
+        let (outcome, _) = run_slot(
+            img,
+            &[A],
+            img.len() as u32,
+            0,
+            1000,
+            &mut sink,
+            SignatureCheck::Required,
+        );
+        assert_eq!(outcome, OtaOutcome::Done);
     }
 
     #[test]
-    fn unsigned_rejected_before_begin() {
+    fn unsigned_unaligned_rejected_before_begin() {
         let img = image("ebus-v5", 5);
-        rejected_early(&img, &[pubkey(&SEED_A)], OtaError::Unsigned);
+        assert_ne!(img.len() % 4096, 0);
+        rejected_early(&img, &[A], OtaError::Unsigned);
+        assert_eq!(OtaError::Unsigned.http_status(), "403 Forbidden");
+        // too short for a signature sector, though aligned
+        let mut one = image("ebus-v5", 5);
+        one.truncate(4096);
+        rejected_early(&one, &[A], OtaError::Unsigned);
     }
 
     #[test]
-    fn signed_len_mismatch_rejected_before_begin() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
-        let mut longer = img.clone();
-        longer.extend([0; 16]);
-        rejected_early(&longer, &[pubkey(&SEED_A)], OtaError::SignedLen);
+    fn unsigned_aligned_rejected_at_the_end() {
+        let img = aligned_empty_sector("ebus-v5", 5);
+        let mut sink = MockSink::default();
+        let (outcome, output) = run(&img, &[A], 0, 900, &mut sink);
+        assert_eq!(outcome, OtaOutcome::Failed(OtaError::Unsigned));
+        assert!(sink.begun && !sink.finished);
+        assert!(output.ends_with("ERROR:image is not signed\n"));
     }
 
     #[test]
     fn not_an_image_rejected_before_begin() {
-        let junk: Vec<u8> = (0..2000).map(|i| i as u8).collect();
+        let junk: Vec<u8> = (0..8192).map(|i| i as u8).collect();
         rejected_early(
             &junk,
-            &[pubkey(&SEED_A)],
+            &[A],
             OtaError::Layout(openebus_image::Error::AppDescMagic),
         );
         let short = [0u8; 100];
         rejected_early(
             &short,
-            &[pubkey(&SEED_A)],
+            &[A],
             OtaError::Layout(openebus_image::Error::TooShort),
         );
     }
 
     #[test]
     fn cosigned_image_with_only_second_key_trusted() {
-        let img = signed("ebus-v5", 5, &[&SEED_C, &SEED_B]);
+        let img = &fixtures().c_then_b;
         let mut sink = MockSink::default();
-        let (outcome, _) = run(&img, &[pubkey(&SEED_A), pubkey(&SEED_B)], 0, 250, &mut sink);
+        let (outcome, _) = run(img, &[A, B], 0, 250, &mut sink);
         assert_eq!(outcome, OtaOutcome::Done);
         assert!(sink.finished);
         // a modified co-signed image fails as well
         let mut bad = img.clone();
         bad[0x2c0 + 10] ^= 0x40;
         let mut sink = MockSink::default();
-        let (outcome, _) = run(&bad, &[pubkey(&SEED_B)], 0, 250, &mut sink);
+        let (outcome, _) = run(&bad, &[B], 0, 250, &mut sink);
         assert_eq!(outcome, OtaOutcome::Failed(OtaError::BadSignature));
         assert!(!sink.finished);
     }
 
     #[test]
     fn connection_lost() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
+        let img = &fixtures().a;
         let mut sink = MockSink::default();
-        let (run_img, keys) = running(&[pubkey(&SEED_A)]);
+        let run_img = image("ebus-v5", 5);
+        let keys = [key_id(A)];
         let running = Running {
             metadata: Metadata::parse(&run_img).unwrap(),
             trusted_keys: &keys,
+            slot_size: SLOT,
+            now_ms: clock,
         };
         let mut socket = MockSocket {
             input: VecDeque::from([img[..1500].to_vec()]),
@@ -821,18 +959,18 @@ mod tests {
 
     #[test]
     fn write_error() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
+        let img = &fixtures().a;
         let mut sink = MockSink {
             fail_write: true,
             ..Default::default()
         };
-        let (outcome, output) = run(&img, &[pubkey(&SEED_A)], img.len(), 100, &mut sink);
+        let (outcome, output) = run(img, &[A], img.len(), 100, &mut sink);
         assert_eq!(outcome, OtaOutcome::Failed(OtaError::Write));
         assert!(!sink.finished);
         assert!(output.ends_with("ERROR:write failed\n"));
     }
 
-    fn skipped(img: &[u8], trusted: &[[u8; 32]]) -> (OtaOutcome, MockSink) {
+    fn skipped(img: &[u8], trusted: &[usize]) -> (OtaOutcome, MockSink) {
         let mut sink = MockSink::default();
         let (outcome, _) = run_with(img, trusted, 20, 500, &mut sink, SignatureCheck::Skip);
         (outcome, sink)
@@ -840,60 +978,56 @@ mod tests {
 
     #[test]
     fn skip_accepts_unsigned() {
-        let img = image("ebus-v5", 5);
-        let (outcome, sink) = skipped(&img, &[pubkey(&SEED_A)]);
-        assert_eq!(outcome, OtaOutcome::Done);
-        assert!(sink.finished);
-        assert_eq!(sink.written, img);
+        for img in [image("ebus-v5", 5), aligned_empty_sector("ebus-v5", 5)] {
+            let (outcome, sink) = skipped(&img, &[A]);
+            assert_eq!(outcome, OtaOutcome::Done);
+            assert!(sink.finished);
+            assert_eq!(sink.written, img);
+        }
     }
 
     #[test]
     fn skip_accepts_untrusted_key() {
-        let img = signed("ebus-v5", 5, &[&SEED_C]);
-        let (outcome, sink) = skipped(&img, &[pubkey(&SEED_A)]);
+        let (outcome, sink) = skipped(&fixtures().c, &[A]);
         assert_eq!(outcome, OtaOutcome::Done);
         assert!(sink.finished);
     }
 
     #[test]
     fn skip_accepts_tampered() {
-        let mut img = signed("ebus-v5", 5, &[&SEED_A]);
+        let mut img = fixtures().a.clone();
         img[0x2c0 + 500] ^= 1;
-        let (outcome, sink) = skipped(&img, &[pubkey(&SEED_A)]);
+        let (outcome, sink) = skipped(&img, &[A]);
         assert_eq!(outcome, OtaOutcome::Done);
         assert!(sink.finished);
     }
 
     #[test]
-    fn skip_accepts_valid_and_wrong_size_signed_len() {
-        let img = signed("ebus-v5", 5, &[&SEED_A]);
-        assert_eq!(skipped(&img, &[pubkey(&SEED_A)]).0, OtaOutcome::Done);
-        let mut longer = img.clone();
+    fn skip_accepts_valid_and_odd_sizes() {
+        assert_eq!(skipped(&fixtures().a, &[A]).0, OtaOutcome::Done);
+        let mut longer = fixtures().a.clone();
         longer.extend([0; 16]);
-        assert_eq!(skipped(&longer, &[pubkey(&SEED_A)]).0, OtaOutcome::Done);
+        assert_eq!(skipped(&longer, &[A]).0, OtaOutcome::Done);
     }
 
     #[test]
-    fn skip_still_applies_policy_and_layout() {
+    fn skip_still_applies_policy_layout_and_size() {
         for (img, err) in [
             (
-                signed("other", 5, &[&SEED_A]),
+                aligned_empty_sector("other", 5),
                 OtaError::Policy(PolicyError::Board),
             ),
             (image("ebus-v5", 9), OtaError::Policy(PolicyError::Chip)),
         ] {
             let mut sink = MockSink::default();
-            let (o, out) = run_with(
-                &img,
-                &[pubkey(&SEED_A)],
-                img.len(),
-                1000,
-                &mut sink,
-                SignatureCheck::Skip,
-            );
-            assert_eq!(o, OtaOutcome::Failed(err));
+            let (o, out) = run_with(&img, &[A], img.len(), 1000, &mut sink, SignatureCheck::Skip);
+            assert_eq!(o, OtaOutcome::Rejected(err));
             assert!(!sink.begun && out.is_empty());
         }
+        let img = image("ebus-v5", 5);
+        let mut sink = MockSink::default();
+        let (o, _) = run_slot(&img, &[A], 4096, 0, 1000, &mut sink, SignatureCheck::Skip);
+        assert_eq!(o, OtaOutcome::Rejected(OtaError::TooLarge));
     }
 
     /// Image without the OEFW block (but a valid ESP header) of `len` bytes.
@@ -906,7 +1040,7 @@ mod tests {
 
     #[test]
     fn skip_accepts_image_without_block() {
-        for len in [24, 100, 0x2c0 - 1, 0x2c0, 5000] {
+        for len in [24, 100, HEADER_LEN - 1, HEADER_LEN, 5000, 8192] {
             let img = foreign(5, len);
             let mut sink = MockSink::default();
             let (o, _) = run_with(&img, &[], 10, 70, &mut sink, SignatureCheck::Skip);
@@ -936,18 +1070,18 @@ mod tests {
         ] {
             let mut sink = MockSink::default();
             let (o, out) = run_with(&img, &[], img.len(), 1000, &mut sink, SignatureCheck::Skip);
-            assert_eq!(o, OtaOutcome::Failed(err));
+            assert_eq!(o, OtaOutcome::Rejected(err));
             assert!(!sink.begun && out.is_empty());
         }
     }
 
     #[test]
     fn required_rejects_image_without_block() {
-        let img = foreign(5, 3000);
+        let img = foreign(5, 8192);
         let mut sink = MockSink::default();
-        let (o, out) = run(&img, &[pubkey(&SEED_A)], img.len(), 1000, &mut sink);
+        let (o, out) = run(&img, &[A], img.len(), 1000, &mut sink);
         assert!(
-            matches!(o, OtaOutcome::Failed(OtaError::Layout(_))),
+            matches!(o, OtaOutcome::Rejected(OtaError::Layout(_))),
             "{o:?}"
         );
         assert!(!sink.begun && out.is_empty());

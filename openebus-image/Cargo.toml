@@ -1,6 +1,6 @@
 [package]
 name        = "openebus-image"
-description = "Signed openebus firmware images: block layout, streaming digest, Ed25519 verification, and (feature `sign`) signing tools"
+description = "Signed openebus firmware images: metadata block, ESP image walk, ESP32 Secure Boot V2 signature sector (RSA-3072-PSS) verification, and (feature `sign`) signing tools"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
@@ -8,10 +8,21 @@ license.workspace      = true
 
 [features]
 default = []
-# Signing, key files, ESP image fix-up (needs std).
-sign = ["ed25519-compact/random"]
+# Signing, key generation and PEM key files, full ESP image validation (needs std).
+sign = ["std", "rsa/std", "rsa/pem", "rand_core/getrandom"]
+std  = []
 
 [dependencies]
-sha2            = { version = "0.11", default-features = false }
-# opt_size: no inlining of the field arithmetic; the default makes verify() ~1 MB on the ESP32
-ed25519-compact = { version = "2.1", default-features = false, features = ["opt_size"] }
+# rsa 0.9 (not 0.10): 0.10 builds on crypto-bigint 0.7, which needs
+# `alloc::sync::Arc` and so atomics; the ESP32-C3 (riscv32imc) has none.
+# sha2 0.10 to match rsa's digest version.
+rsa       = { version = "0.9", default-features = false }
+sha2      = { version = "0.10", default-features = false }
+rand_core = { version = "0.6", optional = true }
+
+# num-bigint-dig (lazy_static) uses `spin`, which needs atomic compare-exchange. The ESP32-C3 (riscv32imc)
+# has none: spin's `portable_atomic` feature emulates it. The firmware's esp-hal enables portable-atomic's
+# `unsafe-assume-single-core` (interrupt masking); the `critical-section` feature must NOT be added here,
+# the two exclude each other.
+[target.'cfg(not(target_has_atomic = "ptr"))'.dependencies]
+spin = { version = "0.9", default-features = false, features = ["portable_atomic", "once", "lazy", "mutex", "spin_mutex"] }

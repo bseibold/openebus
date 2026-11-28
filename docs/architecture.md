@@ -285,7 +285,7 @@ check passed; until then a restart switches it off again.
 - **OTA**: `POST /update` streams the image into the inactive app slot,
   checks its CRC-32 and its signature, and activates it. A new firmware marks
   itself valid after running 60 s with WiFi. Images carry signed build
-  metadata and up to four signatures: see
+  metadata and up to three RSA-3072 signatures (ESP32 Secure Boot V2 format): see
   [firmware-signing.md](firmware-signing.md). After boot the firmware
   verifies its own image in flash (`openebus_device::selfcheck`, task in
   `firmware/src/image.rs`) and reports the signers in the status.

@@ -21,7 +21,7 @@ installation: see [getting-started.md](getting-started.md).
 
 | Page | Shows |
 |---|---|
-| **Status** | firmware version, build, channel and signature (signer names; "test key only" is flagged), board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
+| **Status** | firmware version, build, channel, secure version and signature (signer names; "test key only" is flagged; signed by an unknown key is "untrusted"), board, uptime, WiFi signal, memory and flash use; bus signal, counters (telegrams, unanswered, rejected, errors, sent), arbitration timing, transmit pin check |
 | **Monitor** | live telegrams and bus errors (with their raw bytes), filter, pause |
 | **Settings** | eBUS (sending on/off, master address, lockout, retries), WiFi network, password, restart |
 | **Update** | firmware upload |
@@ -157,16 +157,19 @@ Updates go over WiFi; USB is only needed for the first installation.
 
 - **Web interface:** Update page, pick the `.bin` file.
 - **Command line:** `tools/ota-update.sh <adapter>` builds the firmware,
-  signs it (`SIGNING_KEY`, default the test key `firmware/keys/test.key`) and
+  signs it (`SIGNING_KEY`, default the test key `firmware/keys/test.pem`) and
   uploads it (set `OPENEBUS_PASSWORD` once a password is set).
 
 The adapter only accepts an image signed by a key it trusts, for the same
 board and chip ([firmware-signing.md](firmware-signing.md)); unsigned or
-wrongly signed images are refused (HTTP 400/403 or a final `ERROR:` line).
+wrongly signed images are refused (HTTP 400/403 right at the start, or a final `ERROR:` line: the signature
+sector is the last 4096 bytes of the file, so a signature by an untrusted key
+is only noticed once the whole image has arrived; the slot is then not
+activated).
 For an image you built yourself, the web interface offers "Skip the signature
 check" and `NO_SIGNATURE_CHECK=1 tools/ota-update.sh <adapter>` does the same
 (add `SIGNING_KEY=none` to upload it unsigned). The board and chip of an
-openebus image are still checked, and the adapter then reports an unsigned or
+openebus image are still checked, and the adapter then reports an unsigned, untrusted or
 invalid signature. Any other ESP32-C3 app image is accepted as well; such a
 foreign firmware has no way back over this path (recovery via USB).
 
@@ -176,7 +179,7 @@ itself valid after it has run for 60 s with WiFi connected.
 
 To make an image by hand: `espflash save-image --chip esp32c3
 target/riscv32imc-unknown-none-elf/release/openebus-firmware openebus.bin` in
-`firmware/`, then `openebus image sign --key firmware/keys/test.key
+`firmware/`, then `openebus image sign --key firmware/keys/test.pem
 openebus.bin`.
 
 ## Counters

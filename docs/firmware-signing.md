@@ -1,10 +1,16 @@
 # Signed firmware images
 
-Every firmware image carries signed build metadata and up to four Ed25519
-signatures. The adapter only installs an update over the network if the new
-image carries a valid signature from a key that the *running* firmware trusts.
-Nothing on the chip is locked: anyone with physical access can still flash any
-firmware over USB, including one that trusts their own key.
+Every firmware image carries build metadata and up to three RSA-3072
+signatures in the format of **ESP32 Secure Boot V2**. The adapter only installs
+an update over the network if the new image carries a valid signature from a
+key that the *running* firmware trusts.
+
+Nothing on the chip is locked: the firmware checks the signatures itself, in
+software, and anyone with physical access can still flash any firmware over
+USB, including one that trusts their own key. Because the signature is the
+one the ESP-IDF bootloader checks, an adapter can optionally be switched to
+hardware-enforced Secure Boot later with the same images and keys (see
+[Secure Boot on the chip](#secure-boot-on-the-chip-optional)).
 
 The same signed file is used for every way of installing:
 
@@ -14,135 +20,174 @@ The same signed file is used for every way of installing:
 
 ## Image layout
 
-`espflash save-image` turns the ELF into an ESP application image:
+`espflash save-image` turns the ELF into an ESP application image; signing
+pads it and appends the signature sector:
 
 ```
 0x000  image header (24 bytes) + extended header
 0x018  segment 0 header (8 bytes): load address 0x3c000020 (flash rodata)
 0x020  ESP app descriptor, 256 bytes (esp_app_desc!, section .flash.appdesc)
-0x120  openebus firmware block, 416 bytes (section .flash.appdesc.oefw)
-0x2c0  rest of segment 0, further segments
+0x120  openebus metadata block, 128 bytes (section .flash.appdesc.oefw)
+0x1a0  rest of segment 0, further segments
  ...   zero padding, XOR checksum byte (image ends 16-byte aligned + 32)
-end-32 SHA-256 of all bytes before it (extended header: hash_appended = 1)
+       SHA-256 of all bytes before it (extended header: hash_appended = 1)
+       ----- end of the ESP image as written by espflash -----
+ ...   0xFF padding up to the next 4096-byte boundary
+N*4096 signature sector, 4096 bytes: 3 signature blocks of 1216 bytes, 0xFF
 ```
 
 The esp-hal linker script (`ld/sections/rodata.x`) puts `.flash.appdesc`
 first in flash rodata and `.flash.appdesc.*` right behind it, so a `#[used]`
 static in section `.flash.appdesc.oefw` lands at image offset 0x120 without a
-linker script of our own. This works from the library crate too: the `#[used]` static
-`openebus_firmware::image::FIRMWARE_BLOCK` survives linking (checked with
-`espflash save-image`; the offset is verified on every `show`/`sign`).
-Readers do not rely on this blindly: an image is
-only accepted if the app descriptor magic `0xabcd5432` is at 0x20 and the
-block magic `OEFW` is at 0x120.
+linker script of our own. This works from the library crate too: the `#[used]`
+static `openebus_firmware::image::FIRMWARE_BLOCK` survives linking (checked
+with `espflash save-image`, release and dev profile). Readers do not rely on
+this blindly: the metadata is only used if the app descriptor magic
+`0xabcd5432` is at 0x20 and the block magic `OEFW` is at 0x120.
 
-## The firmware block
+Signing does not change a single byte of the ESP image: the ESP checksum and
+appended SHA-256 stay as espflash wrote them, and the metadata block is
+written entirely by the compiler.
 
-All integers little-endian. The firmware contains the block with every field
-except `signed_len` and the slots filled in at compile time (`build.rs`); the
-signing tool writes `signed_len` and the slots.
+## The metadata block
 
-| Offset in block | Size | Field | Written by |
-|---|---|---|---|
-| 0 | 4 | magic `OEFW` | compiler |
-| 4 | 2 | format version, 1 | compiler |
-| 6 | 2 | flags: bit 0 = built from a dirty work tree | compiler |
-| 8 | 2 | block size, 416 | compiler |
-| 10 | 2 | ESP chip id, as in the image header (ESP32-C3 = 5) | compiler |
-| 12 | 4 | reserved, 0 | |
-| 16 | 16 | board id, NUL-padded (`ebus-v5`) | compiler |
-| 32 | 32 | version, NUL-padded (`CARGO_PKG_VERSION`) | compiler |
-| 64 | 16 | release channel, NUL-padded (`dev`, `beta`, `release`, ...) | compiler |
-| 80 | 16 | git commit, NUL-padded (`5b6ef7f0`, `5b6ef7f0-dirty`) | compiler |
-| 96 | 8 | build time, Unix seconds (`SOURCE_DATE_EPOCH` if set) | compiler |
-| 104 | 4 | `signed_len`: image bytes covered by the signatures | signing tool |
-| 108 | 20 | reserved, 0 | |
-| 128 | 4 × 72 | signature slots | signing tool |
+All integers little-endian, written at compile time (`build.rs`).
 
-Bytes 0..128 are the *metadata*. A signature slot is:
-
-| Offset in slot | Size | Field |
+| Offset | Size | Field |
 |---|---|---|
-| 0 | 8 | key id: first 8 bytes of SHA-256(public key); all zero = empty slot |
-| 8 | 64 | Ed25519 signature |
+| 0 | 4 | magic `OEFW` |
+| 4 | 2 | format version, **2** (1 was the Ed25519 scheme, no longer accepted) |
+| 6 | 2 | flags: bit 0 = built from a dirty work tree |
+| 8 | 2 | block size, 128 |
+| 10 | 2 | ESP chip id, as in the image header (ESP32-C3 = 5) |
+| 12 | 4 | reserved, 0 |
+| 16 | 16 | board id, NUL-padded (`ebus-v5`) |
+| 32 | 32 | version, NUL-padded (`CARGO_PKG_VERSION`) |
+| 64 | 16 | release channel, NUL-padded (`dev`, `beta`, `release`, ...) |
+| 80 | 16 | git commit, NUL-padded (`5b6ef7f0`, `5b6ef7f0-dirty`) |
+| 96 | 8 | build time, Unix seconds (`SOURCE_DATE_EPOCH` if set) |
+| 104 | 24 | reserved, 0 |
 
 Text fields are UTF-8, NUL-padded, and must not use the full field width
 (the last byte is always NUL).
 
-### What is signed
+The **secure version** is not in our block: it is the `secure_version` field
+of the ESP app descriptor (image offset 0x24, u32), the counter the ESP-IDF
+bootloader's anti-rollback compares with the eFuse. It is set at build time
+with `ESP_BOOTLOADER_ESP_IDF_CONFIG_SECURE_VERSION` (esp-config, default 0)
+and is covered by the signature like everything else. It is only raised when
+an older firmware must never run again (e.g. after a security fix), not for
+every release.
 
-The image digest is SHA-256 over
+## The signature sector
 
-```
-image[0 .. 0x1a0] || image[0x2c0 .. signed_len]
-```
+This is the Secure Boot V2 format of ESP-IDF (`espsecure.py sign_data
+--version 2`, RSA scheme), reference: esptool `espsecure/__init__.py`.
 
-that is: the whole image up to `signed_len`, without the four signature slots
-(image offsets 0x1a0..0x2c0). `signed_len` is the image length minus 33: it
-excludes the XOR checksum byte and the appended SHA-256, which change whenever
-a slot is filled. The checksum and appended hash stay valid ESP image fields
-(the signing tool recomputes them), so the bootloader still checks them.
+The signed data is the whole file before the signature sector: the ESP image
+plus its 0xFF padding to a multiple of 4096 bytes. The *image digest* is
+SHA-256 over these bytes. The signature sector follows directly and is 4096
+bytes: up to three signature blocks of 1216 bytes, the rest 0xFF.
 
-Each slot signs the same message with Ed25519:
+A signature block:
 
-```
-"openebus-fw-v1\0" || digest      (15 + 32 bytes)
-```
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | magic `0xE7` |
+| 1 | 1 | version `0x02` (RSA-3072-PSS) |
+| 2 | 2 | 0 |
+| 4 | 32 | image digest, SHA-256 |
+| 36 | 384 | RSA modulus n, little-endian |
+| 420 | 4 | RSA exponent e |
+| 424 | 384 | R² mod n (`rinv`), little-endian, for the RSA peripheral |
+| 808 | 4 | −n⁻¹ mod 2³² (`m'`), for the RSA peripheral |
+| 812 | 384 | RSA-PSS signature, little-endian |
+| 1196 | 4 | CRC-32 of bytes 0..1196 |
+| 1200 | 16 | 0 |
 
-Leaving all slots out of the digest makes the signatures independent: a second
-key can sign an already signed image (co-signing, key rotation) without
-invalidating the first signature.
+A block is *present* if magic, version and CRC are right (an 0xFF block is
+empty). The signature is RSASSA-PSS with SHA-256, MGF1-SHA-256 and a 32-byte
+salt over the image digest (the digest is the "message hash"; the signature
+is the big-endian RSA value byte-reversed).
+
+The **key id** of a public key is SHA-256 over the 776 bytes n ‖ e ‖ rinv ‖
+m' as they appear in the block (offsets 36..812). This is exactly the *public
+key digest* that Secure Boot burns into an eFuse (`espsecure.py
+digest_sbv2_public_key`). The firmware trusts a list of key ids. A block counts
+as a valid signature by a trusted key if it is present, its digest equals the
+image digest, SHA-256 of its key material is a trusted key id, and the
+signature verifies with (n, e). rinv and m' are covered by the key id, so they
+cannot be swapped.
+
+Each block signs the same digest, so blocks are independent: a second key
+can sign an already signed image (co-signing, key rotation) without
+invalidating the first signature. At most three, a fixed limit of the format
+(and of the eFuse, which has three key digest slots).
+
+RSA-PSS is randomised (the salt), so signing the same image twice gives
+different signatures; the image bytes are unaffected. `espflash save-image`
+itself is deterministic: the same ELF gives a bit-identical image, and the
+ELF changes only through the build time (`SOURCE_DATE_EPOCH` pins it) and the
+commit.
 
 ### Signing
 
-1. Check the ESP image (header, segments, checksum, appended hash) and the
-   block (app descriptor magic at 0x20, block magic, format, block size).
-2. If no slot is used yet, set `signed_len` = image length − 33. Otherwise
-   `signed_len` must already have that value.
-3. Refuse if the key already has a slot or all four slots are used.
-4. Compute the digest, sign, write key id and signature into the first empty
-   slot.
-5. Recompute the XOR checksum and the appended SHA-256.
+1. Read the file. If its length is a multiple of 4096 and its last 4096 bytes
+   start with a present signature block, it is already signed: the data is
+   everything before the last sector, the existing present blocks are kept.
+   Otherwise the whole file is the data.
+2. Check the data: a valid ESP image (header, segments, checksum, appended
+   hash) followed by nothing but 0xFF padding to a 4096 boundary; the
+   metadata block (app descriptor magic, `OEFW`, format 2, size 128). Pad
+   with 0xFF to the 4096 boundary if needed.
+3. Refuse if the key already has a block or all three are used. For an
+   already signed image, refuse if an existing block's digest differs from
+   the data's digest (the image was modified after signing).
+4. Sign, append the new block after the existing ones, fill the sector with
+   0xFF, write atomically.
 
-The signing tool also accepts a merged full-flash image
-(`espflash save-image --merge`) and then signs the application at 0x10000
-inside it.
+Our tool and `espsecure.py` are interchangeable: an image signed by one
+verifies with the other, and `espsecure.py sign_data --version 2
+--append_signatures` can co-sign an image signed by our tool and vice versa
+(checked by a test with an image signed by espsecure).
 
-### Reproducible images
-
-`espflash save-image` is deterministic: the same ELF gives a bit-identical
-image. The ELF itself changes with every build only through the build time
-(`SOURCE_DATE_EPOCH` pins it, as for `OPENEBUS_BUILD`) and the commit. The
-signature (Ed25519, deterministic) is the same for the same image and key.
+Merged full-flash images are not signed: the signature sector must follow
+the app image, and in a merged image the app is not the last thing that
+belongs to it. Tools sign the app image and write bootloader and partition
+table separately.
 
 ## Keys
 
-Keys are Ed25519. Files are hex text with one key per file:
+Keys are RSA-3072 with e = 65537, stored as PEM, as `espsecure.py
+generate_signing_key --version 2 --scheme rsa3072` makes them:
 
-- `<name>.pub`: the 32-byte public key (64 hex digits);
-- `<name>.key`: the 32-byte secret seed (64 hex digits). Never on the device.
+- `<name>.pem`: the private key (PKCS#1 `RSA PRIVATE KEY` or PKCS#8). Never on
+  the device.
+- `<name>.pub.pem`: the public key (`PUBLIC KEY`, SPKI).
 
 `firmware/keys/` holds the public keys a build may trust, and the **official
-test key** with its secret half (`test.key`, `test.pub`). Since the test key's
-secret is public, an image signed only with it proves nothing about its origin;
-it exists so that every build is signed and a fresh checkout works without any
-setup. Release keys keep their secret half outside the repository (offline or
-a CI secret); only `<name>.pub` is committed.
+test key** with its private half (`test.pem`, `test.pub.pem`). Since the test
+key's secret is public, an image signed only with it proves nothing about its
+origin; it exists so that every build is signed and a fresh checkout works
+without any setup. Release keys keep their private half outside the
+repository (offline or a CI secret); only `<name>.pub.pem` is committed. A
+Secure Boot device must never get the test key's digest in its eFuses.
 
-`build.rs` compiles the trusted public keys into the firmware:
+`build.rs` computes the key ids and compiles them into the firmware:
 `OPENEBUS_TRUSTED_KEYS` is a comma-separated list of key names from
-`firmware/keys/` (default: all `*.pub` there). A release build trusts only the
-release key(s); a development build also trusts the test key, so a
+`firmware/keys/` (default: all `*.pub.pem` there). A release build trusts only
+the release key(s); a development build also trusts the test key, so a
 development adapter can move to a release. The build fails if the list is
-empty or a named key file is missing or not 64 hex digits. The block's
-release channel is `OPENEBUS_CHANNEL` (default `dev`).
+empty, there are more than three keys, or a named key file is missing or not
+an RSA-3072 public key with e = 65537. The block's release channel is
+`OPENEBUS_CHANNEL` (default `dev`).
 
 ```sh
 OPENEBUS_CHANNEL=release OPENEBUS_TRUSTED_KEYS=release cargo build --release
 ```
 
-The table is `openebus_firmware::image::TRUSTED_KEYS` with the key names in
-`TRUSTED_KEY_NAMES`.
+The table is `openebus_firmware::image::TRUSTED_KEYS` (32-byte key ids) with
+the names in `TRUSTED_KEY_NAMES`.
 
 ## The command line tool
 
@@ -150,72 +195,78 @@ The `image` commands of `openebus-cli` (binary `openebus`) work offline and
 need no adapter:
 
 ```sh
-openebus image keygen <name> [--dir <dir>]            # <name>.key + <name>.pub, refuses to overwrite
-openebus image sign --key <file.key> <in.bin> [-o <out.bin>]   # next free slot, in place without -o
-openebus image verify [--trust <file.pub>]... [--keys-dir <dir>] <image.bin>
-openebus image show <image.bin>                       # metadata, slots, ESP image info
+openebus image keygen <name> [--dir <dir>]        # <name>.pem + <name>.pub.pem, refuses to overwrite
+openebus image sign --key <name.pem> <in.bin> [-o <out.bin>]   # next free block, in place without -o
+openebus image verify [--trust <name.pub.pem>]... [--keys-dir <dir>] <image.bin>
+openebus image show <image.bin>                   # ESP image, app descriptor, metadata, signature blocks, key ids
+openebus image key-id <name.pub.pem|name.pem>     # key id = Secure Boot public key digest
 ```
 
-`sign` accepts a plain app image or a merged full-flash image and writes
-atomically. `verify` exits non-zero unless some slot holds a valid signature
-by a trusted key (default keys: `firmware/keys/`). Images from firmware
-without the block are reported as such by `show` and refused by `sign` and
-`verify`.
+`verify` exits non-zero unless some block is a valid signature by a trusted
+key (default keys: `firmware/keys/`). Images without the metadata block are
+reported as such by `show`; `sign` refuses them; `verify` checks their
+signatures but says that there is no metadata.
 
 ## USB flashing: `tools/flash.sh`
 
-`tools/flash.sh [<elf>]` (the cargo runner of `firmware/`) runs
-`espflash save-image --merge`, signs the merged image (`SIGNING_KEY`, default
-`firmware/keys/test.key`), writes bootloader and partition table (0x0..0x9000)
-and the signed app (0x10000..) with `espflash write-bin`, erases `otadata` and
-shows the log (`NO_MONITOR=1` to skip). NVS at 0x9000 is deliberately not
-written, so the saved WiFi setup survives (a single `write-bin 0x0` of the
-merged image would erase it). `DRY_RUN=1` prints the espflash commands instead
-of running them.
+`tools/flash.sh [<elf>]` (the cargo runner of `firmware/`) runs `espflash
+save-image --merge` for bootloader and partition table and `espflash
+save-image` for the app, signs the app (`SIGNING_KEY`, default
+`firmware/keys/test.pem`), verifies it, writes bootloader and partition table
+(0x0..0x9000) and the signed app (0x10000) with `espflash write-bin`, erases
+`otadata` and shows the log (`NO_MONITOR=1` to skip). NVS at 0x9000 is
+deliberately not written, so the saved WiFi setup survives. `DRY_RUN=1`
+prints the espflash commands instead of running them.
 
 ## Checking an update on the adapter
 
 `openebus_device::ota::receive` (hardware independent, tested on the host):
 
-1. The first bytes of the upload contain offsets 0x20..0x2c0. The upload is
-   buffered until 0x2c0 bytes are there (the first network chunk may be
-   smaller), then `check_header` parses the metadata and rejects, before
-   anything is written to flash and before the sink erases anything, if: the
-   layout checks fail (or the upload is shorter than 0x2c0 + 33 bytes), the
-   board or chip differs from the running firmware (the update policy),
-   `signed_len` is 0 (unsigned) or does not match the upload size minus 33, no
-   slot holds a key id the firmware trusts, or the firmware's update policy
-   refuses the metadata. This early check is only ever a rejection; nothing is
-   accepted on unverified data.
-2. `OtaSink::begin` (esp-hal-ota `begin`, CRC-32 from the request as before,
-   for its read-back check of the flash) is called only now. All bytes are
-   streamed into the inactive slot and into the digest.
-3. When the image is complete (and the sink's CRC check passed), verify the
-   slots: the update is accepted if at least one slot holds a valid signature
-   by a trusted key. Only then `finish()` makes the slot bootable. Otherwise
-   the slot is left inactive and the stream ends with `ERROR:`.
+1. **Header.** The upload is buffered until 0x1a0 bytes are there, then
+   `check_header` rejects, before anything is written to flash and before the
+   sink erases anything, if: the upload size is not a multiple of 4096 or
+   less than 8192 (an image that has not been signed: `Unsigned`), it exceeds
+   the slot, the layout checks fail, or the update policy refuses the
+   metadata (other board or chip). This early check is only ever a
+   rejection; nothing is accepted on unverified data. Unlike the Ed25519
+   scheme, an untrusted key can only be detected at the end, because the
+   signature sector comes last.
+2. `OtaSink::begin` (esp-hal-ota `begin`, CRC-32 from the request, for its
+   read-back check of the flash) is called only now. All bytes, the
+   signature sector included (the bootloader needs it for Secure Boot), are
+   streamed into the inactive slot; the bytes before the last 4096 go into
+   the digest, the last 4096 are kept in RAM.
+3. When the image is complete (and the sink's CRC check passed), check the
+   signature blocks: the update is accepted if at least one is a valid
+   signature by a trusted key. Only then `finish()` makes the slot bootable.
+   Otherwise the slot is left inactive and the stream ends with `ERROR:`.
 
-Errors (`OtaError`) and their answers. Header rejections come as a plain HTTP
-error before the stream starts; later ones as the final `ERROR:` line of the
-`200` stream. The body is always `ERROR:<message>`.
+Errors (`OtaError`). Header rejections come as a plain HTTP error before the
+stream starts; later ones as the final `ERROR:` line of the `200` stream. The
+body is always `ERROR:<message>`.
 
 | Error | When | HTTP | Message |
 |---|---|---|---|
-| `Layout` | not an openebus image, too short | 400 | not an openebus firmware image |
+| `Layout` | not an openebus image (format 2), too short | 400 | not an openebus firmware image |
 | `Policy(Board)` / `Policy(Chip)` | other board / chip | 400 | image is for another board / chip |
-| `SignedLen` | `signed_len` is not size − 33 | 400 | signed length does not match the image size |
-| `Unsigned` | no signature | 403 | image is not signed |
-| `UntrustedKey` | no slot by a trusted key | 403 | image is not signed by a trusted key |
-| `BadSignature` | after the upload: image modified or damaged | stream | invalid signature, image modified or damaged |
+| `TooLarge` | larger than the slot | 400 | image does not fit the update slot |
+| `Unsigned` | size not 4096-aligned (header) or no present block (end) | 403 / stream | image is not signed |
+| `UntrustedKey` | blocks present, none by a trusted key | stream | image is not signed by a trusted key |
+| `BadSignature` | a block by a trusted key, but digest or signature wrong | stream | invalid signature, image modified or damaged |
 | `Begin`, `Write`, `Activation` | flash errors | stream | ota begin failed, write failed, activation failed |
 | `Incomplete` | all bytes arrived, CRC mismatch | stream | upload ended before image was complete (crc mismatch) |
 | `ConnectionLost` | upload cut short | stream | connection lost |
 
 The **update policy** is a function of the running firmware's metadata and
-the new image's metadata. It is part of each firmware version, so rules like
-"never downgrade" or "stay on the release channel" can be added later without
-changing the format. The first version only requires matching board and chip
-(`ota::update_allowed`).
+app descriptor and the new image's. It is part of each firmware version, so
+rules like "never a lower `secure_version`", "never downgrade" or "stay on
+the release channel" can be added later without changing the format. The
+first version only requires matching board and chip (`ota::update_allowed`).
+
+The header check does not walk the ESP image of an upload (its segment
+headers are spread over the whole stream); that the image ends before the
+signature sector and that only 0xFF lies between them is covered by the
+digest of a signed image, and checked by the boot self-check.
 
 ### Skipping the signature check (manual upload only)
 
@@ -227,14 +278,14 @@ future download of updates from a server must always use
 `SignatureCheck::Required`. Any other value of `signature` gives 400. The
 usual authentication of `/update` applies.
 
-With `Skip` an image with an `OEFW` block must still parse and pass the
-update policy (board, chip), so an openebus image for another board is
-refused. Skipped are only the `Unsigned`, `SignedLen` and `UntrustedKey`
-checks and the final verification. If the image is signed, the adapter still
-verifies it and logs the result (unsigned / signed by a trusted key / INVALID
-signature) next to a warning that the check was skipped. After the reboot the
-boot self-check reports the image as `unsigned` or `invalid` in the status API,
-as for any such image.
+With `Skip`, any size is accepted. An image with an `OEFW` block must still
+parse and pass the update policy (board, chip), so an openebus image for
+another board is refused. If the image has a signature sector (size a
+multiple of 4096, present blocks at the end) the adapter still checks it and
+logs the result (unsigned / signed by a trusted key / untrusted / INVALID)
+next to a warning that the check was skipped. After the reboot the boot
+self-check reports the image as `unsigned`, `untrusted` or `invalid`, as for
+any such image.
 
 An image without the `OEFW` block (a foreign firmware) is accepted too, as
 long as it looks like an ESP app image for the running chip: first byte
@@ -242,58 +293,106 @@ long as it looks like an ESP app image for the running chip: first byte
 at least 24 bytes. Otherwise: 400. The board cannot be checked then, and the
 device logs a warning. Skip therefore accepts any ESP32-C3 app image, and a
 foreign firmware has no way back over this OTA path: recovery is via USB or
-whatever that firmware offers.
-`SIGNING_KEY=none` makes `ota-update.sh` upload the image unsigned (only
-together with `NO_SIGNATURE_CHECK=1`).
+whatever that firmware offers. `SIGNING_KEY=none` makes `ota-update.sh`
+upload the image unsigned (only together with `NO_SIGNATURE_CHECK=1`).
 
 ## Boot self-check
 
 A few seconds after boot (once the network is up) the firmware checks its own
-image the same way as an update and reports the result in the status API
-(`firmware.signature`, see [websocket-api.md](websocket-api.md#status-json)),
-the status page, the serial console (`status`) and the log. It is not a
-security boundary (anyone who can flash can also flash a firmware that lies),
-but it tells the user what is running: signed by `release`, signed only by the
-public `test` key (the web interface flags this), or not signed.
+image in flash the same way as an update and reports the result in the
+status API (`firmware.signature`, see
+[websocket-api.md](websocket-api.md#status-json)), the status page, the serial
+console (`status`) and the log. It is not a security boundary (anyone who can
+flash can also flash a firmware that lies), but it tells the user what is
+running: signed by `release`, signed only by the public `test` key (the web
+interface flags this), or not signed.
 
-The compiled static `FIRMWARE_BLOCK` has no `signed_len` and no slots: the
-signing tool writes them into the flash copy after the build. So the check
-reads the image back from flash, using `esp-storage` (`openebus_device::selfcheck`,
-`firmware/src/image.rs`):
+The signatures exist only in flash, so the check reads the running image back
+(`openebus_device::selfcheck`, `firmware/src/image.rs`):
 
-1. **Running partition.** `measure_image` (boot) asks esp-hal-ota
-   (`Ota::booted_partition`), which derives it from the flash MMU mapping of
-   the executing code (`esp_get_current_running_partition`): exact, even if
-   both slots hold the same build. Only if that returns nothing (factory/test
-   app) the first app slot (from the partition table at 0x8000) whose block
-   bytes 0..104 equal the compiled block is used.
-2. Read the header (0x2c0 bytes). Not an openebus image, or metadata
-   (block bytes 0..104: everything but `signed_len`) different from the
-   compiled block: `mismatch` (the flash copy is not what runs).
-3. `signed_len` 0 or all slots empty: `unsigned`. `signed_len` beyond the
-   partition or inside the header: `invalid`.
-4. Stream `signed_len` bytes in 2 KB chunks into the digest (the task sleeps
-   1 ms between chunks so the eBUS and the HTTP server keep running) and
-   verify all slots against `TRUSTED_KEYS`: `signed` with the list of every
-   trusted key that has a valid signature, else `invalid`. A flash read error
-   gives `error`.
+1. **Running partition.** esp-hal-ota `Ota::booted_partition` (from the flash
+   MMU mapping of the executing code): exact, even if both slots hold the
+   same build. Fallback (factory/test app): the first app slot whose metadata
+   block equals the compiled block.
+2. Read the header. Not an openebus image, or metadata (all 128 bytes)
+   different from the compiled block: `mismatch`.
+3. Walk the ESP image header and segment headers to find the end of the
+   image, round up to 4096: the signature sector must be there, inside the
+   partition, and the bytes in between must be 0xFF. No present block:
+   `unsigned`.
+4. Stream the data in 2 KB chunks into the digest (the task sleeps 1 ms
+   between chunks so the eBUS and the HTTP server keep running) and check
+   all blocks: `signed` with the list of every trusted key that has a valid
+   signature; blocks present but none by a trusted key: `untrusted`; a
+   trusted block that does not verify, or a bad layout: `invalid`. A flash
+   read error gives `error`.
 
-Until the task is done the status says `pending`. The hardware-independent
-part (`selfcheck::begin`, `ImageCheck`, `check_image`) is tested on the host.
+If the sector has no present block, or only blocks by untrusted keys, the
+image is not hashed at all (`unsigned`, `untrusted` within milliseconds).
+Until the task is done the status says `pending`.
+
+Flashing only erases what it writes, so the signature sector of an earlier,
+longer image could survive behind a new unsigned one and be taken for its own
+(`invalid`, or even `signed` if the data before it is identical). An OTA update
+therefore blanks the sector right after the new image's last 4096 boundary
+before activating it (`FlashSink::clear_stale_sector`). A plain `espflash
+write-bin` of an unsigned image over a signed build does not; signed images
+(and `tools/flash.sh`, which always signs) are not affected.
 
 The upload page of the setup access point (`esp-hal-wifimanager` feature
-`ota`, no longer enabled in `firmware/Cargo.toml`) is switched off: it would bypass the check. Recovery is over USB.
+`ota`, not enabled) is switched off: it would bypass the check. Recovery is
+over USB.
+
+## RSA on the adapter
+
+The firmware verifies RSA-3072-PSS in software (RustCrypto `rsa` 0.9, no_std with
+`alloc`; 0.10 is not usable: its `crypto-bigint` needs `alloc::sync::Arc`, and the
+ESP32-C3 has no atomics. `num-bigint-dig` uses `spin`, which needs atomics too:
+`openebus-image` enables `spin/portable_atomic` for such targets; esp-hal
+already enables portable-atomic's `unsafe-assume-single-core` (interrupt
+masking), which excludes its `critical-section` feature, so `openebus-image`
+must not enable that one). Measured on riscv32imc with `opt-level = "s"` and
+LTO: about 29 KB of code for `verify_sector` on top of SHA-256; with e = 65537
+a verification is 17 modular multiplications. On the ESP32-C3 (160 MHz) one
+RSA-3072 verification takes about 145 ms (logged as `OTA: RSA signature
+verification took N ms`); the boot self-check of the 0.9 MB image takes about
+1.4 s including the 1 ms pauses between flash reads (`checked in N ms`). The signature block already carries rinv and
+m' for the C3's RSA peripheral, so hardware acceleration can be added later
+without a format change. Code size is watched: the image must stay well
+inside the 1.94 MB OTA slot.
+
+## Secure Boot on the chip (optional)
+
+Not implemented; the image format is ready for it. To make an adapter
+enforce the signatures in hardware:
+
+- build the ESP-IDF bootloader with `CONFIG_SECURE_BOOT_V2_ENABLED` (RSA) and
+  sign it with the release key(s); espflash's bundled bootloader has Secure
+  Boot disabled;
+- burn the key digests (`openebus image key-id`, equal to `espsecure.py
+  digest_sbv2_public_key`) into the eFuses and enable Secure Boot. This is
+  irreversible: from then on the chip only runs firmware signed by those
+  keys, USB flashing of anything else is impossible, and ROM download mode
+  and JTAG are usually restricted too;
+- optionally anti-rollback (`CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`): the
+  bootloader refuses an app whose `secure_version` is below the eFuse
+  counter (16 steps on the C3). The counter is raised once an update with a
+  higher `secure_version` has confirmed itself; with esp-hal our firmware
+  would have to burn that bit itself.
+
+Devices without Secure Boot ignore the signature sector at boot and keep
+working as described above.
 
 ## Code
 
 | Where | What |
 |---|---|
-| `openebus-image/` (new crate, `no_std`) | block layout, metadata parsing, streaming digest, signature verification; behind feature `sign`: signing, ESP image checksum/hash fix-up, key files |
-| `firmware/src/image.rs` | the block static in `.flash.appdesc.oefw`, trusted keys from `build.rs`; boot self-check task (`self_check`, `signature()`) |
-| `firmware/build.rs` | metadata env vars (`OPENEBUS_COMMIT`, `_DIRTY`, `_BUILD_TIME`, `_CHANNEL`), trusted key table |
-| `tools/flash.sh` | USB: merged image, sign, `write-bin`, erase `otadata`, monitor |
-| `openebus-device/src/selfcheck.rs` | `SignatureStatus`, `begin`/`ImageCheck`/`check_image`: check of the flash image against the compiled block and the trusted keys |
+| `openebus-image/` (`no_std` + `alloc`) | metadata block, ESP image walk, signature sector parsing, key ids, streaming digest, RSA-PSS verification; behind feature `sign`: signing, key files |
+| `firmware/src/image.rs` | the block static in `.flash.appdesc.oefw`, trusted key ids from `build.rs`; boot self-check task (`self_check`, `signature()`) |
+| `firmware/build.rs` | metadata env vars (`OPENEBUS_COMMIT`, `_DIRTY`, `_BUILD_TIME`, `_CHANNEL`), trusted key ids |
+| `tools/flash.sh` | USB: save-image, sign app, `write-bin`, erase `otadata`, monitor |
+| `openebus-device/src/selfcheck.rs` | `SignatureStatus`, check of the flash image against the compiled block and the trusted keys |
 | `openebus-device/src/ota.rs` | `receive` (header check, streaming digest, signature check), `update_allowed` policy, `OtaError` |
-| `openebus-cli` | `image keygen`, `image sign`, `image verify`, `image show` |
+| `openebus-cli` | `image keygen`, `sign`, `verify`, `show`, `key-id` |
 | `tools/ota-update.sh` | build, `save-image`, sign (`SIGNING_KEY`, default test key), verify, upload (`DRY_RUN=1`: stop before the upload) |
-| `firmware/keys/` | `test.key`, `test.pub`, release `*.pub` |
+| `firmware/keys/` | `test.pem`, `test.pub.pem`, release `*.pub.pem` |

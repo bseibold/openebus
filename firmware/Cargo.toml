@@ -89,6 +89,8 @@ opt-level     = 's'
 
 [build-dependencies]
 flate2 = "1.1"
+# parses the trusted key files (build.rs) with the same code as `openebus image`
+openebus-image = { path = "../openebus-image", features = ["sign"] }
 
 [patch.crates-io]
 # Local copy of esp-hal-wifimanager 0.6.7 with its unconditional

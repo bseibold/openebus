@@ -24,13 +24,14 @@ use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::Write;
-use embedded_storage::ReadStorage;
+use embedded_storage::{ReadStorage, Storage};
 use esp_hal_wifimanager::WifiManager;
 use log::{info, warn};
 use openebus_api::ConfigUpdate;
 use openebus_device::http::{self, MAX_HEAD, Request, Route, response_head, response_head_with};
 use openebus_device::ota::{self, OtaOutcome, OtaParams, OtaSink, Running};
 use openebus_device::status::{StatusExtra, StatusInfo, status_json, status_text};
+use openebus_image::SECTOR_SIZE;
 
 use crate::{auth, board, bus, config, netlog, ui, wifi, ws};
 
@@ -367,8 +368,9 @@ fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
         build_time: crate::image::FIRMWARE_BLOCK
             .metadata()
             .map_or(0, |m| m.build_time),
+        secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
         signature: crate::image::signature(),
-        trusted_names: crate::image::TRUSTED_KEY_NAMES,
+        trusted_names: &crate::image::TRUSTED_KEY_NAMES,
         uptime_secs: Instant::now().as_secs(),
         ip: wifi.ip(),
         rssi: wifi.rssi(),
@@ -387,23 +389,51 @@ fn status_info(wifi: &WifiManager) -> StatusInfo<'static> {
 }
 
 /// The inactive app slot, via esp-hal-ota.
-struct FlashSink(esp_hal_ota::Ota<crate::Flash>);
+struct FlashSink {
+    ota: esp_hal_ota::Ota<crate::Flash>,
+    /// offset and size of the slot written to
+    slot: Option<(u32, u32)>,
+    size: u32,
+}
 
 impl OtaSink for FlashSink {
     type Error = esp_hal_ota::Error;
 
     fn begin(&mut self, params: OtaParams) -> Result<(), Self::Error> {
-        self.0.begin(params.size, params.crc)
+        self.size = params.size;
+        self.ota.begin(params.size, params.crc)
     }
 
     fn write(&mut self, chunk: &[u8]) -> Result<bool, Self::Error> {
-        self.0.write(chunk)
+        self.ota.write(chunk)
     }
 
     fn finish(&mut self) -> Result<(), Self::Error> {
+        self.clear_stale_sector()?;
         // booted as `New`: a rollback-capable bootloader falls back unless the
         // new firmware confirms itself (see `confirm_boot` in main.rs)
-        self.0.finish(true)
+        self.ota.finish(true)
+    }
+}
+
+impl FlashSink {
+    /// Flash is only rewritten where the new image lies, so a signature
+    /// sector of an earlier, longer image could survive right behind it and
+    /// be taken for this image's (an unsigned upload would look signed or
+    /// invalid). Blank the sector after the image's last 4096 boundary.
+    fn clear_stale_sector(&mut self) -> Result<(), esp_hal_ota::Error> {
+        let Some((offset, slot_size)) = self.slot else {
+            return Ok(());
+        };
+        let end = self.size.next_multiple_of(SECTOR_SIZE as u32);
+        if end + SECTOR_SIZE as u32 > slot_size {
+            return Ok(());
+        }
+        let blank = vec![0xffu8; SECTOR_SIZE];
+        Storage::write(&mut crate::flash(), offset + end, &blank).map_err(|e| {
+            warn!("OTA: clearing the sector after the image failed: {e:?}");
+            esp_hal_ota::Error::Flash
+        })
     }
 }
 
@@ -423,7 +453,11 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
         params.size, params.crc
     );
     let mut sink = match esp_hal_ota::Ota::new(crate::flash()) {
-        Ok(ota) => FlashSink(ota),
+        Ok(ota) => FlashSink {
+            ota,
+            slot: crate::inactive_slot(),
+            size: 0,
+        },
         Err(e) => {
             // esp-hal-ota hides the cause; read the partition table directly
             let mut flash = crate::flash();
@@ -449,7 +483,9 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
         .expect("firmware block is valid");
     let running = Running {
         metadata,
-        trusted_keys: crate::image::TRUSTED_KEYS,
+        trusted_keys: &crate::image::TRUSTED_KEYS,
+        slot_size: crate::inactive_slot_size().unwrap_or(0),
+        now_ms: || Instant::now().as_millis(),
     };
     match ota::receive(socket, initial, params, &running, &mut sink, &mut chunk).await {
         OtaOutcome::Done => {
@@ -458,18 +494,17 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
             Timer::after_millis(200).await;
             crate::leds::restart().await;
         }
-        OtaOutcome::Failed(error) => {
-            warn!("OTA update failed: {}", error.message());
-            if error.is_early() {
-                // rejected on the header: nothing was streamed yet
-                let _ = respond(
-                    socket,
-                    error.http_status(),
-                    "text/plain",
-                    alloc::format!("ERROR:{}\n", error.message()).as_bytes(),
-                )
-                .await;
-            }
+        OtaOutcome::Failed(error) => warn!("OTA update failed: {}", error.message()),
+        OtaOutcome::Rejected(error) => {
+            warn!("OTA update rejected: {}", error.message());
+            // rejected on the header: nothing was streamed yet
+            let _ = respond(
+                socket,
+                error.http_status(),
+                "text/plain",
+                alloc::format!("ERROR:{}\n", error.message()).as_bytes(),
+            )
+            .await;
         }
     }
 }

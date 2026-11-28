@@ -8,15 +8,19 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use openebus_image::esp::{self, EspError, EspImage};
+use openebus_image::keys::{self, RsaPublicKey};
 use openebus_image::sign::{self, SignError};
 use openebus_image::{
-    Digest, Error as ImageError, Metadata, SLOT_COUNT, Slot, TRAILER_LEN, key_id, keys, slots,
-    verify,
+    APP_DESC_MAGIC, APP_DESC_OFFSET, BLOCK_COUNT, BlockStatus, Digest, Error as ImageError,
+    Metadata, SECTOR_SIZE, SigBlock, parse_sector, verify_block_signature, verify_sector,
 };
+
+/// Flash offset of the application in a merged full-flash image.
+const MERGED_APP_OFFSET: usize = 0x10000;
 
 #[derive(Subcommand)]
 pub enum ImageCommand {
-    /// Generate a signing key pair (<name>.key secret, <name>.pub public)
+    /// Generate a signing key pair (<name>.pem private, <name>.pub.pem public)
     Keygen {
         /// Key name, used as file name
         name: String,
@@ -24,9 +28,9 @@ pub enum ImageCommand {
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },
-    /// Sign an application image (or a merged full-flash image)
+    /// Sign an application image: adds a signature block (co-signs if already signed)
     Sign {
-        /// Secret key file (<name>.key)
+        /// Private key file (<name>.pem)
         #[arg(long)]
         key: PathBuf,
         /// Image to sign
@@ -35,21 +39,26 @@ pub enum ImageCommand {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Check structure and signatures of an image
+    /// Check structure and signatures of an image; exit code 1 unless a trusted key signed it
     Verify {
-        /// Trusted public key file (<name>.pub); may be repeated
+        /// Trusted public key file (<name>.pub.pem, or a private key); may be repeated
         #[arg(long = "trust")]
         trust: Vec<PathBuf>,
-        /// Directory with trusted public keys (all *.pub)
+        /// Directory with trusted public keys (all *.pub.pem)
         #[arg(long)]
         keys_dir: Option<PathBuf>,
         /// Image to check
         image: PathBuf,
     },
-    /// Show metadata, signature slots and ESP image info
+    /// Show ESP image info, app descriptor, metadata and signature blocks
     Show {
         /// Image to show
         image: PathBuf,
+    },
+    /// Print the key id (Secure Boot public key digest) of a key file
+    KeyId {
+        /// Public or private key file (PEM)
+        key: PathBuf,
     },
 }
 
@@ -59,8 +68,8 @@ pub fn run(command: ImageCommand) -> Result<i32> {
         ImageCommand::Keygen { name, dir } => {
             let id = keygen(&name, &dir)?;
             println!("key id: {}", hex(&id));
-            println!("secret: {}", dir.join(format!("{name}.key")).display());
-            println!("public: {}", dir.join(format!("{name}.pub")).display());
+            println!("secret: {}", dir.join(format!("{name}.pem")).display());
+            println!("public: {}", dir.join(format!("{name}.pub.pem")).display());
             Ok(0)
         }
         ImageCommand::Sign { key, input, output } => {
@@ -84,10 +93,18 @@ pub fn run(command: ImageCommand) -> Result<i32> {
         }
         ImageCommand::Show { image } => {
             let data = read(&image)?;
+            // key names are a convenience: use the default directory if there is one
+            let known = default_keys_dir()
+                .and_then(|d| load_keys_dir(&d))
+                .unwrap_or_default();
             print!(
                 "{}",
-                show_report(&data).with_context(|| format!("{}", image.display()))?
+                show_report(&data, &known).with_context(|| format!("{}", image.display()))?
             );
+            Ok(0)
+        }
+        ImageCommand::KeyId { key } => {
+            println!("{}", hex(&key_id_of_file(&key)?));
             Ok(0)
         }
     }
@@ -104,11 +121,11 @@ pub fn hex(bytes: &[u8]) -> String {
 // ---------------------------------------------------------------------------
 // Keys
 
-/// A trusted public key with the name of its file.
+/// A trusted public key: the name of its file and its key id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrustedKey {
     pub name: String,
-    pub key: [u8; 32],
+    pub id: [u8; 32],
 }
 
 fn create_new(path: &Path, secret: bool) -> Result<fs::File> {
@@ -130,58 +147,68 @@ fn create_new(path: &Path, secret: bool) -> Result<fs::File> {
     })
 }
 
-/// Writes `<dir>/<name>.key` and `<dir>/<name>.pub`; returns the key id.
-pub fn keygen(name: &str, dir: &Path) -> Result<[u8; 8]> {
+/// Writes `<dir>/<name>.pem` and `<dir>/<name>.pub.pem`; returns the key id.
+pub fn keygen(name: &str, dir: &Path) -> Result<[u8; 32]> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         bail!("invalid key name {name:?}");
     }
-    let secret_path = dir.join(format!("{name}.key"));
-    let public_path = dir.join(format!("{name}.pub"));
+    let secret_path = dir.join(format!("{name}.pem"));
+    let public_path = dir.join(format!("{name}.pub.pem"));
     for p in [&secret_path, &public_path] {
         if p.exists() {
             bail!("{} already exists, not overwriting", p.display());
         }
     }
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let (secret, public) = keys::generate();
+    let private = keys::generate()?;
+    let public = private.to_public_key();
     let mut f = create_new(&secret_path, true)?;
-    f.write_all(keys::format(&secret).as_bytes())
+    f.write_all(keys::private_pem(&private).as_bytes())
         .with_context(|| format!("writing {}", secret_path.display()))?;
     let mut f = create_new(&public_path, false)?;
-    f.write_all(keys::format(&public).as_bytes())
+    f.write_all(keys::public_pem(&public).as_bytes())
         .with_context(|| format!("writing {}", public_path.display()))?;
-    Ok(key_id(&public))
+    Ok(keys::key_id(&public)?)
 }
 
-fn load_key_file(path: &Path) -> Result<[u8; 32]> {
+fn load_public_key(path: &Path) -> Result<RsaPublicKey> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    keys::parse(&text).with_context(|| format!("{}", path.display()))
+    keys::parse_public_pem(&text).with_context(|| format!("{}", path.display()))
 }
 
+fn key_id_of_file(path: &Path) -> Result<[u8; 32]> {
+    keys::key_id(&load_public_key(path)?).with_context(|| format!("{}", path.display()))
+}
+
+/// Key name of a file: the file name without `.pem` and `.pub`.
 fn key_name(path: &Path) -> String {
-    path.file_stem()
+    let name = path
+        .file_name()
         .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+        .to_string_lossy();
+    let name = name.strip_suffix(".pem").unwrap_or(&name);
+    name.strip_suffix(".pub").unwrap_or(name).to_string()
 }
 
-/// All `*.pub` files of a directory, sorted by name.
+fn trusted_key(path: &Path) -> Result<TrustedKey> {
+    Ok(TrustedKey {
+        name: key_name(path),
+        id: key_id_of_file(path)?,
+    })
+}
+
+/// All `*.pub.pem` files of a directory, sorted by name.
 pub fn load_keys_dir(dir: &Path) -> Result<Vec<TrustedKey>> {
     let mut paths: Vec<PathBuf> = fs::read_dir(dir)
         .with_context(|| format!("reading key directory {}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "pub"))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().ends_with(".pub.pem"))
+        })
         .collect();
     paths.sort();
-    paths
-        .iter()
-        .map(|p| {
-            Ok(TrustedKey {
-                name: key_name(p),
-                key: load_key_file(p)?,
-            })
-        })
-        .collect()
+    paths.iter().map(|p| trusted_key(p)).collect()
 }
 
 /// First existing directory of the candidates for the default key directory.
@@ -198,19 +225,16 @@ fn default_keys_dir() -> Result<PathBuf> {
     ];
     match pick_default_dir(&candidates) {
         Some(d) => Ok(d.clone()),
-        None => bail!("no trusted keys given: use --trust <file.pub> or --keys-dir <dir>"),
+        None => bail!("no trusted keys given: use --trust <file.pub.pem> or --keys-dir <dir>"),
     }
 }
 
 /// Collects the trusted keys from `--trust` files and `--keys-dir`.
 pub fn trusted_keys(trust: &[PathBuf], keys_dir: Option<&Path>) -> Result<Vec<TrustedKey>> {
-    let mut out = Vec::new();
-    for p in trust {
-        out.push(TrustedKey {
-            name: key_name(p),
-            key: load_key_file(p)?,
-        });
-    }
+    let mut out = trust
+        .iter()
+        .map(|p| trusted_key(p))
+        .collect::<Result<Vec<_>>>()?;
     match keys_dir {
         Some(d) => out.extend(load_keys_dir(d)?),
         None if trust.is_empty() => out.extend(load_keys_dir(&default_keys_dir()?)?),
@@ -225,30 +249,49 @@ pub fn trusted_keys(trust: &[PathBuf], keys_dir: Option<&Path>) -> Result<Vec<Tr
 // ---------------------------------------------------------------------------
 // Sign
 
-/// Signs `input` with the secret key file and writes `output` atomically.
+/// A friendly refusal for what is not a plain application image.
+fn check_not_merged(data: &[u8]) -> Result<()> {
+    let has_app = |at: usize| {
+        data.get(at..)
+            .is_some_and(|app| esp::walk_slice(app).is_ok() && EspImage::has_app_descriptor(app))
+    };
+    if !has_app(0) && has_app(MERGED_APP_OFFSET) {
+        bail!(
+            "this is a merged full-flash image (application at 0x{MERGED_APP_OFFSET:x}); \
+             signatures belong to the application image: sign the output of \
+             `espflash save-image` (without --merge) and write bootloader, partition table and \
+             application separately"
+        );
+    }
+    Ok(())
+}
+
+/// Signs `input` with the private key file and writes `output` atomically.
 /// Returns the report to print.
 pub fn sign_file(key: &Path, input: &Path, output: &Path) -> Result<String> {
-    let secret = load_key_file(key)?;
-    let mut buf = read(input)?;
-    let (range, signed) = sign::sign_merged(&mut buf, &secret).map_err(|e| match e {
+    let text = fs::read_to_string(key).with_context(|| format!("reading {}", key.display()))?;
+    let private = keys::parse_private_pem(&text).with_context(|| format!("{}", key.display()))?;
+    let data = read(input)?;
+    check_not_merged(&data).with_context(|| format!("{}", input.display()))?;
+    let (signed_file, signed) = sign::sign(&data, &private).map_err(|e| match e {
         SignError::Image(ImageError::AppDescMagic | ImageError::BlockMagic) => anyhow::anyhow!(
             "{}: no openebus firmware block (image built by older firmware?), cannot sign",
             input.display()
         ),
-        SignError::NoApp => anyhow::anyhow!(
-            "{}: not an ESP application image (neither plain nor merged full-flash)",
+        SignError::Image(ImageError::Format(v)) => anyhow::anyhow!(
+            "{}: openebus firmware block format {v} is not supported (need 2), cannot sign",
             input.display()
         ),
+        SignError::Esp(EspError::Header | EspError::Truncated) => {
+            anyhow::anyhow!("{}: not an ESP application image", input.display())
+        }
         e => anyhow::anyhow!("{}: {e}", input.display()),
     })?;
-    write_atomic(output, &buf, input)?;
+    write_atomic(output, &signed_file, input)?;
     let mut s = String::new();
-    if range.start != 0 {
-        writeln!(s, "merged image: application at 0x{:x}", range.start)?;
-    }
-    writeln!(s, "slot:   {}", signed.slot)?;
+    writeln!(s, "block:  {}", signed.index)?;
     writeln!(s, "key id: {}", hex(&signed.key_id))?;
-    write_metadata(&mut s, &Metadata::parse(&buf[range])?)?;
+    write_metadata(&mut s, &Metadata::parse(&signed_file)?)?;
     Ok(s)
 }
 
@@ -311,30 +354,50 @@ fn write_metadata(s: &mut String, m: &Metadata) -> Result<()> {
     writeln!(s, "commit:     {}", m.commit)?;
     writeln!(s, "dirty:      {}", if m.dirty() { "yes" } else { "no" })?;
     writeln!(s, "build time: {} ({})", utc(m.build_time), m.build_time)?;
-    writeln!(s, "signed_len: {}", m.signed_len)?;
     Ok(())
 }
 
-/// The ESP application in `data` (plain or merged), validated.
-fn app_of(data: &[u8]) -> Result<(std::ops::Range<usize>, EspImage, Option<EspError>)> {
-    let range = esp::find_app(data).context(
-        "not an ESP application image (neither a plain app image nor a merged full-flash image)",
-    )?;
-    let app = &data[range.clone()];
-    let img = EspImage::parse(app).context("parsing ESP image")?;
-    let problem = EspImage::validate(app).err();
-    Ok((range, img, problem))
+/// NUL-terminated text field of the app descriptor.
+fn c_str(field: &[u8]) -> String {
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..end]).into_owned()
 }
 
-fn write_esp(
-    s: &mut String,
-    start: usize,
-    img: &EspImage,
-    problem: Option<EspError>,
-) -> Result<()> {
-    if start != 0 {
-        writeln!(s, "merged image, application at 0x{start:x}")?;
+/// ESP-IDF app descriptor (`esp_app_desc_t`) at 0x20: secure version, version,
+/// project name, build date and time, IDF version.
+fn write_app_descriptor(s: &mut String, app: &[u8]) -> Result<()> {
+    let d = &app[APP_DESC_OFFSET..];
+    if d.len() < 128 || d[..4] != APP_DESC_MAGIC.to_le_bytes() {
+        writeln!(s, "app descriptor: none (no magic at 0x20)")?;
+        return Ok(());
     }
+    let secure = u32::from_le_bytes(d[4..8].try_into().unwrap());
+    writeln!(s, "app descriptor:")?;
+    writeln!(s, "  secure version: {secure}")?;
+    writeln!(s, "  version:        {}", c_str(&d[16..48]))?;
+    writeln!(s, "  project name:   {}", c_str(&d[48..80]))?;
+    writeln!(
+        s,
+        "  built:          {} {}",
+        c_str(&d[96..112]),
+        c_str(&d[80..96])
+    )?;
+    writeln!(s, "  idf version:    {}", c_str(&d[112..144.min(d.len())]))?;
+    Ok(())
+}
+
+/// The application image in `data`: `(ESP image, structure problem)`.
+/// Merged full-flash images are refused with an explanation.
+fn app_of(data: &[u8]) -> Result<(EspImage, Option<EspError>)> {
+    check_not_merged(data)?;
+    // the signature sector is not part of the ESP image
+    let body = split(data).0;
+    let img =
+        EspImage::parse(body).map_err(|e| anyhow::anyhow!("not an ESP application image ({e})"))?;
+    Ok((img, EspImage::validate(body).err()))
+}
+
+fn write_esp(s: &mut String, img: &EspImage, problem: Option<EspError>) -> Result<()> {
     writeln!(s, "esp chip id: {}", img.chip_id)?;
     writeln!(
         s,
@@ -362,7 +425,7 @@ fn write_esp(
     } else {
         writeln!(s, "sha-256:    none appended")?;
     }
-    if let Some(p @ (EspError::Trailing | EspError::Truncated | EspError::Header)) = problem {
+    if let Some(p @ EspError::Trailing) = problem {
         writeln!(s, "problem:    {p}")?;
     }
     Ok(())
@@ -373,110 +436,143 @@ fn no_block(e: ImageError) -> bool {
     matches!(e, ImageError::AppDescMagic | ImageError::BlockMagic)
 }
 
-pub fn show_report(data: &[u8]) -> Result<String> {
-    let (range, img, problem) = app_of(data)?;
-    let app = &data[range.clone()];
+/// The signed data and the signature sector of `data`. Without a sector
+/// (the file is not 4096-aligned, or does not end in a block) the whole file
+/// is data.
+fn split(data: &[u8]) -> (&[u8], Option<&[u8; SECTOR_SIZE]>) {
+    match sign::split_signed(data) {
+        Some((d, s)) => (d, Some(s)),
+        None => (data, None),
+    }
+}
+
+fn digest_of(data: &[u8]) -> [u8; 32] {
+    let mut d = Digest::new();
+    d.update(data);
+    d.finalize()
+}
+
+/// What a block says, by its own key: valid, or why not.
+fn block_state(block: &SigBlock<'_>, digest: &[u8; 32]) -> String {
+    match verify_block_signature(block, digest) {
+        Ok(()) => "valid".to_string(),
+        Err(e) => format!("BAD ({e})"),
+    }
+}
+
+pub fn show_report(data: &[u8], known: &[TrustedKey]) -> Result<String> {
+    let (img, problem) = app_of(data)?;
     let mut s = String::new();
-    match Metadata::parse(app) {
-        Ok(m) => {
-            write_metadata(&mut s, &m)?;
-            writeln!(s)?;
-            writeln!(s, "signature slots:")?;
-            for (i, slot) in slots(app)?.iter().enumerate() {
-                if slot.is_empty() {
-                    writeln!(s, "  {i}: empty")?;
-                } else {
-                    writeln!(s, "  {i}: key id {}", hex(&slot.key_id))?;
-                }
-            }
-            writeln!(s)?;
-        }
-        Err(e) if no_block(e) => {
-            writeln!(
-                s,
-                "no openebus firmware block: image was built by older firmware (or is not an openebus image); it carries no metadata and cannot be signed\n"
-            )?;
-        }
+    write_esp(&mut s, &img, problem)?;
+    let (body, sector) = split(data);
+    writeln!(s)?;
+    write_app_descriptor(&mut s, data)?;
+    writeln!(s)?;
+    match Metadata::parse(data) {
+        Ok(m) => write_metadata(&mut s, &m)?,
+        Err(e) if no_block(e) => writeln!(
+            s,
+            "no openebus firmware block: image was not built for openebus (or by an older firmware); it carries no metadata and cannot be signed with this tool"
+        )?,
+        Err(ImageError::Format(v)) => writeln!(
+            s,
+            "openebus firmware block has format {v}, not supported (need 2)"
+        )?,
         Err(e) => bail!("invalid openebus firmware block: {e}"),
     }
-    write_esp(&mut s, range.start, &img, problem)?;
+    writeln!(s)?;
+    let Some(sector) = sector else {
+        writeln!(s, "signature sector: none (image is not signed)")?;
+        return Ok(s);
+    };
+    let digest = digest_of(body);
+    writeln!(
+        s,
+        "signature sector at 0x{:x}, image digest {}",
+        body.len(),
+        hex(&digest)
+    )?;
+    let blocks = parse_sector(sector);
+    for (i, b) in blocks.iter().enumerate() {
+        match b {
+            None => writeln!(s, "  block {i}: empty")?,
+            Some(b) => {
+                let id = b.key_id();
+                let name = known
+                    .iter()
+                    .find(|k| k.id == id)
+                    .map_or(String::new(), |k| format!(" ({})", k.name));
+                writeln!(
+                    s,
+                    "  block {i}: key id {}{name}: {}",
+                    hex(&id),
+                    block_state(b, &digest)
+                )?;
+            }
+        }
+    }
     Ok(s)
 }
 
 /// Checks `data` against the trusted keys. Returns the report and whether
-/// at least one slot holds a valid signature by a trusted key. A malformed
+/// at least one block is a valid signature by a trusted key. A malformed
 /// image is an error.
 pub fn verify_report(data: &[u8], trusted: &[TrustedKey]) -> Result<(String, bool)> {
-    let (range, img, problem) = app_of(data)?;
+    let (img, problem) = app_of(data)?;
     if let Some(p) = problem {
         bail!("{p}");
     }
-    let app = &data[range.clone()];
-    let meta = match Metadata::parse(app) {
-        Ok(m) => m,
-        Err(e) if no_block(e) => {
-            bail!("no openebus firmware block (image built by older firmware?)")
-        }
-        Err(e) => bail!("invalid openebus firmware block: {e}"),
-    };
     let mut s = String::new();
-    write_esp(&mut s, range.start, &img, None)?;
-    writeln!(
-        s,
-        "image:      {} {} ({}, {})",
-        meta.board, meta.version, meta.channel, meta.commit
-    )?;
-    let slot_list = slots(app)?;
-    let used = slot_list.iter().filter(|s| !s.is_empty()).count();
-    let mut any_valid = false;
-    if used == 0 {
+    write_esp(&mut s, &img, None)?;
+    match Metadata::parse(data) {
+        Ok(m) => writeln!(
+            s,
+            "image:      {} {} ({}, {})",
+            m.board, m.version, m.channel, m.commit
+        )?,
+        Err(e) if no_block(e) => writeln!(s, "image:      no openebus firmware block")?,
+        Err(e) => bail!("invalid openebus firmware block: {e}"),
+    }
+    let (body, sector) = split(data);
+    let Some(sector) = sector else {
         writeln!(s, "no signatures")?;
-    } else {
-        if meta.signed_len as usize + TRAILER_LEN != app.len() {
-            bail!(
-                "signed_len {} does not match image size {}",
-                meta.signed_len,
-                app.len()
-            );
-        }
-        let mut digest = Digest::new(meta.signed_len)?;
-        digest.update(app);
-        let digest = digest.finalize();
-        let pub_keys: Vec<[u8; 32]> = trusted.iter().map(|k| k.key).collect();
-        for (i, slot) in slot_list.iter().enumerate() {
-            if slot.is_empty() {
-                writeln!(s, "slot {i}: empty")?;
+        writeln!(s, "result:     FAILED, image is not signed")?;
+        return Ok((s, false));
+    };
+    let digest = digest_of(body);
+    let ids: Vec<[u8; 32]> = trusted.iter().map(|k| k.id).collect();
+    let report = verify_sector(&digest, sector, &ids);
+    let blocks = parse_sector(sector);
+    for i in 0..BLOCK_COUNT {
+        let status = match (report.blocks[i], &blocks[i]) {
+            (BlockStatus::Empty, _) | (_, None) => {
+                writeln!(s, "block {i}: empty")?;
                 continue;
             }
-            // check this slot alone
-            let mut single = [Slot {
-                key_id: [0; 8],
-                signature: [0; 64],
-            }; SLOT_COUNT];
-            single[i] = *slot;
-            let known = trusted.iter().find(|k| key_id(&k.key) == slot.key_id);
-            let status = match (known, verify(&digest, &single, &pub_keys)) {
-                (_, Ok(by)) => {
-                    any_valid = true;
-                    let idx = by.keys().next().unwrap_or(0);
-                    format!("valid, key file {}", trusted[idx].name)
-                }
-                (Some(k), Err(_)) => format!("INVALID signature (key {})", k.name),
-                (None, Err(_)) => "unknown key (not trusted)".to_string(),
-            };
-            writeln!(s, "slot {i}: key id {}: {status}", hex(&slot.key_id))?;
-        }
+            (BlockStatus::Valid(k), _) => format!("valid, key {}", trusted[k].name),
+            (BlockStatus::Bad(k), Some(b)) => format!(
+                "INVALID signature (key {}): {}",
+                trusted[k].name,
+                block_state(b, &digest)
+            ),
+            (BlockStatus::Untrusted, Some(b)) => {
+                format!("key not trusted (signature {})", block_state(b, &digest))
+            }
+        };
+        let id = blocks[i].as_ref().map(|b| b.key_id()).unwrap_or_default();
+        writeln!(s, "block {i}: key id {}: {status}", hex(&id))?;
     }
+    let ok = report.signed_by().next().is_some();
     writeln!(
         s,
         "result:     {}",
-        if any_valid {
+        if ok {
             "OK, signed by a trusted key"
         } else {
             "FAILED, no valid signature by a trusted key"
         }
     )?;
-    Ok((s, any_valid))
+    Ok((s, ok))
 }
 
 #[cfg(test)]

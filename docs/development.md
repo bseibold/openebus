@@ -31,6 +31,7 @@ openebus/
 ├── openebus-daemon/      daemon: API, web UI (frontend/), plugins
 ├── hardware/             KiCad schematic sketches
 ├── tools/ota-update.sh   build, sign and upload firmware over WiFi
+├── tools/check-espsecure-compat.sh  cross-check signatures with espsecure
 └── docs/                 this documentation
 ```
 
@@ -48,6 +49,29 @@ host like any crate. Most firmware behaviour (bus driver, master, arbitration
 decisions, HTTP routing, OTA upload, password, console) is tested here,
 without hardware.
 
+### Signature compatibility with espsecure
+
+Firmware signatures are in the format of ESP32 Secure Boot V2, so our tool and
+esptool's `espsecure` must stay interchangeable. The test
+`openebus-image/tests/espsecure_compat.rs` checks this without Python against
+a fixture signed by espsecure (`openebus-image/tests/fixtures/`: a synthetic
+image, the same signed with `firmware/keys/test.pem`, and the key id).
+`tools/check-espsecure-compat.sh` repeats the cross-checks with a real
+`espsecure` (image signed by us, verified by it and the reverse; co-signing in
+both directions; `openebus image key-id` against `espsecure
+digest_sbv2_public_key`; a key from `espsecure generate_signing_key`):
+
+```sh
+tools/check-espsecure-compat.sh                 # espsecure from PATH
+ESPSECURE=~/.venv/bin/espsecure tools/check-espsecure-compat.sh
+```
+
+It handles both esptool 4.x (`sign_data`, `--append_signatures`) and 5.x
+(`sign-data`, `--append-signatures`) command names. If the fixture ever has to
+be regenerated: `espsecure sign_data --version 2 --keyfile firmware/keys/test.pem
+--output openebus-image/tests/fixtures/synthetic.espsecure-signed.bin
+openebus-image/tests/fixtures/synthetic.bin`.
+
 ## Firmware
 
 ```sh
@@ -55,6 +79,7 @@ cd firmware
 cargo build --release             # build
 cargo run --release               # build, flash over USB, show the log
 ../tools/ota-update.sh <adapter>  # build and upload over WiFi
+# SIGNING_KEY=<name>.pem ...      # sign with another private key (default firmware/keys/test.pem)
 # NO_SIGNATURE_CHECK=1 [SIGNING_KEY=none] ../tools/ota-update.sh <adapter>
 #                                 # ask the adapter to skip the signature check
 ```
@@ -69,8 +94,9 @@ stops reading at the `DONE:`/`ERROR:` line.
 - `firmware/` is not part of the root workspace: it builds for
   `riscv32imc-unknown-none-elf` with its own `.cargo/config.toml`.
 - `cargo run` is `tools/flash.sh`: it builds a merged image with
-  `espflash save-image --merge`, signs it (`SIGNING_KEY`, default the test key
-  `firmware/keys/test.key`), flashes bootloader, partition table and app into
+  `espflash save-image --merge` (only for bootloader and partition table), saves
+  and signs the app image (`SIGNING_KEY`, default the test key
+  `firmware/keys/test.pem`), flashes bootloader, partition table and app into
   `ota_0`, and erases `otadata` so the adapter boots `ota_0` even after OTA
   updates. NVS (WiFi network, settings, password) is kept. `NO_MONITOR=1`
   skips the log, `DRY_RUN=1` prints the flash commands instead of running
@@ -80,7 +106,7 @@ stops reading at the `DONE:`/`ERROR:` line.
 - `firmware/build.rs` embeds the version (`OPENEBUS_COMMIT`, with `-dirty`
   for uncommitted changes, and `OPENEBUS_BUILD`, the build time), the signed
   image block (`OPENEBUS_CHANNEL`, default `dev`), the trusted public keys
-  (`OPENEBUS_TRUSTED_KEYS`, default all of `firmware/keys/*.pub`) and the web
+  (`OPENEBUS_TRUSTED_KEYS`, default all of `firmware/keys/*.pub.pem`) and the web
   interface.
 
 ### Web interface of the adapter

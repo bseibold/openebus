@@ -26,6 +26,8 @@ pub struct StatusInfo<'a> {
     pub channel: &'a str,
     pub dirty: bool,
     pub build_time: u64,
+    /// `secure_version` of the ESP app descriptor of the running firmware.
+    pub secure_version: u32,
     /// Result of the boot self-check of the image in flash.
     pub signature: SignatureStatus,
     /// Names of the trusted keys (indexed by the signers in `signature`).
@@ -83,6 +85,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          build:      {build}\n\
          channel:    {channel}\n\
          signature:  {signature}\n\
+         secure ver: {secure_version}\n\
          board:      {board}\n\
          uptime:     {d}d {h:02}:{m:02}:{sec:02}\n\
          ip:         {ip}\n\
@@ -115,6 +118,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         build = info.build,
         channel = info.channel,
         signature = info.signature_text(),
+        secure_version = info.secure_version,
         board = info.board,
         d = uptime / 86400,
         h = uptime / 3600 % 24,
@@ -202,10 +206,12 @@ struct JsonFirmware<'a> {
     build: &'a str,
     /// Build time, Unix seconds.
     build_time: u64,
+    /// `secure_version` of the ESP app descriptor (anti-rollback counter).
+    secure_version: u32,
     signature: JsonSignature<'a>,
 }
 
-/// `"pending"`, `"unsigned"`, `"invalid"`, `"mismatch"`, `"error"` or
+/// `"pending"`, `"unsigned"`, `"untrusted"`, `"invalid"`, `"mismatch"`, `"error"` or
 /// `{"signed_by": ["test"]}`.
 #[derive(serde::Serialize)]
 #[serde(untagged)]
@@ -252,6 +258,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             dirty: info.dirty,
             build: info.build,
             build_time: info.build_time,
+            secure_version: info.secure_version,
             signature: match info.signature {
                 SignatureStatus::Signed(_) => JsonSignature::SignedBy {
                     signed_by: info.signature.signers(info.trusted_names),
@@ -364,6 +371,7 @@ mod tests {
             channel: "dev",
             dirty: true,
             build_time: 1_700_000_000,
+            secure_version: 0,
             signature: SignatureStatus::Pending,
             trusted_names: &["release", "test"],
             uptime_secs: 90061, // 1d 01:01:01
@@ -418,6 +426,7 @@ mod tests {
             channel: "dev",
             dirty: false,
             build_time: 0,
+            secure_version: 0,
             signature: SignatureStatus::Unsigned,
             trusted_names: &[],
             uptime_secs: 0,
@@ -480,6 +489,7 @@ mod tests {
             channel: "beta",
             dirty: false,
             build_time: 1_700_000_000,
+            secure_version: 0,
             signature: SignatureStatus::Pending,
             trusted_names: &["release", "test"],
             uptime_secs: 5,
@@ -512,6 +522,7 @@ mod tests {
         assert_eq!(v["firmware"]["dirty"], false);
         assert_eq!(v["firmware"]["build_time"], 1_700_000_000u64);
         assert_eq!(v["firmware"]["signature"], "pending");
+        assert_eq!(v["firmware"]["secure_version"], 0);
         assert_eq!(v["wifi"]["ssid"], "home");
         assert_eq!(v["wifi"]["ip"], "10.0.2.136");
         assert_eq!(v["config"]["address"], "ff");
@@ -524,7 +535,7 @@ mod tests {
 
     #[test]
     fn signature_reports() {
-        use openebus_image::SignedBy;
+        use crate::selfcheck::SignedBy;
         let mut info = StatusInfo {
             version: "1",
             commit: "c",
@@ -534,6 +545,7 @@ mod tests {
             channel: "dev",
             dirty: false,
             build_time: 0,
+            secure_version: 3,
             signature: SignatureStatus::Signed(SignedBy::from_indexes(&[1])),
             trusted_names: &["release", "test"],
             uptime_secs: 0,
@@ -564,6 +576,8 @@ mod tests {
             serde_json::json!({"signed_by": ["test"]})
         );
         assert!(status_text(&info).contains("signature:  signed by test (test key only)\n"));
+        assert_eq!(json(&info)["firmware"]["secure_version"], 3);
+        assert!(status_text(&info).contains("secure ver: 3\n"));
         info.signature = SignatureStatus::Signed(SignedBy::from_indexes(&[0, 1]));
         assert_eq!(
             json(&info)["firmware"]["signature"],
@@ -572,6 +586,7 @@ mod tests {
         assert!(status_text(&info).contains("signature:  signed by release, test\n"));
         for (status, name) in [
             (SignatureStatus::Unsigned, "unsigned"),
+            (SignatureStatus::Untrusted, "untrusted"),
             (SignatureStatus::Invalid, "invalid"),
             (SignatureStatus::Mismatch, "mismatch"),
             (SignatureStatus::Error, "error"),

@@ -282,11 +282,15 @@ fn build_ui(ui: &std::path::Path) {
 }
 
 /// Trusted firmware signing keys: writes `$OUT_DIR/trusted_keys.rs` with
-/// `TRUSTED_KEYS` and `TRUSTED_KEY_NAMES`. `OPENEBUS_TRUSTED_KEYS` is a
-/// comma-separated list of key names in `keys/` (default: all `*.pub`, sorted).
+/// `TRUSTED_KEYS` (key ids: SHA-256 of the Secure Boot V2 key material, equal
+/// to `espsecure.py digest_sbv2_public_key`) and `TRUSTED_KEY_NAMES`.
+/// `OPENEBUS_TRUSTED_KEYS` is a comma-separated list of key names in `keys/`
+/// (default: all `*.pub.pem`, sorted). At most three keys, each an RSA-3072
+/// public key with e = 65537.
 fn trusted_keys() {
     use std::path::{Path, PathBuf};
 
+    const MAX_KEYS: usize = 3;
     println!("cargo:rerun-if-env-changed=OPENEBUS_TRUSTED_KEYS");
     println!("cargo:rerun-if-changed=keys");
     let dir = Path::new("keys");
@@ -302,9 +306,8 @@ fn trusted_keys() {
                 .expect("cannot read firmware/keys")
                 .flatten()
                 .filter_map(|e| {
-                    let path = e.path();
-                    (path.extension()? == "pub")
-                        .then(|| path.file_stem()?.to_str().map(String::from))?
+                    let file = e.file_name().into_string().ok()?;
+                    file.strip_suffix(".pub.pem").map(String::from)
                 })
                 .collect();
             names.sort();
@@ -313,42 +316,47 @@ fn trusted_keys() {
     };
     if names.is_empty() {
         panic!(
-            "no trusted firmware keys: put <name>.pub files into firmware/keys/ or set OPENEBUS_TRUSTED_KEYS=name1,name2"
+            "no trusted firmware keys: put <name>.pub.pem files into firmware/keys/ or set OPENEBUS_TRUSTED_KEYS=name1,name2"
+        );
+    }
+    if names.len() > MAX_KEYS {
+        panic!(
+            "{} trusted firmware keys ({}), at most {MAX_KEYS} are supported (the signature sector holds three blocks)",
+            names.len(),
+            names.join(", ")
         );
     }
     let mut keys = String::new();
     let mut name_list = String::new();
-    for name in &names {
+    for (i, name) in names.iter().enumerate() {
         if name.is_empty() || name.contains(['/', '\\', '.']) {
             panic!("invalid trusted key name {name:?} in OPENEBUS_TRUSTED_KEYS");
         }
-        let path: PathBuf = dir.join(format!("{name}.pub"));
+        if names[..i].contains(name) {
+            panic!("trusted key {name:?} listed twice");
+        }
+        let path: PathBuf = dir.join(format!("{name}.pub.pem"));
         println!("cargo:rerun-if-changed={}", path.display());
         let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!("trusted key {name:?}: cannot read {}: {e}", path.display())
         });
-        let hex = text.trim();
-        let bytes: Option<Vec<u8>> = (hex.len() == 64 && hex.is_ascii())
-            .then(|| {
-                (0..32)
-                    .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
-                    .collect()
-            })
-            .flatten();
-        let Some(bytes) = bytes else {
+        let key = openebus_image::keys::parse_public_pem(&text).unwrap_or_else(|e| {
             panic!(
-                "trusted key {name:?}: {} must contain 64 hex digits (a 32-byte Ed25519 public key)",
+                "trusted key {name:?}: {}: {e} (need an RSA-3072 public key, e = 65537)",
                 path.display()
-            );
-        };
-        keys += &format!("    {bytes:?},\n");
+            )
+        });
+        let id = openebus_image::keys::key_id(&key)
+            .unwrap_or_else(|e| panic!("trusted key {name:?}: {}: {e}", path.display()));
+        keys += &format!("    {id:?},\n");
         name_list += &format!("    {name:?},\n");
     }
+    let n = names.len();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     std::fs::write(
         out.join("trusted_keys.rs"),
         format!(
-            "/// Public keys whose signatures this firmware accepts.\npub static TRUSTED_KEYS: &[[u8; 32]] = &[\n{keys}];\n/// Names of [`TRUSTED_KEYS`] (the key file names), in the same order.\npub static TRUSTED_KEY_NAMES: &[&str] = &[\n{name_list}];\n"
+            "/// Key ids (SHA-256 of the Secure Boot V2 key material) whose signatures this firmware accepts.\npub static TRUSTED_KEYS: [[u8; 32]; {n}] = [\n{keys}];\n/// Names of [`TRUSTED_KEYS`] (the key file names), in the same order.\npub static TRUSTED_KEY_NAMES: [&str; {n}] = [\n{name_list}];\n"
         ),
     )
     .unwrap();

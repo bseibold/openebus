@@ -4,7 +4,7 @@
 # usage: tools/ota-update.sh <adapter-host-or-ip>
 #   CHIP=esp32c3 (default) selects the chip for the image;
 #   extra cargo arguments (e.g. board features) can be given in CARGO_ARGS;
-#   SIGNING_KEY=<file.key>  key to sign with (default firmware/keys/test.key);
+#   SIGNING_KEY=<file.pem>  private key to sign with (default firmware/keys/test.pem);
 #   OPENEBUS_CLI=<binary>   use this `openebus` binary instead of `cargo run -p openebus-cli`;
 #   NO_SIGNATURE_CHECK=1    ask the adapter to skip the signature check for this
 #                           upload (`signature=skip`); the image is still signed
@@ -18,7 +18,7 @@ set -euo pipefail
 host=${1:?usage: $0 <adapter-host-or-ip>}
 chip=${CHIP:-esp32c3}
 root=$(cd "$(dirname "$0")/.." && pwd)
-key=${SIGNING_KEY:-$root/firmware/keys/test.key}
+key=${SIGNING_KEY:-$root/firmware/keys/test.pem}
 query=
 if [[ -n ${NO_SIGNATURE_CHECK:-} ]]; then
   query='&signature=skip'
@@ -48,7 +48,7 @@ if [[ $key == none ]]; then
   echo "WARNING: uploading an UNSIGNED image" >&2
 else
   openebus image sign --key "$key" "$img" >/dev/null
-  openebus image verify --trust "${key%.key}.pub" "$img" >&2 \
+  openebus image verify --trust "$key" "$img" >&2 \
     || echo "warning: this firmware does not trust ${key##*/}" >&2
 fi
 

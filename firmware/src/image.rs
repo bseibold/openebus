@@ -8,7 +8,7 @@ include!(concat!(env!("OUT_DIR"), "/trusted_keys.rs"));
 #[cfg(feature = "esp32c3")]
 pub const CHIP_ID: u16 = 5;
 
-/// The firmware block: build metadata, signed by `openebus image sign`.
+/// The firmware block: build metadata (128 bytes, format 2).
 ///
 /// The esp-hal linker script places `.flash.appdesc.*` right behind the ESP
 /// app descriptor (image offset 0x120).
@@ -51,7 +51,7 @@ pub fn block() -> &'static Block {
 use core::cell::Cell;
 
 use critical_section::Mutex;
-use embassy_time::Timer;
+use embassy_time::{Instant, Timer};
 use embedded_storage::ReadStorage;
 use log::{info, warn};
 use openebus_device::selfcheck::{self, Begin, SignatureStatus};
@@ -65,7 +65,7 @@ pub fn signature() -> SignatureStatus {
 
 /// The self-check result for humans (console).
 pub fn signature_text() -> alloc::string::String {
-    signature().describe(TRUSTED_KEY_NAMES)
+    signature().describe(&TRUSTED_KEY_NAMES)
 }
 
 /// Bytes per flash read. Reads block the core (and mask interrupts), so they
@@ -77,16 +77,24 @@ const CHUNK: usize = 2048;
 /// Hashing about 1 MB takes a few seconds; the task yields between chunks.
 #[embassy_executor::task]
 pub async fn self_check() {
+    let started = Instant::now();
     let status = run_check().await;
+    let ms = started.elapsed().as_millis();
     critical_section::with(|cs| SIGNATURE.borrow(cs).set(status));
     match status {
-        SignatureStatus::Signed(_) => {
-            info!("firmware signature: {}", status.describe(TRUSTED_KEY_NAMES))
+        SignatureStatus::Signed(_) => info!(
+            "firmware signature: {} (checked in {ms} ms)",
+            status.describe(&TRUSTED_KEY_NAMES)
+        ),
+        SignatureStatus::Unsigned => {
+            warn!("firmware signature: image is not signed (checked in {ms} ms)")
         }
-        SignatureStatus::Unsigned => warn!("firmware signature: image is not signed"),
-        SignatureStatus::Invalid => {
-            warn!("firmware signature: INVALID, no valid signature by a trusted key")
+        SignatureStatus::Untrusted => {
+            warn!("firmware signature: signed, but not by a trusted key (checked in {ms} ms)")
         }
+        SignatureStatus::Invalid => warn!(
+            "firmware signature: INVALID, a trusted signature does not verify or the image is damaged (checked in {ms} ms)"
+        ),
         SignatureStatus::Mismatch => {
             warn!("firmware signature: flash image differs from the running firmware")
         }
@@ -101,23 +109,21 @@ async fn run_check() -> SignatureStatus {
         return SignatureStatus::Error;
     };
     let mut flash = crate::flash();
-    let mut header = [0u8; openebus_image::HEADER_LEN];
-    if flash.read(offset, &mut header).is_err() {
-        return SignatureStatus::Error;
-    }
-    let mut check = match selfcheck::begin(&FIRMWARE_BLOCK, &header, size as usize) {
+    let mut read = |at: usize, buf: &mut [u8]| flash.read(offset + at as u32, buf);
+    let mut check = match selfcheck::begin(&FIRMWARE_BLOCK, &TRUSTED_KEYS, size as usize, &mut read)
+    {
         Begin::Done(status) => return status,
         Begin::Hash(check) => check,
     };
     let mut buf = [0u8; CHUNK];
-    while check.position() < check.signed_len() {
+    while check.position() < check.hash_len() {
         let at = check.position();
-        let n = (check.signed_len() - at).min(CHUNK);
-        if flash.read(offset + at as u32, &mut buf[..n]).is_err() {
+        let n = (check.hash_len() - at).min(CHUNK);
+        if read(at, &mut buf[..n]).is_err() {
             return SignatureStatus::Error;
         }
         check.update(&buf[..n]);
         Timer::after_millis(1).await;
     }
-    check.finish(TRUSTED_KEYS)
+    check.finish(&TRUSTED_KEYS)
 }

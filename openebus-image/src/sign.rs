@@ -1,38 +1,34 @@
 //! Signing of firmware images (host only).
 
 use core::fmt;
-use core::ops::Range;
 
-use ed25519_compact::{KeyPair, Seed};
+use rsa::{Pss, RsaPrivateKey};
+use sha2::Sha256;
 
-use crate::esp::{self, EspError, EspImage};
-use crate::{
-    BLOCK_OFFSET, Digest, Error, Metadata, SLOT_COUNT, SLOT_SIZE, SLOTS_START, TRAILER_LEN, key_id,
-    message, slots,
+use crate::esp::{EspError, EspImage};
+use crate::keys::{self, KeyError};
+use crate::sector::{
+    BLOCK_COUNT, N_LEN, O_CRC, O_DIGEST, O_N, O_SIG, SECTOR_SIZE, SIG_BLOCK_SIZE, SigBlock, crc32,
 };
-
-/// Offset of `signed_len` in the image.
-const SIGNED_LEN_AT: usize = BLOCK_OFFSET + 104;
+use crate::{Digest, Error, Metadata};
 
 /// Why an image was not signed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignError {
     Esp(EspError),
     Image(Error),
-    /// The ESP image has no appended hash, so the signed length would not be
-    /// image length - 33.
-    NoAppendedHash,
-    /// Already signed, but `signed_len` is not the image length - 33.
-    SignedLenMismatch {
-        have: u32,
-        expected: u32,
-    },
-    /// This key already has a slot.
+    Key(KeyError),
+    /// This key already has a block.
     DuplicateKey,
-    /// All slots are used.
-    SlotsFull,
-    /// Neither a plain nor a merged application image.
-    NoApp,
+    /// All three blocks are used.
+    Full,
+    /// An existing block signs another digest: the image was modified after
+    /// signing.
+    DigestMismatch,
+    /// A present block follows an empty one.
+    SectorGap,
+    /// The RSA signature could not be made.
+    Sign(String),
 }
 
 impl fmt::Display for SignError {
@@ -40,13 +36,14 @@ impl fmt::Display for SignError {
         match self {
             SignError::Esp(e) => e.fmt(f),
             SignError::Image(e) => e.fmt(f),
-            SignError::NoAppendedHash => f.write_str("ESP image has no appended SHA-256"),
-            SignError::SignedLenMismatch { have, expected } => {
-                write!(f, "signed length {have} does not match image ({expected})")
-            }
+            SignError::Key(e) => e.fmt(f),
             SignError::DuplicateKey => f.write_str("image is already signed with this key"),
-            SignError::SlotsFull => f.write_str("all signature slots are used"),
-            SignError::NoApp => f.write_str("no application image found"),
+            SignError::Full => f.write_str("all three signature blocks are used"),
+            SignError::DigestMismatch => f.write_str(
+                "an existing signature does not match the image (modified after signing?)",
+            ),
+            SignError::SectorGap => f.write_str("signature sector has a gap between blocks"),
+            SignError::Sign(e) => write!(f, "signing failed: {e}"),
         }
     }
 }
@@ -65,55 +62,112 @@ impl From<Error> for SignError {
     }
 }
 
+impl From<KeyError> for SignError {
+    fn from(e: KeyError) -> Self {
+        Self::Key(e)
+    }
+}
+
 /// Where a signature went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signed {
-    pub slot: usize,
-    pub key_id: [u8; 8],
+    /// Index of the new block (0..3).
+    pub index: usize,
+    pub key_id: [u8; 32],
+    /// The image digest that was signed.
+    pub digest: [u8; 32],
 }
 
-/// Signs the application image `image` (exactly the ESP image) with the
-/// secret seed: sets `signed_len` if no slot is used yet, fills the first
-/// empty slot and recomputes checksum and appended hash.
-pub fn sign_image(image: &mut [u8], secret: &[u8; 32]) -> Result<Signed, SignError> {
-    let esp = EspImage::validate(image)?;
-    if !esp.hash_appended {
-        return Err(SignError::NoAppendedHash);
+/// Splits a file into the signed data and its signature sector, if the file
+/// is already signed: its length is a multiple of 4096 and the last 4096
+/// bytes start with a present block.
+pub fn split_signed(file: &[u8]) -> Option<(&[u8], &[u8; SECTOR_SIZE])> {
+    if file.len() < 2 * SECTOR_SIZE || !file.len().is_multiple_of(SECTOR_SIZE) {
+        return None;
     }
-    let signed_len = (image.len() - TRAILER_LEN) as u32;
-    let meta = Metadata::parse(image)?;
-    let slots = slots(image)?;
-    let first_empty = slots.iter().position(|s| s.is_empty());
-    let used = slots.iter().any(|s| !s.is_empty());
-    if used && meta.signed_len != signed_len {
-        return Err(SignError::SignedLenMismatch {
-            have: meta.signed_len,
-            expected: signed_len,
-        });
+    let (data, sector) = file.split_at(file.len() - SECTOR_SIZE);
+    SigBlock::parse(sector)?;
+    Some((data, sector.try_into().unwrap()))
+}
+
+/// Builds the signature block of `key` for `digest`.
+fn make_block(key: &RsaPrivateKey, digest: &[u8; 32]) -> Result<[u8; SIG_BLOCK_SIZE], SignError> {
+    let public = key.to_public_key();
+    let material = keys::key_material(&public)?;
+    let mut sig = key
+        .sign_with_rng(
+            &mut rand_core::OsRng,
+            Pss::new_with_salt::<Sha256>(32),
+            digest,
+        )
+        .map_err(|e| SignError::Sign(e.to_string()))?;
+    if sig.len() > N_LEN {
+        return Err(SignError::Sign("signature too long".into()));
     }
-    let pair = KeyPair::from_seed(Seed::new(*secret));
-    let id = key_id(&pair.pk);
-    if slots.iter().any(|s| s.key_id == id) {
+    // big-endian, left-padded to 384 bytes, then reversed
+    let mut sig_be = vec![0u8; N_LEN - sig.len()];
+    sig_be.append(&mut sig);
+    sig_be.reverse();
+
+    let mut b = [0u8; SIG_BLOCK_SIZE];
+    b[0] = 0xe7;
+    b[1] = 2;
+    b[O_DIGEST..O_DIGEST + 32].copy_from_slice(digest);
+    // n, e, rinv, m' are laid out as in the key material
+    debug_assert_eq!(O_N + material.len(), O_SIG);
+    b[O_N..O_SIG].copy_from_slice(&material);
+    b[O_SIG..O_SIG + N_LEN].copy_from_slice(&sig_be);
+    let crc = crc32(&b[..O_CRC]);
+    b[O_CRC..O_CRC + 4].copy_from_slice(&crc.to_le_bytes());
+    Ok(b)
+}
+
+/// Signs `file` with `key`: a plain ESP application image (padded with 0xFF
+/// to a 4096 boundary, signature sector appended) or an image that already
+/// has a signature sector (the new block is added after the present ones).
+/// Returns the new file; see "Signing" in `docs/firmware-signing.md`.
+pub fn sign(file: &[u8], key: &RsaPrivateKey) -> Result<(Vec<u8>, Signed), SignError> {
+    let (data, mut sector) = match split_signed(file) {
+        Some((data, sector)) => (data.to_vec(), sector.to_vec()),
+        None => (file.to_vec(), vec![0xff; SECTOR_SIZE]),
+    };
+    let mut data = data;
+    EspImage::validate(&data)?;
+    Metadata::parse(&data)?;
+    data.resize(data.len().next_multiple_of(SECTOR_SIZE), 0xff);
+    let mut digest = Digest::new();
+    digest.update(&data);
+    let digest = digest.finalize();
+
+    let present: Vec<SigBlock<'_>> = (0..BLOCK_COUNT)
+        .map_while(|i| SigBlock::parse(&sector[i * SIG_BLOCK_SIZE..]))
+        .collect();
+    if (present.len()..BLOCK_COUNT)
+        .any(|i| SigBlock::parse(&sector[i * SIG_BLOCK_SIZE..]).is_some())
+    {
+        return Err(SignError::SectorGap);
+    }
+    let id = keys::key_id(&key.to_public_key())?;
+    if present.iter().any(|b| b.key_id() == id) {
         return Err(SignError::DuplicateKey);
     }
-    let slot = first_empty.ok_or(SignError::SlotsFull)?;
-    image[SIGNED_LEN_AT..SIGNED_LEN_AT + 4].copy_from_slice(&signed_len.to_le_bytes());
-
-    let mut digest = Digest::new(signed_len)?;
-    digest.update(image);
-    let signature = pair.sk.sign(message(&digest.finalize()), None);
-    let at = SLOTS_START + slot * SLOT_SIZE;
-    image[at..at + 8].copy_from_slice(&id);
-    image[at + 8..at + SLOT_SIZE].copy_from_slice(signature.as_ref());
-    esp.fix(image);
-    debug_assert!(slot < SLOT_COUNT);
-    Ok(Signed { slot, key_id: id })
-}
-
-/// Signs the application inside `buf`, which is a plain app image or a merged
-/// full-flash image (see [`esp::find_app`]). Returns the application range.
-pub fn sign_merged(buf: &mut [u8], secret: &[u8; 32]) -> Result<(Range<usize>, Signed), SignError> {
-    let range = esp::find_app(buf).ok_or(SignError::NoApp)?;
-    let signed = sign_image(&mut buf[range.clone()], secret)?;
-    Ok((range, signed))
+    if present.iter().any(|b| b.digest() != &digest) {
+        return Err(SignError::DigestMismatch);
+    }
+    let index = present.len();
+    if index == BLOCK_COUNT {
+        return Err(SignError::Full);
+    }
+    let block = make_block(key, &digest)?;
+    sector[index * SIG_BLOCK_SIZE..(index + 1) * SIG_BLOCK_SIZE].copy_from_slice(&block);
+    let mut out = data;
+    out.extend_from_slice(&sector);
+    Ok((
+        out,
+        Signed {
+            index,
+            key_id: id,
+            digest,
+        },
+    ))
 }

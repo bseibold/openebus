@@ -9,3 +9,11 @@ edition      = "2024"
 rust-version = "1.95"
 license      = "GPL-3.0-only"
 version      = "0.1.0"
+
+# RSA-3072 key generation and signing are painfully slow without optimisation.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

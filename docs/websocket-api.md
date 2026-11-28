@@ -175,7 +175,8 @@ and (at debug level) bus telegrams.
 {
   "firmware": {"board": "ebus-v5", "version": "0.1.0", "channel": "release",
                "commit": "a1b2c3d4", "dirty": false, "build": "20261122-163212",
-               "build_time": 1795809000, "signature": {"signed_by": ["release"]}},
+               "build_time": 1795809000, "secure_version": 0,
+               "signature": {"signed_by": ["release"]}},
   "board": "eBUS Adapter Shield v5 (ESP32-C3)",
   "uptime_secs": 86400,
   "wifi": {"ssid": "home", "ip": "192.168.1.50", "rssi": -61},
@@ -196,6 +197,8 @@ and (at debug level) bus telegrams.
 `firmware` comes from the signed build metadata of the image
 ([firmware-signing.md](firmware-signing.md)): `board` is the board id (the
 top-level `board` is the display name), `build_time` is Unix seconds. The
+`secure_version` is the anti-rollback counter of the ESP app descriptor
+(0 unless raised at build time). The
 adapter checks its own image in flash once after boot (a few seconds, after
 the network is up); `signature` is
 
@@ -203,8 +206,9 @@ the network is up); `signature` is
 |---|---|
 | `"pending"` | check not finished yet |
 | `{"signed_by": ["release", "test"]}` | names of all trusted keys with a valid signature; `["test"]` alone is the public test key: not an official release |
-| `"unsigned"` | no signature (e.g. plain `espflash flash` of an ELF) |
-| `"invalid"` | signatures present, none valid by a trusted key (modified or damaged image) |
+| `"unsigned"` | no signature block (e.g. plain `espflash flash` of an ELF) |
+| `"untrusted"` | signed, but only by keys this firmware does not trust |
+| `"invalid"` | a block by a trusted key does not verify, or the image layout is damaged (modified or damaged image) |
 | `"mismatch"` | the image in flash is not the running firmware (not checked) |
 | `"error"` | the image could not be read |
 
@@ -221,7 +225,7 @@ Optional `signature=skip` disables the signature check for this upload (any
 other value: 400). An openebus image must still be for the same
 board and chip; an image without the firmware block is accepted if it is an
 ESP app image for this chip (a foreign firmware: no way back over OTA). The adapter logs a warning and reports the image as
-`unsigned`/`invalid` after the restart. See
+`unsigned`/`untrusted`/`invalid` after the restart. See
 [firmware-signing.md](firmware-signing.md#skipping-the-signature-check-manual-upload-only).
 
 The image must be an openebus image signed by a key the running firmware
@@ -231,12 +235,15 @@ answers with an HTTP error and a body `ERROR:<message>`:
 
 | Status | Cause |
 |---|---|
-| 400 | not an openebus image, wrong board or chip, `signed_len` does not match the size |
-| 403 | image unsigned or not signed by a trusted key |
+| 400 | not an openebus image, wrong board or chip, image larger than the update slot |
+| 403 | image not signed: size not a multiple of 4096 (or under 8192 bytes) |
 
-A bad signature (modified or damaged image) is only found at the end of the
-upload and reported as the final `ERROR:` line of the stream; the new slot is
-not activated.
+The signature sector is the last 4096 bytes of the file, so everything that
+depends on it is only found at the end of the upload and reported as the final
+`ERROR:` line of the stream (the new slot is not activated): `image is not
+signed` (empty signature sector), `image is not signed by a trusted key`
+(signed only by untrusted keys), `invalid signature, image modified or
+damaged`.
 
 ## Host library
 

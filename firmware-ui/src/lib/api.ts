@@ -14,6 +14,7 @@ export type ConfigUpdate = Partial<Config>;
 export type Signature =
   | "pending"
   | "unsigned"
+  | "untrusted"
   | "invalid"
   | "mismatch"
   | "error"
@@ -29,6 +30,8 @@ export interface Status {
     build: string;
     /** Unix seconds. */
     build_time: number;
+    /** `secure_version` of the ESP app descriptor (anti-rollback counter). */
+    secure_version: number;
     /** Boot self-check of the image in flash. */
     signature: Signature;
   };
