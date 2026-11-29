@@ -38,9 +38,13 @@ pub const ARBITRATION_ADVANCE_US: u64 = 0;
 pub const LED_ON: Level = Level::Low;
 /// Drive the LEDs open-drain (see the module documentation).
 pub const LED_OPEN_DRAIN: bool = true;
-/// The button pulls the blue LED's pin (GPIO9) low: read while the LED is
-/// released.
-pub const BUTTON_ON_BUS_LED: bool = true;
+/// The button pulls the blue LED's pin (GPIO9) low and could be read while
+/// the LED is released. Off: on a real Shield v5 with bus traffic the
+/// released pin still read low (the LED had just pulled it low), so the
+/// firmware saw a long press followed by a release and reset the WiFi. Until
+/// reading it is verified on the board, the v5 has no button (the console
+/// does what the button would).
+pub const BUTTON_ON_BUS_LED: bool = false;
 
 /// Builds the [`Board`](super::Board) from `esp_hal::init()`'s peripherals.
 ///

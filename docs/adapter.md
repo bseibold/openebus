@@ -56,9 +56,13 @@ install its firmware or trust its key). The button login needs physical access, 
 console does (which can remove the password too); it is logged. During a
 firmware trial the WiFi reset is refused (it would restart the adapter).
 
-On the Shield v5 the button shares GPIO9 with the blue LED: pressing it
-lights the blue LED (also without firmware: a quick check of the power
-supply). GPIO9 is a strapping pin: **held while the adapter powers up, the
+**On the Shield v5 the firmware does not use the button yet.** It shares
+GPIO9 with the blue LED, and with bus traffic the pin read as pressed
+although nobody touched it (which reset the WiFi). Until reading it is
+verified on that board, use the serial console instead: it can remove the
+password (`password clear`), add signing keys (`owner-key add`) and reset
+the WiFi (`wifi forget`). Pressing the button still lights the blue LED
+(also without firmware: a quick check of the power supply). GPIO9 is a strapping pin: **held while the adapter powers up, the
 chip starts in USB download mode** instead of the firmware; release it and
 reconnect power.
 
