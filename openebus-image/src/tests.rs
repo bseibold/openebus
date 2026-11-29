@@ -569,6 +569,52 @@ mod signing {
     }
 
     #[test]
+    fn keys_survive_mangled_whitespace() {
+        let pem = PEMS[0];
+        let want = id(0);
+        let public = keys::public_pem(&key(0).to_public_key());
+        let variants = [
+            pem.replace('\n', "\r\n"),
+            alloc::format!("\n\n  {pem}\n\n"),
+            pem.lines()
+                .map(|l| alloc::format!("  {l}  "))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            pem.replace('\n', " "),
+            pem.replace('\n', ""),
+            alloc::format!("pasted:\n{pem}trailing text"),
+        ];
+        for v in &variants {
+            let k = keys::parse_private_pem(v).unwrap_or_else(|e| panic!("{e}: {v:?}"));
+            assert_eq!(keys::key_id(&k.to_public_key()).unwrap(), want);
+            assert_eq!(
+                keys::key_id(&keys::parse_public_pem(v).unwrap()).unwrap(),
+                want
+            );
+        }
+        let k = keys::parse_public_pem(&public.replace('\n', " ")).unwrap();
+        assert_eq!(keys::key_id(&k).unwrap(), want);
+        // the public key where the private one is needed: said so
+        assert_eq!(
+            keys::parse_private_pem(&public).unwrap_err(),
+            keys::KeyError::NotPrivate
+        );
+        // still refused: no markers, mismatched markers, broken base64
+        for bad in [
+            pem.lines()
+                .filter(|l| !l.starts_with("-----"))
+                .collect::<String>(),
+            pem.replace("-----END RSA PRIVATE KEY-----", "-----END PUBLIC KEY-----"),
+            pem.replacen('M', "!", 1),
+        ] {
+            assert_eq!(
+                keys::parse_private_pem(&bad).unwrap_err(),
+                keys::KeyError::Parse
+            );
+        }
+    }
+
+    #[test]
     fn key_checks() {
         assert!(keys::parse_private_pem("nonsense").is_err());
         let small = RsaPrivateKey::new(&mut rand_core::OsRng, 2048).unwrap();

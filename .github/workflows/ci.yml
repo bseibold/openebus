@@ -183,6 +183,9 @@ jobs:
           key=$RUNNER_TEMP/dev.pem
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s\n' "$KEY" > "$key")
+          # the form of the secret, nothing of the key itself: its PEM header
+          # and number of lines (a private key: "RSA PRIVATE KEY", 40 lines)
+          echo "secret: $(grep -o -- '-----BEGIN [A-Z ]*-----' "$key" | head -1 || echo 'no PEM header'), $(wc -l < "$key") lines"
           mkdir -p signed
           shopt -s nullglob
           for image in unsigned/openebus-*-dev.bin; do

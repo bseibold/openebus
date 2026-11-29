@@ -4,7 +4,9 @@
 //! rsa3072` stores them: the private key as PKCS#1 `RSA PRIVATE KEY`, the
 //! public key as SPKI `PUBLIC KEY`. Reading accepts PKCS#1 and PKCS#8 private
 //! keys and SPKI or PKCS#1 public keys; a private key is accepted wherever a
-//! public one is asked for.
+//! public one is asked for. Whitespace around and inside the PEM text does
+//! not matter (blank lines, indentation, line breaks turned into spaces, as
+//! copying a key into a form tends to do).
 
 use core::fmt;
 
@@ -28,6 +30,8 @@ pub const EXPONENT: u32 = 65537;
 pub enum KeyError {
     /// Not a PEM RSA key (or damaged).
     Parse,
+    /// A public key where the private key is needed (signing).
+    NotPrivate,
     /// Modulus is not 3072 bits.
     Size(usize),
     /// Public exponent is not 65537.
@@ -42,6 +46,9 @@ impl fmt::Display for KeyError {
             KeyError::Parse => {
                 f.write_str("not an RSA key in PEM format (PKCS#1 or PKCS#8 private, SPKI public)")
             }
+            KeyError::NotPrivate => f.write_str(
+                "a public key: signing needs the private key (<name>.pem, not <name>.pub.pem)",
+            ),
             KeyError::Size(bits) => write!(f, "RSA modulus has {bits} bits, need {KEY_BITS}"),
             KeyError::Exponent => write!(f, "RSA public exponent must be {EXPONENT}"),
             KeyError::Generate(e) => write!(f, "key generation failed: {e}"),
@@ -57,8 +64,37 @@ pub fn generate() -> Result<RsaPrivateKey, KeyError> {
         .map_err(|e| KeyError::Generate(e.to_string()))
 }
 
+/// The PEM text in its strict form: the first `-----BEGIN <label>-----`
+/// line, the base64 between it and the matching `-----END <label>-----`
+/// without any whitespace, rewrapped at 64 characters. `None` without both
+/// markers.
+fn normalize_pem(text: &str) -> Option<String> {
+    let start = text.find("-----BEGIN ")?;
+    let after = &text[start + "-----BEGIN ".len()..];
+    let label_end = after.find("-----")?;
+    let label = after[..label_end].trim();
+    let body = &after[label_end + 5..];
+    let end_marker = format!("-----END {label}-----");
+    let body = &body[..body.find(&end_marker)?];
+    let base64: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut out = format!("-----BEGIN {label}-----\n");
+    for line in base64.as_bytes().chunks(64) {
+        out.push_str(core::str::from_utf8(line).ok()?);
+        out.push('\n');
+    }
+    out.push_str(&end_marker);
+    out.push('\n');
+    Some(out)
+}
+
 /// Parses a PEM private key (PKCS#1 or PKCS#8) and checks size and exponent.
 pub fn parse_private_pem(text: &str) -> Result<RsaPrivateKey, KeyError> {
+    let text = &normalize_pem(text).ok_or(KeyError::Parse)?;
+    if text.starts_with("-----BEGIN PUBLIC KEY-----")
+        || text.starts_with("-----BEGIN RSA PUBLIC KEY-----")
+    {
+        return Err(KeyError::NotPrivate);
+    }
     let key = RsaPrivateKey::from_pkcs1_pem(text)
         .or_else(|_| RsaPrivateKey::from_pkcs8_pem(text))
         .map_err(|_| KeyError::Parse)?;
@@ -72,6 +108,7 @@ pub fn parse_public_pem(text: &str) -> Result<RsaPublicKey, KeyError> {
     if text.contains("PRIVATE KEY") {
         return parse_private_pem(text).map(|k| k.to_public_key());
     }
+    let text = &normalize_pem(text).ok_or(KeyError::Parse)?;
     let key = RsaPublicKey::from_public_key_pem(text)
         .or_else(|_| RsaPublicKey::from_pkcs1_pem(text))
         .map_err(|_| KeyError::Parse)?;
