@@ -122,7 +122,9 @@ target.
 openebus runs on a real installation (Wolf heat pump with controller and
 mixer module) around the clock: receiving, sending, polling, InfluxDB and
 MQTT. Supported adapter hardware is currently the eBUS Adapter Shield v5
-(ESP32-C3); other ESP32 boards need a board file
+(ESP32-C3). Board files for the C6 Shield, C6 Stick and C5 Shield exist but
+are **untested** (no hardware; [development.md](docs/development.md#boards));
+other ESP32 boards need a board file
 ([development.md](docs/development.md#adding-a-board)). Own hardware designs
 in `hardware/` are untested sketches.
 

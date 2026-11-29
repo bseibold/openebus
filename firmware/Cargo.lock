@@ -1010,8 +1010,8 @@ dependencies = [
  "esp32",
  "esp32c2",
  "esp32c3 0.33.0",
- "esp32c5",
- "esp32c6",
+ "esp32c5 0.3.0",
+ "esp32c6 0.24.0",
  "esp32c61",
  "esp32h2",
  "esp32p4",
@@ -1045,6 +1045,8 @@ dependencies = [
  "embedded-storage",
  "esp-rom-sys",
  "esp32c3 0.33.0",
+ "esp32c5 0.3.0",
+ "esp32c6 0.24.0",
  "log",
 ]
 
@@ -1055,6 +1057,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1a8733fdeadc349ba1e4a345c7bfb74d195d8c98fd3be9d2c15bfd78601cbc44"
 dependencies = [
  "document-features",
+ "object",
  "proc-macro-crate",
  "proc-macro2",
  "quote",
@@ -1121,7 +1124,11 @@ dependencies = [
  "esp-metadata-generated",
  "esp-sync",
  "esp-wifi-sys-esp32c3",
+ "esp-wifi-sys-esp32c5",
+ "esp-wifi-sys-esp32c6",
  "esp32c3 0.34.0",
+ "esp32c5 0.4.0",
+ "esp32c6 0.25.0",
  "log",
 ]
 
@@ -1166,12 +1173,15 @@ dependencies = [
  "esp-wifi-sys-esp32",
  "esp-wifi-sys-esp32c2",
  "esp-wifi-sys-esp32c3",
+ "esp-wifi-sys-esp32c5",
  "esp-wifi-sys-esp32c6",
  "esp-wifi-sys-esp32h2",
  "esp-wifi-sys-esp32s2",
  "esp-wifi-sys-esp32s3",
  "esp-wifi-sys-esp32s31",
  "esp32c3 0.34.0",
+ "esp32c5 0.4.0",
+ "esp32c6 0.25.0",
  "heapless 0.9.3",
  "instability",
  "log",
@@ -1212,6 +1222,8 @@ dependencies = [
  "document-features",
  "esp-metadata-generated",
  "esp32c3 0.33.0",
+ "esp32c5 0.3.0",
+ "esp32c6 0.24.0",
 ]
 
 [[package]]
@@ -1253,6 +1265,8 @@ dependencies = [
  "esp-rom-sys",
  "esp-sync",
  "esp32c3 0.33.0",
+ "esp32c5 0.3.0",
+ "esp32c6 0.24.0",
 ]
 
 [[package]]
@@ -1296,6 +1310,12 @@ checksum = "c1345555a7856033077e8ca26572e4739a1b43f8d52daaa0fdf6a1497fe88845"
 dependencies = [
  "log",
 ]
+
+[[package]]
+name = "esp-wifi-sys-esp32c5"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e025f203485a3ed0f00b2cb79bc86c6073d5ca11832507b3b474f33ef45a6ffa"
 
 [[package]]
 name = "esp-wifi-sys-esp32c6"
@@ -1388,10 +1408,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "esp32c5"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6309dc0ad85475c03b0676054d924123782ffe2855082747ab12ad221497e0b"
+dependencies = [
+ "vcell",
+]
+
+[[package]]
 name = "esp32c6"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a207a5d6886ca89b4f220606dcf3779ca869803df192508314939186ae8de1ee"
+dependencies = [
+ "vcell",
+]
+
+[[package]]
+name = "esp32c6"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f90472d3e6a752e5d20533796f649760103ea449319f14d2a26b2fdff95633bb"
 dependencies = [
  "vcell",
 ]
@@ -1943,6 +1981,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "object"
+version = "0.37.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

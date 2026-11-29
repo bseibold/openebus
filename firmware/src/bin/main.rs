@@ -42,7 +42,11 @@ esp_bootloader_esp_idf::esp_app_desc!();
 async fn main(spawner: Spawner) -> ! {
     // WiFi needs ~50 KB, provisioning (AP + captive portal) another ~35 KB.
     // First: laying out the RTC memory for the log needs the heap.
+    // all of the RAM the bootloader used (`dram2_seg` of esp-hal's memory.x)
+    #[cfg(feature = "esp32c3")]
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 66320);
+    #[cfg(any(feature = "esp32c6", feature = "esp32c5"))]
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65536);
     esp_alloc::heap_allocator!(size: 72 * 1024);
     netlog::init();
 

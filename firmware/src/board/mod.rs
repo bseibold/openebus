@@ -47,5 +47,21 @@ mod ebus_v5;
 #[cfg(feature = "board-ebus-v5")]
 pub use ebus_v5::*;
 
-#[cfg(not(any(feature = "board-ebus-v5")))]
+// Untested: written from adapter.ebusd.eu without the hardware (see the
+// module docs and docs/development.md).
+#[cfg(feature = "board-ebus-c6")]
+mod ebus_c6;
+#[cfg(feature = "board-ebus-c6")]
+pub use ebus_c6::*;
+
+#[cfg(feature = "board-ebus-c5")]
+mod ebus_c5;
+#[cfg(feature = "board-ebus-c5")]
+pub use ebus_c5::*;
+
+#[cfg(not(any(
+    feature = "board-ebus-v5",
+    feature = "board-ebus-c6",
+    feature = "board-ebus-c5"
+)))]
 compile_error!("No board selected: enable exactly one `board-*` feature.");

@@ -12,7 +12,9 @@ flowchart LR
 ## What you need
 
 - A supported adapter: currently the **eBUS Adapter Shield v5** (ESP32-C3).
-  Other ESP32 boards can be added with a board file, see
+  The C6 Shield, C6 Stick and C5 Shield have untested board files
+  ([development.md](development.md#boards)). Other ESP32 boards can be added
+  with a board file, see
   [development.md](development.md#adding-a-board).
 - A computer with [Rust](https://rustup.rs/) (1.95 or newer) for building, and
   a USB cable for the first flash.

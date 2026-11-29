@@ -7,6 +7,10 @@ include!(concat!(env!("OUT_DIR"), "/trusted_keys.rs"));
 /// ESP chip id of the selected chip, as in the image header.
 #[cfg(feature = "esp32c3")]
 pub const CHIP_ID: u16 = 5;
+#[cfg(feature = "esp32c6")]
+pub const CHIP_ID: u16 = 13;
+#[cfg(feature = "esp32c5")]
+pub const CHIP_ID: u16 = 23;
 
 /// The firmware block: build metadata (128 bytes, format 1).
 ///

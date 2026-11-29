@@ -34,6 +34,11 @@ test-replay = []
 # Boards: exactly one must be enabled. Each board selects its chip below.
 # To add a board: add a feature here, a module in src/board/, and see README.md.
 board-ebus-v5 = ["esp32c3"]
+# Untested board files (no hardware; see src/board/ebus_c6.rs, ebus_c5.rs).
+# Build with --no-default-features --features board-ebus-c6,tls
+# --target riscv32imac-unknown-none-elf.
+board-ebus-c6 = ["esp32c6"]
+board-ebus-c5 = ["esp32c5"]
 
 # Chips: enabled by the board feature, never directly.
 esp32c3 = [
@@ -47,6 +52,30 @@ esp32c3 = [
   "esp-hal-wifimanager/esp32c3",
   "esp-hal-ota/esp32c3",
   "esp-storage/esp32c3",
+]
+esp32c6 = [
+  "esp-hal/esp32c6",
+  "esp-rtos/esp32c6",
+  "esp-bootloader-esp-idf/esp32c6",
+  "esp-alloc/esp32c6",
+  "esp-backtrace/esp32c6",
+  "esp-println/esp32c6",
+  "esp-radio/esp32c6",
+  "esp-hal-wifimanager/esp32c6",
+  "esp-hal-ota/esp32c6",
+  "esp-storage/esp32c6",
+]
+esp32c5 = [
+  "esp-hal/esp32c5",
+  "esp-rtos/esp32c5",
+  "esp-bootloader-esp-idf/esp32c5",
+  "esp-alloc/esp32c5",
+  "esp-backtrace/esp32c5",
+  "esp-println/esp32c5",
+  "esp-radio/esp32c5",
+  "esp-hal-wifimanager/esp32c5",
+  "esp-hal-ota/esp32c5",
+  "esp-storage/esp32c5",
 ]
 
 [dependencies]

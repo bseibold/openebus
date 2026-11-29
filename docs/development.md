@@ -195,6 +195,47 @@ npm run check     # type check
 npm test          # unit tests
 ```
 
+### Boards
+
+| Feature | Board | Chip | Status |
+|---|---|---|---|
+| `board-ebus-v5` (default) | eBUS Adapter Shield v5 | ESP32-C3 | tested: receiving, sending, arbitration |
+| `board-ebus-c6` | eBUS Adapter C6 Shield and C6 Stick | ESP32-C6 | **untested**: builds, never run on the hardware |
+| `board-ebus-c5` | eBUS Adapter C5 Shield | ESP32-C5 | **untested**: builds, never run on the hardware |
+
+The C6 and C5 board files were written without the hardware. The pins come
+from adapter.ebusd.eu. Assumed, not measured: the polarity (RX and TX
+inverted, as on the v5), the arbitration advance (the v5 value, 0) and the
+LED levels (as on the v5: active low, open-drain; if wrong the LEDs stay
+dark). The RGB LED of these boards (one data pin, addressable) is not
+driven, so there is no network LED; the C6's eBUS LED has no documented pin
+and is not used either. Each module's documentation (`src/board/ebus_c6.rs`,
+`ebus_c5.rs`) says where each value comes from. Status and API show the
+board name with "untested board file".
+
+On a first run, follow "Getting the polarities right" below before
+enabling sending. Sending is off by default and the TX pin is not connected
+to the UART until it is enabled, so a wrong setting cannot disturb the bus
+while only receiving.
+
+Building and flashing (the C6 and C5 need the `riscv32imac` target; the
+tools take the chip from `CHIP`):
+
+```sh
+cd firmware
+cargo build --release --no-default-features --features board-ebus-c6,tls \
+  --target riscv32imac-unknown-none-elf
+# USB (builds with CARGO_ARGS when given no ELF):
+CHIP=esp32c6 CARGO_ARGS="--no-default-features --features board-ebus-c6,tls \
+  --target riscv32imac-unknown-none-elf" ../tools/flash.sh
+# OTA, to an adapter already running openebus on that board:
+CHIP=esp32c6 CARGO_ARGS="--no-default-features --features board-ebus-c6,tls \
+  --target riscv32imac-unknown-none-elf" ../tools/ota-update.sh <adapter>
+```
+
+For the C5 use `board-ebus-c5` and `CHIP=esp32c5`. An update only installs
+an image of the same board and chip (`openebus-device/src/ota.rs`).
+
 ### Adding a board
 
 ```mermaid
@@ -221,7 +262,9 @@ flowchart LR
    pub use ...::*;` and in the `compile_error!` guard).
 3. In `firmware/Cargo.toml`, add `board-<board> = ["<chip>"]`, and a chip
    feature like `esp32c3` if the chip is new.
-4. Check `firmware/partitions.csv` against the flash size.
+4. Check `firmware/partitions.csv` against the flash size, and the size of
+   the reclaimed heap in `src/bin/main.rs` against `dram2_seg` in esp-hal's
+   `memory.x` for the chip (C3 66320 bytes, C6 and C5 65536).
 5. Build with `cargo build --release --no-default-features --features
    board-<board> --target <target>`:
 
