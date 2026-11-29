@@ -79,7 +79,7 @@ pub fn signature() -> SignatureStatus {
 
 /// The self-check result for humans (console).
 pub fn signature_text() -> alloc::string::String {
-    signature().describe(&TRUSTED_KEY_NAMES)
+    crate::trust::with_keys(|_, names| signature().describe(names))
 }
 
 /// Bytes per flash read. Reads block the core (and mask interrupts), so they
@@ -115,7 +115,7 @@ pub async fn self_check() {
     match status {
         SignatureStatus::Signed(_) => info!(
             "firmware signature: {} (checked in {ms} ms)",
-            status.describe(&TRUSTED_KEY_NAMES)
+            crate::trust::with_keys(|_, names| status.describe(names))
         ),
         SignatureStatus::Unsigned => {
             warn!("firmware signature: image is not signed (checked in {ms} ms)")
@@ -141,9 +141,10 @@ async fn run_check(chip_keys: &[[u8; 32]]) -> (SignatureStatus, bool) {
     };
     let mut flash = crate::flash();
     let mut read = |at: usize, buf: &mut [u8]| flash.read(offset + at as u32, buf);
+    let trusted = crate::trust::keys();
     let mut check = match selfcheck::begin(
         &FIRMWARE_BLOCK,
-        &TRUSTED_KEYS,
+        &trusted,
         chip_keys,
         size as usize,
         &mut read,
@@ -161,5 +162,5 @@ async fn run_check(chip_keys: &[[u8; 32]]) -> (SignatureStatus, bool) {
         check.update(&buf[..n]);
         Timer::after_millis(1).await;
     }
-    check.finish_with_chip(&TRUSTED_KEYS, chip_keys)
+    check.finish_with_chip(&trusted, chip_keys)
 }

@@ -38,6 +38,7 @@ pub mod image;
 pub mod leds;
 pub mod mqtt;
 pub mod ota;
+pub mod ownerkeys;
 pub mod ringlog;
 pub mod rollback;
 pub mod rtcmem;

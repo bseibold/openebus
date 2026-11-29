@@ -185,6 +185,14 @@ export class WaitError extends ApiError {
   }
 }
 
+/** The owner's signing keys (`GET /api/owner-keys`). */
+export interface OwnerKeys {
+  slots: number;
+  /** Names of the keys built into the firmware. */
+  builtin: string[];
+  keys: { slot: number; id: string; name: string }[];
+}
+
 /** A login challenge (`GET /api/login/challenge`). */
 export interface LoginChallenge {
   scheme: "pbkdf2" | "sha256i";
@@ -245,6 +253,11 @@ export const api = {
   mqtt: () => request<Mqtt>("GET", "/api/mqtt"),
   setMqtt: (update: MqttUpdate) => request<Mqtt>("POST", "/api/mqtt", update),
   reboot: () => request<unknown>("POST", "/api/reboot", {}),
+  ownerKeys: () => request<OwnerKeys>("GET", "/api/owner-keys"),
+  /** Returns after the press of the adapter's button (or fails after 60 s). */
+  addOwnerKey: (id: string, name: string) =>
+    request<{ ok: boolean; slot: number }>("POST", "/api/owner-keys", { add: { id, name } }),
+  removeOwnerKey: (slot: number) => request<unknown>("POST", "/api/owner-keys", { remove: slot }),
   dismissRollback: () => request<unknown>("POST", "/api/rollback/dismiss", {}),
   factoryReset: (keepWifi: boolean) => request<unknown>("POST", "/api/factory-reset", { keep_wifi: keepWifi }),
   values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`),

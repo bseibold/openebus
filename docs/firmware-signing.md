@@ -193,6 +193,30 @@ OPENEBUS_CHANNEL=release OPENEBUS_TRUSTED_KEYS=release cargo build --release
 The table is `openebus_firmware::image::TRUSTED_KEYS` (32-byte key ids) with
 the names in `TRUSTED_KEY_NAMES`.
 
+### Owner keys
+
+The owner of an adapter can add up to three keys of their own to the keys
+the firmware trusts, without building a firmware for it: Settings → "Your
+signing keys" in the web interface, `POST /api/owner-keys`, or
+`owner-key add <key id> <name>` on the serial console. The key id is
+`openebus image key-id <key.pem>`. Firmware signed by an owner key then
+installs like an official build (upload, update server) without skipping
+the signature check; the status shows it as signed by `owner: <name>`.
+
+- **Adding over the network needs the button**: the request waits up to
+  60 s for a short press (like a firmware upload that is not signed by a
+  trusted key), so a stolen password is not enough to make the adapter
+  trust someone else's firmware. The console needs no press (it is
+  physical access already). Removing a key only needs the login.
+- Stored in the settings (NVS key `oe_owner_keys`): a factory reset or
+  erasing the flash removes them. Nothing is written to the chip's eFuses;
+  with Secure Boot on, the bootloader still accepts only the chip's keys.
+- Three fixed slots behind the compiled-in keys (the signature status refers
+  to keys by position, so removing one does not move the others;
+  `openebus_device::ownerkeys`, `firmware/src/trust.rs`). The boot
+  self-check uses the keys of that boot: a key added later shows on the
+  running firmware after the next restart.
+
 ## The command line tool
 
 The `image` commands of `openebus-cli` (binary `openebus`) work offline and
@@ -305,7 +329,7 @@ trusted key needs no press, skip or not. So a stolen password is not
 enough to install arbitrary firmware over the network: that takes
 someone at the device (or USB). The button confirms one thing at a time:
 while a button login waits for its press, such an upload is refused
-(`ERROR:the button is waiting to confirm a login ...`), and while an upload
+(`ERROR:the button is waiting to confirm something else ...`), and while an upload
 waits, a button login cannot start.
 
 With `Skip`, any size is accepted. An image with an `OEFW` block must still

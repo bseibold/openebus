@@ -106,6 +106,16 @@ pub enum Command {
         keep_wifi: bool,
     },
     Reboot,
+    /// List the owner keys.
+    OwnerKeys,
+    /// Trust an owner key (no button needed: the console is physical
+    /// access already).
+    OwnerKeyAdd {
+        id: [u8; 32],
+        name: String,
+    },
+    /// Remove the owner key in a slot.
+    OwnerKeyRemove(usize),
     /// Not understood; the text says why.
     Invalid(String),
 }
@@ -118,6 +128,9 @@ commands:\r
   password <new password>       set the web interface password\r
   password clear                remove the web interface password\r
   factory-reset [keep-wifi]     delete all settings (restarts)\r
+  owner-key                     list your signing keys (trusted besides the built-in)\r
+  owner-key add <key id> <name> trust your key (openebus image key-id <key.pem>)\r
+  owner-key remove <slot>       no longer trust it\r
   reboot                        restart\r
   help                          this text\r
 Use \"double quotes\" for values with spaces, \\\" and \\\\ inside them.\r
@@ -185,6 +198,21 @@ pub fn parse(line: &str) -> Command {
         ["factory-reset"] => Command::FactoryReset { keep_wifi: false },
         ["factory-reset", "keep-wifi"] => Command::FactoryReset { keep_wifi: true },
         ["factory-reset", ..] => invalid("usage: factory-reset [keep-wifi]"),
+        ["owner-key"] => Command::OwnerKeys,
+        ["owner-key", "add", id, name] => match crate::ownerkeys::parse_id(id) {
+            Ok(id) => Command::OwnerKeyAdd {
+                id,
+                name: String::from(*name),
+            },
+            Err(e) => invalid(e.message()),
+        },
+        ["owner-key", "remove", slot] => match slot.parse() {
+            Ok(slot) => Command::OwnerKeyRemove(slot),
+            Err(_) => invalid("usage: owner-key remove <slot>"),
+        },
+        ["owner-key", ..] => invalid(
+            "usage: owner-key | owner-key add <key id> <name> | owner-key remove <slot> (quote a name with spaces)",
+        ),
         [other, ..] => Command::Invalid(alloc::format!("unknown command {other:?}, try help")),
     }
 }
@@ -301,6 +329,20 @@ mod tests {
             Command::FactoryReset { keep_wifi: true }
         );
         assert!(matches!(parse("factory-reset now"), Command::Invalid(_)));
+        assert_eq!(parse("owner-key"), Command::OwnerKeys);
+        assert_eq!(
+            parse(&alloc::format!(
+                "owner-key add {} \"my laptop\"",
+                "ab".repeat(32)
+            )),
+            Command::OwnerKeyAdd {
+                id: [0xab; 32],
+                name: String::from("my laptop")
+            }
+        );
+        assert!(matches!(parse("owner-key add 12 x"), Command::Invalid(_)));
+        assert_eq!(parse("owner-key remove 1"), Command::OwnerKeyRemove(1));
+        assert!(matches!(parse("owner-key remove x"), Command::Invalid(_)));
         assert!(matches!(parse("wifi net short"), Command::Invalid(_)));
         assert!(matches!(parse("wifi"), Command::Invalid(_)));
         assert_eq!(

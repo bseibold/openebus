@@ -68,10 +68,7 @@ pub fn enforced() -> Option<SecureBootState> {
 /// Logs the state once at boot.
 pub fn log_state() {
     let state = state();
-    let summary = state.summary(
-        &crate::image::TRUSTED_KEYS,
-        &crate::image::TRUSTED_KEY_NAMES,
-    );
+    let summary = crate::trust::with_keys(|ids, names| state.summary(ids, names));
     info!(
         "Secure Boot: {summary}, eFuse secure version {}",
         state.secure_version

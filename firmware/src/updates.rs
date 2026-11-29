@@ -848,7 +848,8 @@ async fn download<C: Connector>(
     let path = url.file_path(board::ID, &channel, &manifest.file);
     info!("updates: downloading {}{}", url.host_header(), path);
     let secure_boot = crate::secure_boot::enforced();
-    let running = http::running_firmware(secure_boot.as_ref());
+    let trusted = crate::trust::keys();
+    let running = http::running_firmware(secure_boot.as_ref(), &trusted);
     let mut sink = http::FlashSink::open().map_err(|e| {
         warn!("updates: OTA init failed: {e:?}");
         Error::Flash

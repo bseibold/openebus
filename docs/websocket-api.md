@@ -157,6 +157,8 @@ Used in `result.error` and `error.error`:
 | POST | `/api/password` | yes | set, change or remove the password, and `allow_plain`; see [Login and sessions](#login-and-sessions) |
 | POST | `/api/reboot` | yes | restarts (409 while a new firmware is on trial) |
 | POST | `/api/rollback/dismiss` | yes | hides `firmware.last_rollback` in the status; automatic updates still skip that firmware |
+| GET | `/api/owner-keys` | – | the owner's signing keys: `{"slots": 3, "builtin": ["test"], "keys": [{"slot", "id", "name"}]}` |
+| POST | `/api/owner-keys` | yes | `{"add": {"id": "<64 hex>", "name": "..."}}`: answers after a press of the button (403 without it within 60 s, 409 `{"error", "wait_s"}` while the button waits for something else), or `{"remove": <slot>}`; see [firmware-signing.md](firmware-signing.md#owner-keys) |
 | GET | `/api/updates` | – | settings and state of the automatic updates (the `updates` object below) |
 | POST | `/api/updates` | yes | `{"auto": false, "channel": "release", "server": "http://host/path", "interval_h": 24}`, any subset; answers the `updates` object, or 400 `{"error": ...}` (also: `auto` without a server) |
 | POST | `/api/updates/check` | yes | asks the update server now; answers the `updates` object (409 if busy, 400 without server) |

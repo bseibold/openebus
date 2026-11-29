@@ -90,6 +90,27 @@ async fn execute(command: Command) {
             print!("restarting\r\n");
             wifi::restart_after(300).await;
         }
+        Command::OwnerKeys => {
+            let keys = crate::trust::owner_keys();
+            if keys.is_empty() {
+                print!("no owner keys (add one: owner-key add <key id> <name>)\r\n");
+            }
+            for (slot, key) in keys {
+                print!(
+                    "{slot}: {} {}\r\n",
+                    openebus_api::auth::hex(&key.id),
+                    key.name
+                );
+            }
+        }
+        Command::OwnerKeyAdd { id, name } => match crate::trust::add(id, &name).await {
+            Ok(slot) => print!("owner key {name:?} added in slot {slot}\r\n"),
+            Err(e) => print!("error: {e}\r\n"),
+        },
+        Command::OwnerKeyRemove(slot) => match crate::trust::remove(slot).await {
+            Ok(key) => print!("owner key {:?} removed\r\n", key.name),
+            Err(e) => print!("error: {e}\r\n"),
+        },
         Command::Invalid(message) => print!("{message}\r\n"),
     }
 }
@@ -113,10 +134,7 @@ fn status() {
     let sb = crate::secure_boot::state();
     print!(
         "secure boot: {}\r\n",
-        sb.summary(
-            &crate::image::TRUSTED_KEYS,
-            &crate::image::TRUSTED_KEY_NAMES
-        )
+        crate::trust::with_keys(|ids, names| sb.summary(ids, names))
     );
     if sb.enabled {
         print!("  eFuse secure version {}\r\n", sb.secure_version);

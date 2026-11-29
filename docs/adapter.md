@@ -45,14 +45,14 @@ would reset the WiFi.
 
 | Press | Does |
 |---|---|
-| short (up to 3 s) | **confirms a button login**: in the web interface choose "Log in with the button", then press within 60 s (green blinks fast while it waits). That browser is logged in for 10 minutes and can set a new password without the old one. **Or confirms a firmware upload** that is not signed by a key the adapter trusts (your own build, "Skip the signature check"): the adapter waits 60 s for the press after the upload. A press without anything waiting does nothing. |
+| short (up to 3 s) | **confirms a button login**: in the web interface choose "Log in with the button", then press within 60 s (green blinks fast while it waits). That browser is logged in for 10 minutes and can set a new password without the old one. **Or confirms a firmware upload** that is not signed by a key the adapter trusts (your own build, "Skip the signature check"): the adapter waits 60 s for the press after the upload. **Or confirms a new signing key** (Settings → "Your signing keys"). A press without anything waiting does nothing. |
 | hold 10 s, then release | **WiFi reset**: forgets the network and restarts into the setup access point (as `wifi forget`). Red lights up at 10 s: release then. |
 | release between 3 and 10 s, or hold longer than 20 s | nothing (cancelled) |
 
 The action happens on release. Only one thing can wait for the button at a
-time (one button login, or one upload): if the web interface says another
-device is waiting, don't press (you would log in that device, or install
-its firmware). The button login needs physical access, as the serial
+time (a button login, an upload or a new key): if the web interface says
+another device is waiting, don't press (you would log in that device,
+install its firmware or trust its key). The button login needs physical access, as the serial
 console does (which can remove the password too); it is logged. During a
 firmware trial the WiFi reset is refused (it would restart the adapter).
 
@@ -76,6 +76,9 @@ the WiFi setup access point is open, and shows the log.
 | `password <new password>` | set the web interface password |
 | `password clear` | remove the password |
 | `factory-reset [keep-wifi]` | delete all settings and restart (see [Factory reset](#factory-reset)) |
+| `owner-key` | list your signing keys |
+| `owner-key add <key id> <name>` | trust your signing key (no button needed here; see [Owner keys](firmware-signing.md#owner-keys)) |
+| `owner-key remove <slot>` | no longer trust it |
 | `reboot` | restart |
 | `help` | list the commands |
 
@@ -173,7 +176,7 @@ Settings → Factory reset, `POST /api/factory-reset` (`{}` or
 `{"keep_wifi": true}`, with the password) or `factory-reset [keep-wifi]` on
 the console deletes all settings: the password, the eBUS settings (address,
 sending), the device bindings, MQTT (with the CA certificate), the automatic
-update settings and, unless kept, the WiFi network. Then the adapter
+update settings, your signing keys and, unless kept, the WiFi network. Then the adapter
 restarts with the defaults (without WiFi: into the setup access point). The
 firmware stays installed, and so does the record of a rolled-back firmware
 (automatic updates keep skipping it). Refused during a firmware trial.

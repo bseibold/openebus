@@ -13,6 +13,7 @@
 //! - `POST /api/password`       `{"password": ".." | null}`
 //! - `POST /api/reboot`
 //! - `POST /api/rollback/dismiss`  hide the last rollback in the status
+//! - `GET /api/owner-keys`, `POST /api/owner-keys`  the owner's signing keys
 //! - `GET /api/updates`, `POST /api/updates`  settings of the automatic updates
 //! - `POST /api/updates/check`, `POST /api/updates/install`
 //! - `POST /update?size=<bytes>&crc=<zlib crc32>[&signature=skip]`  firmware upload (OTA)
@@ -134,7 +135,9 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         Route::File(path) => file(socket, path).await,
         Route::StatusText => {
             let secure_boot = crate::secure_boot::state();
-            let status = status_text(&status_info(wifi, &secure_boot));
+            let status = crate::trust::with_keys(|ids, names| {
+                status_text(&status_info(wifi, &secure_boot, ids, names))
+            });
             let _ = respond(
                 socket,
                 "200 OK",
@@ -146,17 +149,19 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         Route::Status => {
             let ssid = wifi::ssid();
             let secure_boot = crate::secure_boot::state();
-            let json = status_json(
-                &status_info(wifi, &secure_boot),
-                &StatusExtra {
-                    ssid: ssid.as_deref(),
-                    password_set: auth::password_set(),
-                    authorized: caller.authorized(),
-                    session: caller.session.map(|(_, info)| info),
-                    allow_plain: auth::allow_plain(),
-                    button_pending_s: auth::button_pending_ms().map(|ms| ms.div_ceil(1000)),
-                },
-            );
+            let json = crate::trust::with_keys(|ids, names| {
+                status_json(
+                    &status_info(wifi, &secure_boot, ids, names),
+                    &StatusExtra {
+                        ssid: ssid.as_deref(),
+                        password_set: auth::password_set(),
+                        authorized: caller.authorized(),
+                        session: caller.session.map(|(_, info)| info),
+                        allow_plain: auth::allow_plain(),
+                        button_pending_s: auth::button_pending_ms().map(|ms| ms.div_ceil(1000)),
+                    },
+                )
+            });
             let _ = respond_json(socket, "200 OK", &json).await;
         }
         Route::Log => {
@@ -287,6 +292,54 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         Route::RollbackDismiss => {
             crate::rollback::dismiss().await;
             let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+        }
+        Route::OwnerKeys => {
+            let keys: Vec<serde_json::Value> = crate::trust::owner_keys()
+                .iter()
+                .map(|(slot, k)| {
+                    serde_json::json!({
+                        "slot": slot,
+                        "id": openebus_api::auth::hex(&k.id),
+                        "name": k.name,
+                    })
+                })
+                .collect();
+            let json = serde_json::json!({
+                "slots": openebus_device::ownerkeys::SLOTS,
+                "builtin": crate::image::TRUSTED_KEY_NAMES,
+                "keys": keys,
+            });
+            let _ = respond_json(
+                socket,
+                "200 OK",
+                &serde_json::to_string(&json).unwrap_or_default(),
+            )
+            .await;
+        }
+        Route::OwnerKeysSet => {
+            #[derive(serde::Deserialize)]
+            struct Add {
+                id: String,
+                name: String,
+            }
+            #[derive(serde::Deserialize)]
+            #[serde(rename_all = "lowercase")]
+            enum Body {
+                Add(Add),
+                Remove(usize),
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            match body {
+                Body::Remove(slot) => match crate::trust::remove(slot).await {
+                    Ok(_) => {
+                        let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+                    }
+                    Err(e) => error(socket, "400 Bad Request", &e).await,
+                },
+                Body::Add(add) => add_owner_key(socket, &add.id, &add.name).await,
+            }
         }
         Route::Password => {
             #[derive(serde::Deserialize)]
@@ -714,6 +767,8 @@ async fn respond(
 fn status_info<'a>(
     wifi: &WifiManager,
     secure_boot: &'a openebus_device::secureboot::SecureBootState,
+    trusted_keys: &'a [[u8; 32]],
+    trusted_names: &'a [&'a str],
 ) -> StatusInfo<'a> {
     let (bus, arbitration) = bus::stats();
     let (image_size, slot_size) = crate::image_and_slot_size();
@@ -733,8 +788,8 @@ fn status_info<'a>(
             .map_or(0, |m| m.build_time),
         secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
         signature: crate::image::signature(),
-        trusted_names: &crate::image::TRUSTED_KEY_NAMES,
-        trusted_keys: &crate::image::TRUSTED_KEYS,
+        trusted_names,
+        trusted_keys,
         secure_boot,
         chip_signed: crate::image::chip_signed(),
         uptime_secs: Instant::now().as_secs(),
@@ -817,13 +872,64 @@ impl FlashSink {
     }
 }
 
-/// The running firmware as the reference for an update (upload or download).
-pub fn running_firmware(secure_boot: Option<&SecureBootState>) -> Running<'_> {
+/// `POST /api/owner-keys` `{"add": ...}`: checks the key, then waits for
+/// the owner's press of the button (a stolen password must not be enough to
+/// make the adapter trust someone else's firmware), then trusts it.
+async fn add_owner_key(socket: &mut TcpSocket<'_>, id: &str, name: &str) {
+    use openebus_device::ota::Confirm;
+    let id = match openebus_device::ownerkeys::parse_id(id) {
+        Ok(id) => id,
+        Err(e) => return error(socket, "400 Bad Request", e.message()).await,
+    };
+    if let Err(e) = crate::trust::check_add(&id, name) {
+        return error(socket, "400 Bad Request", e.message()).await;
+    }
+    let mut button = crate::leds::ConfirmButton {
+        what: "trust a new owner key",
+    };
+    if let Err(e) = button.claim() {
+        let wait_ms = auth::button_pending_ms()
+            .or_else(crate::leds::confirm_waiting_ms)
+            .unwrap_or(0);
+        let json = serde_json::json!({ "error": e.message(), "wait_s": wait_ms.div_ceil(1000) });
+        let _ = respond_json(
+            socket,
+            "409 Conflict",
+            &serde_json::to_string(&json).unwrap_or_default(),
+        )
+        .await;
+        return;
+    }
+    // the wait is longer than the socket's inactivity timeout
+    socket.set_keep_alive(Some(Duration::from_secs(10)));
+    match button.wait().await {
+        Ok(()) => match crate::trust::add(id, name).await {
+            Ok(slot) => {
+                let json = serde_json::json!({ "ok": true, "slot": slot });
+                let _ = respond_json(
+                    socket,
+                    "200 OK",
+                    &serde_json::to_string(&json).unwrap_or_default(),
+                )
+                .await;
+            }
+            Err(e) => error(socket, "400 Bad Request", &e).await,
+        },
+        Err(e) => error(socket, "403 Forbidden", e.message()).await,
+    }
+}
+
+/// The running firmware as the reference for an update (upload or
+/// download); `trusted_keys` from [`crate::trust::keys`].
+pub fn running_firmware<'a>(
+    secure_boot: Option<&'a SecureBootState>,
+    trusted_keys: &'a [[u8; 32]],
+) -> Running<'a> {
     Running {
         metadata: crate::image::block()
             .metadata()
             .expect("firmware block is valid"),
-        trusted_keys: &crate::image::TRUSTED_KEYS,
+        trusted_keys,
         secure_boot,
         secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
         slot_size: crate::inactive_slot_size().unwrap_or(0),
@@ -873,11 +979,14 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
     };
     let mut chunk = vec![0u8; 4096];
     let secure_boot = crate::secure_boot::enforced();
-    let running = running_firmware(secure_boot.as_ref());
+    let trusted = crate::trust::keys();
+    let running = running_firmware(secure_boot.as_ref(), &trusted);
     // the wait for the button can be longer than the socket's inactivity
     // timeout: keep-alive probes keep the peer answering
     socket.set_keep_alive(Some(Duration::from_secs(10)));
-    let confirm = crate::leds::UploadButton;
+    let confirm = crate::leds::ConfirmButton {
+        what: "install firmware not signed by a trusted key",
+    };
     match ota::receive(
         socket, initial, params, &running, &mut sink, &mut chunk, confirm,
     )

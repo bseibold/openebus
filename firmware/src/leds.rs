@@ -33,64 +33,70 @@ pub static TX_FAILED: AtomicBool = AtomicBool::new(false);
 static RESTARTING: AtomicBool = AtomicBool::new(false);
 /// The board has a button (set when [`run`] starts).
 static HAS_BUTTON: AtomicBool = AtomicBool::new(false);
-/// An upload waits for the owner's press ([`UploadButton`]) until this
-/// time (ms since boot).
-static UPLOAD_WAITING_UNTIL: critical_section::Mutex<Cell<Option<u64>>> =
+/// Something (an upload, a new owner key) waits for the owner's press
+/// ([`ConfirmButton`]) until this time (ms since boot).
+static CONFIRM_WAITING_UNTIL: critical_section::Mutex<Cell<Option<u64>>> =
     critical_section::Mutex::new(Cell::new(None));
-static UPLOAD_PRESSED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static CONFIRM_PRESSED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
-/// How long an upload that is not signed by a trusted key waits for the
-/// press (`openebus_device::ota::CONFIRM_LINE` says the same).
-const UPLOAD_CONFIRM: Duration = Duration::from_secs(60);
+/// How long a confirmation waits for the press
+/// (`openebus_device::ota::CONFIRM_LINE` says the same).
+pub const CONFIRM_TIME: Duration = Duration::from_secs(60);
 
-/// Milliseconds an upload still waits for the press, if one does.
-pub fn upload_waiting_ms() -> Option<u64> {
+/// Milliseconds a confirmation still waits for the press, if one does.
+pub fn confirm_waiting_ms() -> Option<u64> {
     let now = Instant::now().as_millis();
-    critical_section::with(|cs| UPLOAD_WAITING_UNTIL.borrow(cs).get())
+    critical_section::with(|cs| CONFIRM_WAITING_UNTIL.borrow(cs).get())
         .filter(|&until| until > now)
         .map(|until| until - now)
 }
 
-/// The button confirms an upload that is not signed by a trusted key
-/// (`openebus_device::ota::Confirm`): a short press within
-/// [`UPLOAD_CONFIRM`]; the green LED blinks meanwhile (if the board has one).
-/// The button confirms one thing at a time: the claim fails while a button
-/// login waits for its press, and a button login cannot start while an
-/// upload waits (`auth::start_button`), so a press never confirms something
-/// else than what its owner started.
-pub struct UploadButton;
+/// The button confirms something done over the network that needs the
+/// owner at the device: installing firmware not signed by a trusted key
+/// (`openebus_device::ota::Confirm`), trusting a new owner key. A short
+/// press within [`CONFIRM_TIME`]; the green LED blinks meanwhile (if the
+/// board has one). The button confirms one thing at a time: the claim fails
+/// while a button login or another confirmation waits for its press, and a
+/// button login cannot start while a confirmation waits
+/// (`auth::start_button`), so a press never confirms something else than
+/// what its owner started.
+pub struct ConfirmButton {
+    /// What the press does, for the log.
+    pub what: &'static str,
+}
 
-impl openebus_device::ota::Confirm for UploadButton {
+impl openebus_device::ota::Confirm for ConfirmButton {
     fn claim(&mut self) -> Result<(), OtaError> {
         if !HAS_BUTTON.load(Ordering::Relaxed) {
-            warn!("OTA: no button to confirm the upload with");
+            warn!("no button to confirm with: {}", self.what);
             return Err(OtaError::NotConfirmed);
         }
         // check and reserve in one step (no await, no other task between)
-        if auth::button_pending_ms().is_some() || upload_waiting_ms().is_some() {
-            warn!("OTA: the button is waiting for something else, upload not confirmed");
+        if auth::button_pending_ms().is_some() || confirm_waiting_ms().is_some() {
+            warn!("the button is waiting for something else: {}", self.what);
             return Err(OtaError::ButtonBusy);
         }
-        UPLOAD_PRESSED.reset();
-        let until = Instant::now().as_millis() + UPLOAD_CONFIRM.as_millis();
-        critical_section::with(|cs| UPLOAD_WAITING_UNTIL.borrow(cs).set(Some(until)));
+        CONFIRM_PRESSED.reset();
+        let until = Instant::now().as_millis() + CONFIRM_TIME.as_millis();
+        critical_section::with(|cs| CONFIRM_WAITING_UNTIL.borrow(cs).set(Some(until)));
         Ok(())
     }
 
     async fn wait(self) -> Result<(), OtaError> {
         warn!(
-            "OTA: press the button within {} s to install firmware not signed by a trusted key",
-            UPLOAD_CONFIRM.as_secs()
+            "press the button within {} s to {}",
+            CONFIRM_TIME.as_secs(),
+            self.what
         );
-        let pressed = embassy_time::with_timeout(UPLOAD_CONFIRM, UPLOAD_PRESSED.wait())
+        let pressed = embassy_time::with_timeout(CONFIRM_TIME, CONFIRM_PRESSED.wait())
             .await
             .is_ok();
-        critical_section::with(|cs| UPLOAD_WAITING_UNTIL.borrow(cs).set(None));
+        critical_section::with(|cs| CONFIRM_WAITING_UNTIL.borrow(cs).set(None));
         if pressed {
-            info!("OTA: upload confirmed with the button");
+            info!("confirmed with the button: {}", self.what);
             Ok(())
         } else {
-            warn!("OTA: upload not confirmed with the button in time");
+            warn!("not confirmed with the button in time: {}", self.what);
             Err(OtaError::NotConfirmed)
         }
     }
@@ -189,7 +195,9 @@ pub async fn run(
                 (None, None) => false,
             };
             match button.sample(now, pressed) {
-                Some(Action::Confirm) if upload_waiting_ms().is_some() => UPLOAD_PRESSED.signal(()),
+                Some(Action::Confirm) if confirm_waiting_ms().is_some() => {
+                    CONFIRM_PRESSED.signal(())
+                }
                 Some(Action::Confirm) => auth::press(),
                 Some(Action::WifiReset) => {
                     wifi_reset(&mut [&mut bus_led, &mut network_led, &mut error_led]).await
@@ -219,7 +227,7 @@ pub async fn run(
                 leds.state(now, error),
                 now,
                 button.hold(now),
-                auth::button_pending_ms().is_some() || upload_waiting_ms().is_some(),
+                auth::button_pending_ms().is_some() || confirm_waiting_ms().is_some(),
             )
         };
         set(&mut bus_led, state.bus);

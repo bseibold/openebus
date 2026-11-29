@@ -167,7 +167,8 @@ pub enum OtaError {
     /// An image that is not signed by a trusted key (signature check
     /// skipped) was not confirmed with the button on the adapter.
     NotConfirmed,
-    /// The button is already waiting to confirm a login: one confirmation
+    /// The button is already waiting to confirm something else (a login, an
+    /// upload, a key): one confirmation
     /// at a time, so a press never confirms something else than its owner
     /// meant.
     ButtonBusy,
@@ -196,7 +197,7 @@ impl OtaError {
             OtaError::Server(m) => m.message(),
             OtaError::NotConfirmed => "not confirmed with the button on the adapter",
             OtaError::ButtonBusy => {
-                "the button is waiting to confirm a login: try again when that is done"
+                "the button is waiting to confirm something else: try again when that is done"
             }
         }
     }

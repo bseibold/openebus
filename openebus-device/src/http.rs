@@ -113,6 +113,11 @@ pub enum Route<'a> {
     /// `POST /api/rollback/dismiss`: hide the last rollback in the status
     /// (automatic updates still skip that firmware).
     RollbackDismiss,
+    /// `GET /api/owner-keys`: the owner's signing keys.
+    OwnerKeys,
+    /// `POST /api/owner-keys`: `{"add": {"id", "name"}}` (confirmed with the
+    /// button) or `{"remove": slot}`.
+    OwnerKeysSet,
     /// `GET /api/updates`: settings and state of the automatic updates.
     Updates,
     /// `POST /api/updates`: change the settings (JSON, absent fields stay).
@@ -154,6 +159,7 @@ impl Route<'_> {
                 | Self::Password
                 | Self::Reboot
                 | Self::RollbackDismiss
+                | Self::OwnerKeysSet
                 | Self::UpdatesSet
                 | Self::UpdatesCheck
                 | Self::UpdatesInstall
@@ -184,6 +190,8 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
         ("POST", "/api/password") => Route::Password,
         ("POST", "/api/reboot") => Route::Reboot,
         ("POST", "/api/rollback/dismiss") => Route::RollbackDismiss,
+        ("GET", "/api/owner-keys") => Route::OwnerKeys,
+        ("POST", "/api/owner-keys") => Route::OwnerKeysSet,
         ("GET", "/api/updates") => Route::Updates,
         ("POST", "/api/updates") => Route::UpdatesSet,
         ("POST", "/api/updates/check") => Route::UpdatesCheck,
@@ -329,6 +337,12 @@ mod tests {
         let dismiss = route_of(b"POST /api/rollback/dismiss HTTP/1.1\r\n\r\n");
         assert_eq!(dismiss, Route::RollbackDismiss);
         assert!(dismiss.needs_password());
+        let keys = route_of(b"GET /api/owner-keys HTTP/1.1\r\n\r\n");
+        assert_eq!(keys, Route::OwnerKeys);
+        assert!(!keys.needs_password());
+        let set = route_of(b"POST /api/owner-keys HTTP/1.1\r\n\r\n");
+        assert_eq!(set, Route::OwnerKeysSet);
+        assert!(set.needs_password());
         for (req, route) in [
             (&b"GET /api/updates HTTP/1.1\r\n\r\n"[..], Route::Updates),
             (b"POST /api/updates HTTP/1.1\r\n\r\n", Route::UpdatesSet),

@@ -91,6 +91,7 @@ async fn main(spawner: Spawner) -> ! {
 
     config::load(nvs).await;
     auth::load().await;
+    openebus_firmware::trust::load().await;
     wifi::load().await;
     updates::load().await;
     openebus_firmware::values::load().await;

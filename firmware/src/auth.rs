@@ -257,8 +257,9 @@ pub fn start_button() -> Result<Id, ButtonError> {
     if !password_set() {
         return Err(ButtonError::NoPassword);
     }
-    // one confirmation at a time: not while an upload waits for the press
-    if let Some(remaining_ms) = crate::leds::upload_waiting_ms() {
+    // one confirmation at a time: not while an upload or a new owner key
+    // waits for the press
+    if let Some(remaining_ms) = crate::leds::confirm_waiting_ms() {
         return Err(ButtonError::Busy(session::ButtonBusy { remaining_ms }));
     }
     let id = random16();

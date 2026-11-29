@@ -1,6 +1,7 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
   import LoginForm from "../components/LoginForm.svelte";
+  import OwnerKeys from "../components/OwnerKeys.svelte";
   import { onMount } from "svelte";
   import Badge from "../components/Badge.svelte";
   import { api, ApiError, type Mqtt, type MqttUpdate } from "../lib/api";
@@ -503,6 +504,8 @@
         {/if}
       </form>
     </Card>
+
+    <OwnerKeys />
 
     <Card title={t("settings.reset")}>
       <div class="stack form">
