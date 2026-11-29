@@ -219,6 +219,14 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             Err(auth::ButtonError::NoPassword) => {
                 error(socket, "409 Conflict", "no password set").await
             }
+            Err(auth::ButtonError::NoButton) => {
+                error(
+                    socket,
+                    "409 Conflict",
+                    "this adapter has no button the firmware reads: use the serial console",
+                )
+                .await
+            }
             Err(auth::ButtonError::Busy(busy)) => {
                 let json = alloc::format!(
                     r#"{{"error":"the button is waiting to confirm something else","wait_s":{}}}"#,

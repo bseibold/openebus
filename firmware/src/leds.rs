@@ -43,6 +43,12 @@ static CONFIRM_PRESSED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// (`openebus_device::ota::CONFIRM_LINE` says the same).
 pub const CONFIRM_TIME: Duration = Duration::from_secs(60);
 
+/// Whether the board has a button the firmware reads (known once [`run`]
+/// started, right after boot).
+pub fn has_button() -> bool {
+    HAS_BUTTON.load(Ordering::Relaxed)
+}
+
 /// Milliseconds a confirmation still waits for the press, if one does.
 pub fn confirm_waiting_ms() -> Option<u64> {
     let now = Instant::now().as_millis();

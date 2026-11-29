@@ -249,6 +249,8 @@ pub fn new_session() -> Id {
 pub enum ButtonError {
     /// Without a password there is nothing to log in to.
     NoPassword,
+    /// The board has no button the firmware reads (the Shield v5 for now).
+    NoButton,
     Busy(ButtonBusy),
 }
 
@@ -256,6 +258,9 @@ pub enum ButtonError {
 pub fn start_button() -> Result<Id, ButtonError> {
     if !password_set() {
         return Err(ButtonError::NoPassword);
+    }
+    if !crate::leds::has_button() {
+        return Err(ButtonError::NoButton);
     }
     // one confirmation at a time: not while an upload or a new owner key
     // waits for the press
