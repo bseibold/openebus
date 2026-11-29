@@ -377,12 +377,16 @@ fn build_ui(ui: &std::path::Path) {
 /// to `espsecure.py digest_sbv2_public_key`) and `TRUSTED_KEY_NAMES`.
 /// `OPENEBUS_TRUSTED_KEYS` is a comma-separated list of key names in `keys/`
 /// or absolute paths to `<name>.pub.pem` files elsewhere (default: all
-/// `*.pub.pem` in `keys/`, sorted). At most three keys, each an RSA-3072
-/// public key with e = 65537.
+/// `*.pub.pem` in `keys/`, sorted). At most eight keys (an image carries at
+/// most three signatures, but a firmware may trust more keys than that: one
+/// valid signature by any of them is enough), each an RSA-3072 public key
+/// with e = 65537.
 fn trusted_keys() {
     use std::path::{Path, PathBuf};
 
-    const MAX_KEYS: usize = 3;
+    // with the owner key slots (openebus_device::ownerkeys::SLOTS) within the
+    // 32 keys a signature status can name (openebus_device::selfcheck::SignedBy)
+    const MAX_KEYS: usize = 8;
     println!("cargo:rerun-if-env-changed=OPENEBUS_TRUSTED_KEYS");
     println!("cargo:rerun-if-changed=keys");
     let dir = Path::new("keys");
@@ -413,7 +417,7 @@ fn trusted_keys() {
     }
     if names.len() > MAX_KEYS {
         panic!(
-            "{} trusted firmware keys ({}), at most {MAX_KEYS} are supported (the signature sector holds three blocks)",
+            "{} trusted firmware keys ({}), at most {MAX_KEYS} are supported",
             names.len(),
             names.join(", ")
         );

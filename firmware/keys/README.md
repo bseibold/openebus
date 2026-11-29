@@ -33,7 +33,8 @@ becomes a CI secret. (`.gitignore` here ignores every `*.pem` except
 `test.pem` and `*.pub.pem`, in case one is generated in this directory by
 accident.)
 
-At most three keys can be trusted by one build (and sign one image).
+At most eight keys can be trusted by one build; one image carries at most
+three signatures (and a chip with Secure Boot has three key slots).
 
 ## Using your own key
 
@@ -52,7 +53,7 @@ needs to change. Commands from the repository root:
    --scheme rsa3072` makes equivalent keys.)
 
 2. Choose which keys your firmware trusts. `OPENEBUS_TRUSTED_KEYS` is a
-   comma-separated list (at most three) of key names from this directory
+   comma-separated list (at most eight) of key names from this directory
    and/or absolute paths to `<name>.pub.pem` files elsewhere:
 
    ```sh

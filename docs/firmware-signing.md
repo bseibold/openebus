@@ -182,7 +182,7 @@ repository (see [firmware/keys/README.md](../firmware/keys/README.md#using-your-
 A release build trusts only
 the release key(s); a development build also trusts the test key, so a
 development adapter can move to a release. The build fails if the list is
-empty, there are more than three keys, or a named key file is missing or not
+empty, there are more than eight keys, or a named key file is missing or not
 an RSA-3072 public key with e = 65537. The block's release channel is
 `OPENEBUS_CHANNEL` (default `dev`).
 

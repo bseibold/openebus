@@ -126,8 +126,9 @@ never the test key (the workflow refuses that).
   stored elsewhere and never used. Release builds trust both. If
   `release-1` is lost or leaks, an update signed with `release-2` that trusts
   only `release-2` and a new key retires it on every adapter that installs
-  it. A build trusts at most three keys, and an adapter with Secure Boot has
-  only three eFuse key slots, so keys are long-lived.
+  it. An image carries at most three signatures, and an adapter with Secure
+  Boot has only three eFuse key slots, so release keys are long-lived (a
+  build itself may trust up to eight keys).
 - **Storage**: the private keys on an encrypted medium, a second copy in
   another place (a safe). The machine that signs needs no network.
 - **Making them** (on the offline machine):
