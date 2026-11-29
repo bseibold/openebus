@@ -76,6 +76,9 @@
   {/if}
   {#if s.firmware.secure_boot.test_key}
     <p class="banner bad" role="alert">{t("status.sb_test_key")}</p>
+  {:else if s.firmware.secure_boot.enabled}
+    <!-- a locked device must be recognisable as one -->
+    <p class="banner" role="status">{t("status.sb_locked")}</p>
   {/if}
   <div class="grid">
     <Card title={t("status.firmware")}>

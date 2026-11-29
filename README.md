@@ -94,6 +94,7 @@ The full walk-through, including the daemon, is in
 | [Architecture](docs/architecture.md) | components, data flow, firmware internals, design decisions |
 | [Development](docs/development.md) | building, testing, adding a board, open points |
 | [Releases](docs/releases.md) | CI, reproducible builds, release keys and signing |
+| [Selling devices](docs/selling-devices.md) | what the GPL asks of anyone selling hardware with openebus |
 | [Definitions library](definitions/README.md) | covered devices, Wolf protocol details |
 | [Hardware](hardware/README.md) | schematic sketches for own adapter designs |
 
@@ -141,9 +142,17 @@ Things to be aware of:
 
 ## License
 
+Copyright (C) 2026 the openebus contributors (see the git history).
+
 All of openebus (software, firmware, hardware designs and device
 definitions) is licensed under the GNU General Public License version 3
-(GPL-3.0-only), see `LICENSE`.
+(GPL-3.0-only), see `LICENSE`. Contributions are accepted under the same
+licence, with a sign-off ([CONTRIBUTING.md](CONTRIBUTING.md)).
+
+Selling devices with openebus installed is allowed; the buyers then have
+the right to the source and to install modified firmware on their device,
+so a device must not be locked to its seller's firmware. See
+[docs/selling-devices.md](docs/selling-devices.md).
 
 The Wolf device definitions in `definitions/wolf/` are derived from the
 parameter data published by the ism7mqtt project
