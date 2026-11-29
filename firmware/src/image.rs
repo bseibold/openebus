@@ -20,7 +20,7 @@ pub const CHIP_ID: u16 = 23;
 #[used]
 pub static FIRMWARE_BLOCK: Block = Block::new(
     crate::board::ID,
-    env!("CARGO_PKG_VERSION"),
+    env!("OPENEBUS_VERSION"),
     env!("OPENEBUS_CHANNEL"),
     env!("OPENEBUS_COMMIT"),
     CHIP_ID,

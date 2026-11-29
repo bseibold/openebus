@@ -72,7 +72,8 @@ fn linker_be_nice() {
     );
 }
 
-/// Git commit and build ID for the firmware (`OPENEBUS_COMMIT`, `OPENEBUS_BUILD`).
+/// Version, git commit and build ID for the firmware (`OPENEBUS_VERSION`,
+/// `OPENEBUS_COMMIT`, `OPENEBUS_BUILD`, ...).
 fn version_info() {
     use std::process::Command;
     let git = |args: &[&str]| {
@@ -126,13 +127,47 @@ fn version_info() {
         ),
     };
     let dirty = commit.ends_with("-dirty");
+    // The version, as `git describe` (tags `v<version>`): `0.2.0` on the
+    // commit tagged `v0.2.0`, `0.2.0-5-g34cad8f3` five commits after it,
+    // `<Cargo version>-g34cad8f3` before the first tag; `-dirty` appended
+    // for uncommitted changes. Without `.git` (tools/repro-build.sh) the
+    // description of the commit comes as OPENEBUS_DESCRIBE (empty: no tag).
+    println!("cargo:rerun-if-env-changed=OPENEBUS_DESCRIBE");
+    let describe = match env("OPENEBUS_COMMIT") {
+        Some(_) => env("OPENEBUS_DESCRIBE"),
+        None => git(&[
+            "describe",
+            "--tags",
+            "--match",
+            "v[0-9]*",
+            "--abbrev=8",
+            "--long",
+            "HEAD",
+        ]),
+    };
+    let cargo_version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let hash = commit.trim_end_matches("-dirty");
+    let version = version_string(describe.as_deref(), &cargo_version, hash, dirty);
+    // the image block has 32 bytes for it, NUL-terminated
+    assert!(
+        version.len() < 32,
+        "version {version:?} is longer than 31 bytes (the image block's field)"
+    );
+    println!("cargo:rustc-env=OPENEBUS_VERSION={version}");
+    let label = if dirty { "built" } else { "committed" };
+    // the commit is only repeated when the version does not contain it
+    let full = if version.contains(hash) {
+        format!("{version} ({label} {})", build_id(secs))
+    } else {
+        format!("{version} ({commit}, {label} {})", build_id(secs))
+    };
+    println!("cargo:rustc-env=OPENEBUS_FULL_VERSION={full}");
     println!("cargo:rustc-env=OPENEBUS_COMMIT={commit}");
     println!("cargo:rustc-env=OPENEBUS_DIRTY={}", u8::from(dirty));
     println!("cargo:rustc-env=OPENEBUS_BUILD_TIME={secs}");
     // what OPENEBUS_BUILD_TIME is: `commit` (commit time) or `build`
     let kind = if dirty { "build" } else { "commit" };
     println!("cargo:rustc-env=OPENEBUS_TIME_KIND={kind}");
-    let label = if dirty { "built" } else { "committed" };
     println!("cargo:rustc-env=OPENEBUS_TIME_LABEL={label}");
     println!("cargo:rerun-if-env-changed=OPENEBUS_CHANNEL");
     let channel = std::env::var("OPENEBUS_CHANNEL").unwrap_or_else(|_| "dev".into());
@@ -142,6 +177,32 @@ fn version_info() {
     // a path that never exists: run again on every build, so commit, dirty
     // state and build ID are always current
     println!("cargo:rerun-if-changed=.always-rebuild-version-info");
+}
+
+/// The version from a `git describe --long` output (`v0.2.0-5-g34cad8f3`),
+/// see `version_info`.
+fn version_string(describe: Option<&str>, cargo: &str, hash: &str, dirty: bool) -> String {
+    let parsed = describe.and_then(|d| {
+        let mut parts = d.rsplitn(3, '-');
+        let (_g, n, tag) = (parts.next()?, parts.next()?, parts.next()?);
+        Some((tag.strip_prefix('v')?.to_string(), n.parse::<u32>().ok()?))
+    });
+    let is_hash = !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    let mut version = match parsed {
+        Some((tag, 0)) => {
+            if tag != cargo {
+                println!("cargo:warning=tag v{tag} does not match the Cargo version {cargo}");
+            }
+            tag
+        }
+        Some((tag, n)) => format!("{tag}-{n}-g{hash}"),
+        None if is_hash => format!("{cargo}-g{hash}"),
+        None => cargo.to_string(),
+    };
+    if dirty {
+        version.push_str("-dirty");
+    }
+    version
 }
 
 /// `YYYYMMDD-HHMMSS` (UTC) of a Unix time.

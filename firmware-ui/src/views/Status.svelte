@@ -82,8 +82,6 @@
       <dl class="kv">
         <dt>{t("status.version")}</dt>
         <dd>{s.firmware.version}</dd>
-        <dt>{t("status.commit")}</dt>
-        <dd class="mono">{s.firmware.commit}</dd>
         <dt>{t(s.firmware.time_kind === "build" ? "status.time_build" : "status.time_commit")}</dt>
         <dd>
           <span class="mono">{s.firmware.build}</span>

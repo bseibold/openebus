@@ -47,7 +47,6 @@ const en = {
 
   "status.firmware": "Firmware",
   "status.version": "Version",
-  "status.commit": "Commit",
   "status.time_commit": "Commit time",
   "status.time_build": "Build time",
   "status.time_dirty": "uncommitted changes",
@@ -314,7 +313,6 @@ const de: Record<MessageKey, string> = {
 
   "status.firmware": "Firmware",
   "status.version": "Version",
-  "status.commit": "Commit",
   "status.time_commit": "Commit-Zeit",
   "status.time_build": "Build-Zeit",
   "status.time_dirty": "nicht committete Änderungen",

@@ -97,7 +97,6 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
     let _ = write!(
         s,
         "openebus-firmware {version}\n\
-         commit:     {commit}\n\
          {time_label} {build}\n\
          channel:    {channel}\n\
          signature:  {signature}\n\
@@ -134,7 +133,6 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          web:    http://{ip}/\n\
          log:    nc {ip} {log_port}\n",
         version = info.version,
-        commit = info.commit,
         build = info.build,
         time_label = if info.dirty {
             "built:     "
@@ -576,7 +574,6 @@ mod tests {
         let text = status_text(&info);
         for expected in [
             "openebus-firmware 1.2.3\n",
-            "commit:     63e1e97a-dirty\n",
             "built:      20261122-121530\n",
             "channel:    dev\n",
             "signature:  checking\n",

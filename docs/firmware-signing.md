@@ -62,7 +62,7 @@ All integers little-endian, written at compile time (`build.rs`).
 | 10 | 2 | ESP chip id, as in the image header (ESP32-C3 = 5) |
 | 12 | 4 | reserved, 0 |
 | 16 | 16 | board id, NUL-padded (`ebus-v5`) |
-| 32 | 32 | version, NUL-padded (`CARGO_PKG_VERSION`) |
+| 32 | 32 | version, NUL-padded, as `git describe`: `0.2.0` (the commit tagged `v0.2.0`), `0.2.0-5-g34cad8f3` (five commits after it), `0.1.0-g34cad8f3` (no tag yet: the `Cargo.toml` version), `-dirty` appended for uncommitted changes |
 | 64 | 16 | release channel, NUL-padded (`dev`, `beta`, `release`, ...) |
 | 80 | 16 | git commit, NUL-padded (`5b6ef7f0`, `5b6ef7f0-dirty`) |
 | 96 | 8 | image time, Unix seconds: the **commit time** of a clean build (from git, or `OPENEBUS_COMMIT_TIME` without `.git`); the **build time** (current time) of a build with uncommitted changes or no known commit, which is then flagged dirty. The dirty flag says which one it is. Orders updates (must be later than the running firmware's) |

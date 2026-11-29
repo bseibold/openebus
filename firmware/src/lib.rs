@@ -35,8 +35,10 @@ pub mod watchdog;
 pub mod wifi;
 pub mod ws;
 
-/// Crate version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Version as `git describe`: `0.2.0` (the tagged release), `0.2.0-5-g34cad8f3`
+/// (five commits after it), `0.1.0-g34cad8f3` (before the first tag), with
+/// `-dirty` for uncommitted changes (see `build.rs`).
+pub const VERSION: &str = env!("OPENEBUS_VERSION");
 /// Git commit of the build, with `-dirty` for uncommitted changes.
 pub const COMMIT: &str = env!("OPENEBUS_COMMIT");
 /// Build ID, `YYYYMMDD-HHMMSS` UTC: the commit time, or the build time for a
@@ -46,18 +48,9 @@ pub const BUILD: &str = env!("OPENEBUS_BUILD");
 /// time) or `build` (the time of the build, uncommitted changes).
 pub const TIME_KIND: &str = env!("OPENEBUS_TIME_KIND");
 /// Version, commit and time in one string, labelled with its kind:
-/// `0.1.0 (63e1e97a, committed 20261122-121530)` or
-/// `0.1.0 (63e1e97a-dirty, built 20261122-121530)`.
-pub const FULL_VERSION: &str = concat!(
-    env!("CARGO_PKG_VERSION"),
-    " (",
-    env!("OPENEBUS_COMMIT"),
-    ", ",
-    env!("OPENEBUS_TIME_LABEL"),
-    " ",
-    env!("OPENEBUS_BUILD"),
-    ")"
-);
+/// `0.2.0 (63e1e97a, committed 20261122-121530)`,
+/// `0.2.0-5-g63e1e97a-dirty (built 20261122-121530)` (the commit only once).
+pub const FULL_VERSION: &str = env!("OPENEBUS_FULL_VERSION");
 
 /// The flash, for OTA updates and boot confirmation.
 ///

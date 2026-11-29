@@ -36,6 +36,9 @@ git=(git -C "$root")
 commit=$("${git[@]}" rev-parse --verify "$rev^{commit}")
 short=${commit:0:8}
 epoch=$("${git[@]}" log -1 --format=%ct "$commit")
+# the version (firmware/build.rs): the archive has no tags, so the
+# description of the commit goes in; empty before the first tag
+describe=$("${git[@]}" describe --tags --match 'v[0-9]*' --abbrev=8 --long "$commit" 2>/dev/null || true)
 out=${OUT:-$root/target/repro/$short}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -48,7 +51,7 @@ if ! $engine image inspect "$tag" >/dev/null 2>&1; then
   printf '%s' "$containerfile" | $engine build --platform linux/amd64 -t "$tag" -f - "$root/tools/repro"
 fi
 
-echo "building ${boards[*]} of $short (channel ${OPENEBUS_CHANNEL:-dev}) into $out"
+echo "building ${boards[*]} of $short (${describe:-no tag}, channel ${OPENEBUS_CHANNEL:-dev}) into $out"
 "${git[@]}" archive --format=tar "$commit" |
   $engine run --rm -i --platform linux/amd64 \
     -v "$out:/out" \
@@ -57,6 +60,7 @@ echo "building ${boards[*]} of $short (channel ${OPENEBUS_CHANNEL:-dev}) into $o
     -e OPENEBUS_COMMIT="$short" \
     -e OPENEBUS_COMMIT_TIME="$epoch" \
     -e SOURCE_DATE_EPOCH="$epoch" \
+    -e OPENEBUS_DESCRIBE="$describe" \
     -e OPENEBUS_CHANNEL="${OPENEBUS_CHANNEL:-dev}" \
     -e OPENEBUS_TRUSTED_KEYS="${OPENEBUS_TRUSTED_KEYS:-}" \
     -e BOARDS="${boards[*]}" \

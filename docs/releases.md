@@ -53,6 +53,10 @@ tools/repro-build.sh HEAD ebus-v5           # one board
   not reproducible. Updates are ordered by it,
   so a dev and a release build of the same commit count as equal: an adapter
   on the dev build does not auto-update to the release build of that commit.
+- The version is the commit's `git describe` (the archive has no tags: the
+  script passes it as `OPENEBUS_DESCRIBE`): `1.2.3` for the tagged commit,
+  `1.2.3-5-g34cad8f3` after it. So verifying needs the same tags: fetch
+  them (`git fetch --tags`) before building a commit someone else built.
 - Output: unsigned `openebus-<board>-<version>.bin` and `SHA256SUMS`.
   `EXPECT=<SHA256SUMS>` compares with given checksums (exit code 1 if
   different).

@@ -113,8 +113,11 @@ stops reading at the `DONE:`/`ERROR:` line.
   boot. ESP32-C3: 67, 28 and 17 µs per iteration.
 - Log level: `ESP_LOG` in `firmware/.cargo/esp-config.toml` (`debug` also
   shows arbitration-only frames).
-- `firmware/build.rs` embeds the version (`OPENEBUS_COMMIT`, with `-dirty`
-  for uncommitted changes, and `OPENEBUS_BUILD`: the commit time, or the
+- `firmware/build.rs` embeds the version (`OPENEBUS_VERSION` from `git
+  describe --tags --match 'v[0-9]*'`: `0.2.0` on the tagged commit,
+  `0.2.0-5-g34cad8f3` after it, `<Cargo version>-g<commit>` before the first
+  tag, `-dirty` for uncommitted changes; `OPENEBUS_COMMIT`, with `-dirty`
+  likewise, and `OPENEBUS_BUILD`: the commit time, or the
   build time for uncommitted changes, labelled "committed" or "built"
   wherever it is shown), the signed
   image block (`OPENEBUS_CHANNEL`, default `dev`), the update defaults

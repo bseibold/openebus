@@ -302,7 +302,10 @@ and (at debug level) bus telegrams.
 
 `firmware` comes from the signed build metadata of the image
 ([firmware-signing.md](firmware-signing.md)): `board` is the board id (the
-top-level `board` is the display name). `build_time` (Unix seconds) and
+top-level `board` is the display name). `version` is `git describe` style:
+`0.2.0` only for the release commit (tag `v0.2.0`), `0.2.0-5-g34cad8f3`
+five commits after it, `-dirty` for uncommitted changes (at most 31
+characters). `build_time` (Unix seconds) and
 `build` (the same as `YYYYMMDD-HHMMSS` UTC) are the commit time of a clean
 build, or the time of the build for one with uncommitted changes; `time_kind`
 says which (`"commit"` or `"build"`, the latter exactly when `dirty`).

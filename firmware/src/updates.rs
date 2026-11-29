@@ -60,7 +60,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `POST /api/updates/check` waits for the answer.
 const CHECK_WAIT: Duration = Duration::from_secs(45);
-const USER_AGENT: &str = concat!("openebus-firmware/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("openebus-firmware/", env!("OPENEBUS_VERSION"));
 
 // ---------------------------------------------------------------------------
 // State

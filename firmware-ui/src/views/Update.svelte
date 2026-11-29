@@ -142,6 +142,12 @@
       result = { ok: false, text: t("error.request", { error: err instanceof Error ? err.message : String(err) }) };
     }
   }
+
+  /** `0.2.0 (34cad8f3, committed …)`; the commit only if the version does not contain it. */
+  function running(fw: { version: string; commit: string; time_kind: string; build: string }): string {
+    const commit = fw.version.includes(fw.commit.replace(/-dirty$/, "")) ? "" : `${fw.commit}, `;
+    return `${fw.version} (${commit}${t(fw.time_kind === "build" ? "update.built" : "update.committed")} ${fw.build})`;
+  }
 </script>
 
 {#if device.locked}
@@ -151,9 +157,7 @@
     <form class="stack form" onsubmit={install}>
       <p class="muted" style="margin:0">
         {t("update.current", {
-          version: `${device.status.firmware.version} (${device.status.firmware.commit}, ${t(
-            device.status.firmware.time_kind === "build" ? "update.built" : "update.committed",
-          )} ${device.status.firmware.build})`,
+          version: running(device.status.firmware),
         })}
       </p>
       <p class="muted" style="margin:0">{t("update.hint")}</p>

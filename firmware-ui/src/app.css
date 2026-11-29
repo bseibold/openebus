@@ -144,12 +144,16 @@ a {
 /* Key/value lists */
 dl.kv {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  /* labels at most half the width (they wrap, long words hyphenated), so
+     the values keep room */
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
   gap: 4px 14px;
   margin: 0;
 }
 dl.kv dt {
   color: var(--text-muted);
+  hyphens: auto;
+  overflow-wrap: break-word;
 }
 dl.kv dd {
   margin: 0;
@@ -309,11 +313,13 @@ button:disabled {
 }
 .banner.dismissable {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
 }
+/* the button goes below the text on narrow screens */
 .banner.dismissable > span {
-  flex: 1;
+  flex: 1 1 18rem;
 }
 
 ul.plain {
