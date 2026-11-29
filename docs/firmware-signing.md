@@ -127,8 +127,8 @@ invalidating the first signature. At most three, a fixed limit of the format
 RSA-PSS is randomised (the salt), so signing the same image twice gives
 different signatures; the image bytes are unaffected. `espflash save-image`
 itself is deterministic: the same ELF gives a bit-identical image, and the
-ELF of a clean commit is reproducible (see [releases.md](releases.md)): its
-time is the commit time.
+ELF of a commit built with `tools/repro-build.sh` is reproducible (see
+[releases.md](releases.md)): its time is the commit time.
 
 ### Signing
 

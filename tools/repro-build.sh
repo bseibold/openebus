@@ -56,6 +56,7 @@ echo "building ${boards[*]} of $short (channel ${OPENEBUS_CHANNEL:-dev}) into $o
     -v openebus-npm-cache:/root/.npm \
     -e OPENEBUS_COMMIT="$short" \
     -e OPENEBUS_COMMIT_TIME="$epoch" \
+    -e SOURCE_DATE_EPOCH="$epoch" \
     -e OPENEBUS_CHANNEL="${OPENEBUS_CHANNEL:-dev}" \
     -e OPENEBUS_TRUSTED_KEYS="${OPENEBUS_TRUSTED_KEYS:-}" \
     -e BOARDS="${boards[*]}" \

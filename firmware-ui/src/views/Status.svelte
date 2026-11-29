@@ -70,7 +70,10 @@
         <dt>{t("status.commit")}</dt>
         <dd class="mono">{s.firmware.commit}</dd>
         <dt>{t(s.firmware.time_kind === "build" ? "status.time_build" : "status.time_commit")}</dt>
-        <dd class="mono">{s.firmware.build}</dd>
+        <dd>
+          <span class="mono">{s.firmware.build}</span>
+          {#if s.firmware.time_kind === "build"}<span class="badge-note">{t("status.time_dirty")}</span>{/if}
+        </dd>
         <dt>{t("status.channel")}</dt>
         <dd>{s.firmware.channel}</dd>
         <dt>{t("status.signature")}</dt>

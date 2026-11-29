@@ -45,7 +45,9 @@ tools/repro-build.sh HEAD ebus-v5           # one board
   `Cargo.lock` and `package-lock.json` (`--locked`, `npm ci`).
 - The image's time is the commit time, as for every build of a clean
   checkout; the container has no `.git`, so the script passes commit and
-  commit time as `OPENEBUS_COMMIT` and `OPENEBUS_COMMIT_TIME`. A build with
+  commit time as `OPENEBUS_COMMIT` and `OPENEBUS_COMMIT_TIME`, and the
+  commit time also as `SOURCE_DATE_EPOCH` (the build time in the ESP-IDF app
+  descriptor, set by `esp-bootloader-esp-idf`). A build with
   uncommitted changes gets the time of the build instead, is flagged dirty
   and labelled "built" (versus "committed") wherever the time is shown; it is
   not reproducible. Updates are ordered by it,
@@ -58,7 +60,9 @@ tools/repro-build.sh HEAD ebus-v5           # one board
 Why the container: crate hashes and panic messages contain the absolute
 source path (a build in another directory differs in code layout, not just
 strings), and Cargo's `trim-paths` is not stable yet. The container also
-fixes the toolchain versions. The first run builds the container image
+fixes the toolchain versions. A build outside it (`cargo build`, CI's
+firmware job) works the same but is not byte-identical: other path, and the
+app descriptor's time is the wall time unless `SOURCE_DATE_EPOCH` is set. The first run builds the container image
 (about 10 minutes); the crate and npm downloads are cached in the volumes
 `openebus-cargo-registry` and `openebus-npm-cache` (checked against the
 lock files, so the cache cannot change the result).
