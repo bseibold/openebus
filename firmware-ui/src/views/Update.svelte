@@ -14,6 +14,8 @@
   let busy = $state(false);
   let skipSignature = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
+  /** The adapter waits for its button to confirm the upload. */
+  let confirming = $state(false);
 
   async function install(e: SubmitEvent) {
     e.preventDefault();
@@ -21,6 +23,7 @@
     if (!file) return;
     busy = true;
     result = null;
+    confirming = false;
     try {
       const image = new Uint8Array(await file.arrayBuffer());
       total = image.length;
@@ -28,7 +31,7 @@
       const outcome = await upload(image, crc32(image), (s, n) => {
         sent = s;
         total = n;
-      }, skipSignature);
+      }, skipSignature, () => (confirming = true));
       result = outcome.ok
         ? { ok: true, text: t("update.done") }
         : { ok: false, text: t("update.failed", { error: outcome.message }) };
@@ -37,6 +40,7 @@
       result = { ok: false, text: t("update.failed", { error: err instanceof Error ? err.message : String(err) }) };
     } finally {
       busy = false;
+      confirming = false;
     }
   }
 
@@ -180,6 +184,7 @@
           <span class="num muted">{t("update.progress", { done: Math.round(sent / 1024), total: Math.round(total / 1024) })}</span>
         </div>
       {/if}
+      {#if confirming}<p class="banner" role="alert">{t("update.press_button")}</p>{/if}
       {#if result}<p class="banner {result.ok ? 'ok' : 'bad'}" role={result.ok ? "status" : "alert"}>{result.text}</p>{/if}
     </form>
   </Card>

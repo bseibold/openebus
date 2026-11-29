@@ -10,6 +10,8 @@
 #   NO_SIGNATURE_CHECK=1    ask the adapter to skip the signature check for this
 #                           upload (`signature=skip`); the image is still signed
 #                           unless SIGNING_KEY=none (then it is uploaded unsigned);
+#                           an image not signed by a key the adapter trusts then
+#                           needs a press of the adapter's button (within 60 s);
 #   DRY_RUN=1               build, sign and verify, but do not upload;
 #   OPENEBUS_PASSWORD: the adapter's password, once one is set: the script
 #                           logs in with the challenge (the password is not

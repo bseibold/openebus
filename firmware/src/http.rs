@@ -216,7 +216,7 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             }
             Err(auth::ButtonError::Busy(busy)) => {
                 let json = alloc::format!(
-                    r#"{{"error":"another button login is waiting","wait_s":{}}}"#,
+                    r#"{{"error":"the button is waiting to confirm something else","wait_s":{}}}"#,
                     busy.remaining_ms.div_ceil(1000)
                 );
                 let _ = respond_json(socket, "409 Conflict", &json).await;
@@ -874,7 +874,15 @@ async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: 
     let mut chunk = vec![0u8; 4096];
     let secure_boot = crate::secure_boot::enforced();
     let running = running_firmware(secure_boot.as_ref());
-    match ota::receive(socket, initial, params, &running, &mut sink, &mut chunk).await {
+    // the wait for the button can be longer than the socket's inactivity
+    // timeout: keep-alive probes keep the peer answering
+    socket.set_keep_alive(Some(Duration::from_secs(10)));
+    let confirm = crate::leds::UploadButton;
+    match ota::receive(
+        socket, initial, params, &running, &mut sink, &mut chunk, confirm,
+    )
+    .await
+    {
         OtaOutcome::Done => {
             info!("OTA update complete, restarting");
             close(socket).await;

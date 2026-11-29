@@ -45,13 +45,14 @@ would reset the WiFi.
 
 | Press | Does |
 |---|---|
-| short (up to 3 s) | **confirms a button login**: in the web interface choose "Log in with the button", then press within 60 s (green blinks fast while it waits). That browser is logged in for 10 minutes and can set a new password without the old one. A press without a waiting login does nothing. |
+| short (up to 3 s) | **confirms a button login**: in the web interface choose "Log in with the button", then press within 60 s (green blinks fast while it waits). That browser is logged in for 10 minutes and can set a new password without the old one. **Or confirms a firmware upload** that is not signed by a key the adapter trusts (your own build, "Skip the signature check"): the adapter waits 60 s for the press after the upload. A press without anything waiting does nothing. |
 | hold 10 s, then release | **WiFi reset**: forgets the network and restarts into the setup access point (as `wifi forget`). Red lights up at 10 s: release then. |
 | release between 3 and 10 s, or hold longer than 20 s | nothing (cancelled) |
 
-The action happens on release. Only one button login can wait at a time: if
-the web interface says another device is waiting, don't press (you would log
-in that device). The button login needs physical access, as the serial
+The action happens on release. Only one thing can wait for the button at a
+time (one button login, or one upload): if the web interface says another
+device is waiting, don't press (you would log in that device, or install
+its firmware). The button login needs physical access, as the serial
 console does (which can remove the password too); it is logged. During a
 firmware trial the WiFi reset is refused (it would restart the adapter).
 

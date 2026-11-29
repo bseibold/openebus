@@ -20,6 +20,24 @@ use crate::http::Request;
 use crate::secureboot::SecureBootState;
 use crate::updates::Manifest;
 
+/// The owner's confirmation of an image that is not signed by a trusted key
+/// (the button). Two steps, so nothing else can take the button between the
+/// check and the announcement: [`Self::claim`] reserves it (or fails if it
+/// is busy), then [`receive`] streams the [`CONFIRM_LINE`], then
+/// [`Self::wait`] waits for the press.
+// used on the single-threaded embassy executor: no `Send` bound needed
+#[allow(async_fn_in_trait)]
+pub trait Confirm {
+    /// Reserves the button for this upload, without waiting.
+    fn claim(&mut self) -> Result<(), OtaError>;
+    /// Waits for the press (and releases the button).
+    async fn wait(self) -> Result<(), OtaError>;
+}
+
+/// Streamed before the adapter waits for the button: an image that is not
+/// signed by a trusted key needs the owner's press.
+pub const CONFIRM_LINE: &str = "CONFIRM:not signed by a trusted key: press the button on the adapter within 60 s to install it\n";
+
 /// Head of the streamed (close-delimited) response.
 pub const STREAM_HEAD: &[u8] =
     b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n";
@@ -146,6 +164,13 @@ pub enum OtaError {
     /// An update from the server breaks one of the extra rules for server
     /// updates.
     Server(ServerMismatch),
+    /// An image that is not signed by a trusted key (signature check
+    /// skipped) was not confirmed with the button on the adapter.
+    NotConfirmed,
+    /// The button is already waiting to confirm a login: one confirmation
+    /// at a time, so a press never confirms something else than its owner
+    /// meant.
+    ButtonBusy,
 }
 
 impl OtaError {
@@ -169,6 +194,10 @@ impl OtaError {
             OtaError::Incomplete => "upload ended before image was complete (crc mismatch)",
             OtaError::Activation => "activation failed",
             OtaError::Server(m) => m.message(),
+            OtaError::NotConfirmed => "not confirmed with the button on the adapter",
+            OtaError::ButtonBusy => {
+                "the button is waiting to confirm a login: try again when that is done"
+            }
         }
     }
 
@@ -459,6 +488,8 @@ enum Phase {
     Checked,
     /// The sink is receiving the image.
     Writing,
+    /// All bytes arrived and the signature check passed.
+    Verified,
 }
 
 /// One firmware update: the header check, streaming into the sink, the
@@ -470,6 +501,7 @@ enum Phase {
 /// let mut s = OtaSession::new(params, source, &running, &mut sink)?;
 /// for each piece of the body: s.feed(piece)?;     // header check + sink.begin happen by themselves
 /// s.finish()?;                                    // signature check, then activation
+/// // or, for an upload: s.verify()? (whether it needs the button), then s.activate()?
 /// ```
 ///
 /// Errors from `feed` before [`OtaSession::started`] are rejections (nothing
@@ -665,39 +697,68 @@ impl<'a, K: OtaSink> OtaSession<'a, K> {
 
     /// The end of the image: all bytes must be there and the sink's CRC
     /// check passed; then the signature sector is checked against the digest
-    /// (with [`SignatureCheck::Skip`] only logged); only if that passes, the
-    /// slot is activated. Returns `Ok` once the new firmware is activated.
-    pub fn finish(self) -> Result<(), OtaError> {
+    /// (with [`SignatureCheck::Skip`] only logged). `Ok(true)`: the image is
+    /// not signed by a trusted key (only possible when skipping), so it needs
+    /// the owner's confirmation (the button) before [`Self::activate`].
+    pub fn verify(&mut self) -> Result<bool, OtaError> {
         if self.phase != Phase::Writing || self.received < self.total() {
             return Err(OtaError::ConnectionLost);
         }
-        let Self {
-            sink,
-            tracker,
-            running,
-            complete,
-            skip,
-            foreign,
-            ..
-        } = self;
-        finish(sink, tracker, running, complete, skip, foreign)
+        let needs_confirmation = verify(
+            self.tracker.take(),
+            self.running,
+            self.complete,
+            self.skip,
+            self.foreign,
+        )?;
+        self.phase = Phase::Verified;
+        Ok(needs_confirmation)
+    }
+
+    /// Activates the image after [`Self::verify`].
+    pub fn activate(self) -> Result<(), OtaError> {
+        if self.phase != Phase::Verified {
+            return Err(OtaError::Activation);
+        }
+        match self.sink.finish() {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                log::warn!("OTA activation failed: {e:?}");
+                Err(OtaError::Activation)
+            }
+        }
+    }
+
+    /// [`Self::verify`] and [`Self::activate`], for an image that needs no
+    /// confirmation (a server update is never skipped). Returns `Ok` once the
+    /// new firmware is activated.
+    pub fn finish(mut self) -> Result<(), OtaError> {
+        if self.verify()? {
+            return Err(OtaError::NotConfirmed);
+        }
+        self.activate()
     }
 }
 
 /// Receives the body into `sink`, streaming progress to `socket`.
 /// `initial` holds body bytes that arrived together with the request head.
-pub async fn receive<S, K>(
+/// An image not signed by a trusted key (signature check skipped) is only
+/// activated after `confirm` (the owner pressed the button; see [`Confirm`]).
+pub async fn receive<S, K, C>(
     socket: &mut S,
     initial: &[u8],
     params: OtaParams,
     running: &Running<'_>,
     sink: &mut K,
     chunk: &mut [u8],
+    confirm: C,
 ) -> OtaOutcome
 where
     S: Read + Write,
     K: OtaSink,
+    C: Confirm,
 {
+    let mut confirm = Some(confirm);
     let total_len = params.size as usize;
     let mut initial = initial;
     let rejected = OtaOutcome::Rejected;
@@ -738,7 +799,25 @@ where
             .write_all(format!("PROGRESS:{total},{total_len}\n").as_bytes())
             .await;
         if total >= total_len {
-            break match session.finish() {
+            match session.verify() {
+                Err(e) => break OtaOutcome::Failed(e),
+                Ok(false) => {}
+                Ok(true) => {
+                    let Some(mut confirm) = confirm.take() else {
+                        break OtaOutcome::Failed(OtaError::NotConfirmed);
+                    };
+                    // reserve the button before announcing the wait
+                    if let Err(e) = confirm.claim() {
+                        break OtaOutcome::Failed(e);
+                    }
+                    let _ = socket.write_all(CONFIRM_LINE.as_bytes()).await;
+                    let _ = socket.flush().await;
+                    if let Err(e) = confirm.wait().await {
+                        break OtaOutcome::Failed(e);
+                    }
+                }
+            }
+            break match session.activate() {
                 Ok(()) => OtaOutcome::Done,
                 Err(e) => OtaOutcome::Failed(e),
             };
@@ -775,17 +854,17 @@ where
     outcome
 }
 
-/// Verifies the signature sector against the digest of the image; activates
-/// only on success. With `skip` the signature is still evaluated and logged
-/// (if there can be one), but never refuses the image.
-fn finish<K: OtaSink>(
-    sink: &mut K,
+/// Verifies the signature sector against the digest of the image. With
+/// `skip` the signature is still evaluated and logged (if there can be one),
+/// but does not refuse the image: `Ok(true)` then says it is not signed by a
+/// trusted key and needs the owner's confirmation.
+fn verify(
     tracker: Option<Tracker>,
     running: &Running<'_>,
     complete: bool,
     skip: bool,
     foreign: bool,
-) -> Result<(), OtaError> {
+) -> Result<bool, OtaError> {
     if !complete {
         return Err(OtaError::Incomplete);
     }
@@ -827,19 +906,13 @@ fn finish<K: OtaSink>(
             Some(Outcome::Invalid) => "INVALID signature",
         };
         log::warn!("OTA: signature check skipped by request: {image}{what}");
+        Ok(foreign || outcome != Some(Outcome::Signed))
     } else {
         match outcome {
-            Some(Outcome::Signed) => {}
-            Some(Outcome::Unsigned) | None => return Err(OtaError::Unsigned),
-            Some(Outcome::Untrusted) => return Err(OtaError::UntrustedKey),
-            Some(Outcome::Invalid) => return Err(OtaError::BadSignature),
-        }
-    }
-    match sink.finish() {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            log::warn!("OTA activation failed: {e:?}");
-            Err(OtaError::Activation)
+            Some(Outcome::Signed) => Ok(false),
+            Some(Outcome::Unsigned) | None => Err(OtaError::Unsigned),
+            Some(Outcome::Untrusted) => Err(OtaError::UntrustedKey),
+            Some(Outcome::Invalid) => Err(OtaError::BadSignature),
         }
     }
 }
@@ -1103,6 +1176,7 @@ mod tests {
             &running,
             sink,
             &mut chunk,
+            Press,
         ));
         (outcome, String::from_utf8(socket.output).unwrap())
     }
@@ -1191,6 +1265,7 @@ mod tests {
             &running,
             &mut sink,
             &mut [0u8; 64],
+            Press,
         ));
         assert_eq!(outcome, OtaOutcome::Done);
         assert_eq!(&sink.written, img);
@@ -1369,6 +1444,7 @@ mod tests {
             &running,
             &mut sink,
             &mut [0u8; 100],
+            Press,
         ));
         assert_eq!(o, OtaOutcome::Failed(OtaError::ConnectionLost));
         assert!(!sink.finished);
@@ -1390,6 +1466,151 @@ mod tests {
         assert_eq!(outcome, OtaOutcome::Failed(OtaError::Write));
         assert!(!sink.finished);
         assert!(output.ends_with("ERROR:write failed\n"));
+    }
+
+    std::thread_local! {
+        /// Whether the stub button is pressed, and how often it was asked.
+        static PRESSED: core::cell::Cell<bool> = const { core::cell::Cell::new(true) };
+        static ASKED: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+    }
+
+    /// The stub button.
+    struct Press;
+
+    impl Confirm for Press {
+        fn claim(&mut self) -> Result<(), OtaError> {
+            ASKED.with(|a| a.set(a.get() + 1));
+            Ok(())
+        }
+        async fn wait(self) -> Result<(), OtaError> {
+            if PRESSED.with(|p| p.get()) {
+                Ok(())
+            } else {
+                Err(OtaError::NotConfirmed)
+            }
+        }
+    }
+
+    /// A button that is busy with something else.
+    struct Busy;
+
+    impl Confirm for Busy {
+        fn claim(&mut self) -> Result<(), OtaError> {
+            Err(OtaError::ButtonBusy)
+        }
+        async fn wait(self) -> Result<(), OtaError> {
+            unreachable!("wait after a failed claim")
+        }
+    }
+
+    #[test]
+    fn busy_button_refuses_before_announcing() {
+        let img = &fixtures().c;
+        let running_keys = [key_id(A)];
+        let run_img = image("ebus-v5", 5);
+        let running = Running {
+            metadata: Metadata::parse(&run_img).unwrap(),
+            trusted_keys: &running_keys,
+            secure_boot: None,
+            secure_version: 0,
+            slot_size: SLOT,
+            now_ms: clock,
+        };
+        let mut socket = MockSocket {
+            input: img.chunks(500).map(|p| p.to_vec()).collect(),
+            output: Vec::new(),
+        };
+        let params = OtaParams {
+            size: img.len() as u32,
+            crc: 0,
+            signature: SignatureCheck::Skip,
+        };
+        let mut sink = MockSink::default();
+        let o = block_on(receive(
+            &mut socket,
+            &[],
+            params,
+            &running,
+            &mut sink,
+            &mut [0u8; 100],
+            Busy,
+        ));
+        assert_eq!(o, OtaOutcome::Failed(OtaError::ButtonBusy));
+        assert!(!sink.finished);
+        let out = String::from_utf8(socket.output).unwrap();
+        assert!(!out.contains("CONFIRM:"), "{out}");
+    }
+
+    fn asked() -> u32 {
+        ASKED.with(|a| a.replace(0))
+    }
+
+    #[test]
+    fn skip_needs_the_button_unless_signed_by_a_trusted_key() {
+        asked();
+        // trusted signature: the skip changes nothing, no press needed
+        let mut sink = MockSink::default();
+        let (o, out) = run_with(
+            &fixtures().a,
+            &[A],
+            20,
+            500,
+            &mut sink,
+            SignatureCheck::Skip,
+        );
+        assert_eq!(o, OtaOutcome::Done);
+        assert_eq!(asked(), 0);
+        assert!(!out.contains("CONFIRM:"));
+        // untrusted, pressed: announced, then installed
+        let mut sink = MockSink::default();
+        let (o, out) = run_with(
+            &fixtures().c,
+            &[A],
+            20,
+            500,
+            &mut sink,
+            SignatureCheck::Skip,
+        );
+        assert_eq!(o, OtaOutcome::Done);
+        assert_eq!(asked(), 1);
+        let confirm = out.find(CONFIRM_LINE).expect("CONFIRM line");
+        assert!(confirm < out.find("DONE:").unwrap());
+        // untrusted, not pressed: written but not activated
+        PRESSED.with(|p| p.set(false));
+        let mut sink = MockSink::default();
+        let (o, out) = run_with(
+            &fixtures().c,
+            &[A],
+            20,
+            500,
+            &mut sink,
+            SignatureCheck::Skip,
+        );
+        PRESSED.with(|p| p.set(true));
+        assert_eq!(o, OtaOutcome::Failed(OtaError::NotConfirmed));
+        assert!(sink.begun && !sink.finished);
+        assert_eq!(asked(), 1);
+        assert!(out.contains(CONFIRM_LINE));
+        assert!(out.ends_with("ERROR:not confirmed with the button on the adapter\n"));
+        // unsigned and foreign images need it too
+        for img in [image("ebus-v5", 5), foreign(5, 5000)] {
+            let mut sink = MockSink::default();
+            let (o, _) = run_with(&img, &[A], 20, 500, &mut sink, SignatureCheck::Skip);
+            assert_eq!(o, OtaOutcome::Done);
+            assert_eq!(asked(), 1);
+        }
+        // without the skip an untrusted image is refused, never asked
+        let mut sink = MockSink::default();
+        let (o, _) = run_with(
+            &fixtures().c,
+            &[A],
+            20,
+            500,
+            &mut sink,
+            SignatureCheck::Required,
+        );
+        assert_eq!(o, OtaOutcome::Failed(OtaError::UntrustedKey));
+        assert_eq!(asked(), 0);
     }
 
     fn skipped(img: &[u8], trusted: &[usize]) -> (OtaOutcome, MockSink) {

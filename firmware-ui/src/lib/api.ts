@@ -267,12 +267,21 @@ export function upload(
   crc: number,
   onProgress: (sent: number, total: number) => void,
   skipSignature = false,
+  onConfirm?: () => void,
 ): Promise<{ ok: boolean; message: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/update?size=${image.length}&crc=${crc}${skipSignature ? "&signature=skip" : ""}`);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total || image.length);
+    // `CONFIRM:` in the streamed answer: the adapter waits for its button
+    let confirming = false;
+    xhr.onprogress = () => {
+      if (!confirming && /(^|\n)CONFIRM:/.test(xhr.responseText)) {
+        confirming = true;
+        onConfirm?.();
+      }
+    };
     xhr.onload = () => {
       if (xhr.status === 401) reject(new ApiError(401, "login required"));
       else resolve(uploadResult(xhr.responseText));

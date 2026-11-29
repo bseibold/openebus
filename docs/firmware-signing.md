@@ -295,6 +295,19 @@ download of updates from a server always uses
 `SignatureCheck::Required` (`Source::Server` refuses anything else). Any other value of `signature` gives 400. The
 usual authentication of `/update` applies.
 
+**The button confirms it.** An image that is not signed by a key the
+firmware trusts (unsigned, untrusted key, invalid signature, foreign) is
+written and verified, then the adapter streams a `CONFIRM:` line and waits
+60 s for a short press of the button before it activates the image;
+without the press the upload ends with `ERROR:not confirmed with the button
+on the adapter` and the running firmware stays. An image signed by a
+trusted key needs no press, skip or not. So a stolen password is not
+enough to install arbitrary firmware over the network: that takes
+someone at the device (or USB). The button confirms one thing at a time:
+while a button login waits for its press, such an upload is refused
+(`ERROR:the button is waiting to confirm a login ...`), and while an upload
+waits, a button login cannot start.
+
 With `Skip`, any size is accepted. An image with an `OEFW` block must still
 parse and pass the update policy (board, chip), so an openebus image for
 another board is refused. If the image has a signature sector (size a

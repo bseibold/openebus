@@ -8,6 +8,7 @@
 //! read in every update: the LED is released for a moment, so the pin
 //! follows the button (pressed pulls it low).
 
+use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_time::{Duration, Instant, Ticker, Timer};
@@ -15,6 +16,10 @@ use esp_hal::gpio::{AnyPin, DriveMode, Flex, Input, InputConfig, OutputConfig, P
 use log::{info, warn};
 use openebus_device::button::{Action, Button};
 use openebus_device::leds::{LedState, Leds, is_error, with_button};
+use openebus_device::ota::OtaError;
+
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 
 use crate::{auth, board, bus, config, wifi};
 
@@ -26,6 +31,70 @@ pub static WIFI_CONNECTED: AtomicBool = AtomicBool::new(false);
 pub static TX_FAILED: AtomicBool = AtomicBool::new(false);
 /// A restart is pending: LEDs off.
 static RESTARTING: AtomicBool = AtomicBool::new(false);
+/// The board has a button (set when [`run`] starts).
+static HAS_BUTTON: AtomicBool = AtomicBool::new(false);
+/// An upload waits for the owner's press ([`UploadButton`]) until this
+/// time (ms since boot).
+static UPLOAD_WAITING_UNTIL: critical_section::Mutex<Cell<Option<u64>>> =
+    critical_section::Mutex::new(Cell::new(None));
+static UPLOAD_PRESSED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// How long an upload that is not signed by a trusted key waits for the
+/// press (`openebus_device::ota::CONFIRM_LINE` says the same).
+const UPLOAD_CONFIRM: Duration = Duration::from_secs(60);
+
+/// Milliseconds an upload still waits for the press, if one does.
+pub fn upload_waiting_ms() -> Option<u64> {
+    let now = Instant::now().as_millis();
+    critical_section::with(|cs| UPLOAD_WAITING_UNTIL.borrow(cs).get())
+        .filter(|&until| until > now)
+        .map(|until| until - now)
+}
+
+/// The button confirms an upload that is not signed by a trusted key
+/// (`openebus_device::ota::Confirm`): a short press within
+/// [`UPLOAD_CONFIRM`]; the green LED blinks meanwhile (if the board has one).
+/// The button confirms one thing at a time: the claim fails while a button
+/// login waits for its press, and a button login cannot start while an
+/// upload waits (`auth::start_button`), so a press never confirms something
+/// else than what its owner started.
+pub struct UploadButton;
+
+impl openebus_device::ota::Confirm for UploadButton {
+    fn claim(&mut self) -> Result<(), OtaError> {
+        if !HAS_BUTTON.load(Ordering::Relaxed) {
+            warn!("OTA: no button to confirm the upload with");
+            return Err(OtaError::NotConfirmed);
+        }
+        // check and reserve in one step (no await, no other task between)
+        if auth::button_pending_ms().is_some() || upload_waiting_ms().is_some() {
+            warn!("OTA: the button is waiting for something else, upload not confirmed");
+            return Err(OtaError::ButtonBusy);
+        }
+        UPLOAD_PRESSED.reset();
+        let until = Instant::now().as_millis() + UPLOAD_CONFIRM.as_millis();
+        critical_section::with(|cs| UPLOAD_WAITING_UNTIL.borrow(cs).set(Some(until)));
+        Ok(())
+    }
+
+    async fn wait(self) -> Result<(), OtaError> {
+        warn!(
+            "OTA: press the button within {} s to install firmware not signed by a trusted key",
+            UPLOAD_CONFIRM.as_secs()
+        );
+        let pressed = embassy_time::with_timeout(UPLOAD_CONFIRM, UPLOAD_PRESSED.wait())
+            .await
+            .is_ok();
+        critical_section::with(|cs| UPLOAD_WAITING_UNTIL.borrow(cs).set(None));
+        if pressed {
+            info!("OTA: upload confirmed with the button");
+            Ok(())
+        } else {
+            warn!("OTA: upload not confirmed with the button in time");
+            Err(OtaError::NotConfirmed)
+        }
+    }
+}
 
 const UPDATE: Duration = Duration::from_millis(20);
 
@@ -101,6 +170,7 @@ pub async fn run(
     let button_input =
         button_pin.map(|pin| Input::new(pin, InputConfig::default().with_pull(Pull::Up)));
     let has_button = button_input.is_some() || (board::BUTTON_ON_BUS_LED && bus_led.is_some());
+    HAS_BUTTON.store(has_button, Ordering::Relaxed);
     let mut button = Button::new();
     let mut leds = Leds::new();
     let mut ticker = Ticker::every(UPDATE);
@@ -119,6 +189,7 @@ pub async fn run(
                 (None, None) => false,
             };
             match button.sample(now, pressed) {
+                Some(Action::Confirm) if upload_waiting_ms().is_some() => UPLOAD_PRESSED.signal(()),
                 Some(Action::Confirm) => auth::press(),
                 Some(Action::WifiReset) => {
                     wifi_reset(&mut [&mut bus_led, &mut network_led, &mut error_led]).await
@@ -148,7 +219,7 @@ pub async fn run(
                 leds.state(now, error),
                 now,
                 button.hold(now),
-                auth::button_pending_ms().is_some(),
+                auth::button_pending_ms().is_some() || upload_waiting_ms().is_some(),
             )
         };
         set(&mut bus_led, state.bus);

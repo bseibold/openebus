@@ -148,7 +148,7 @@ Used in `result.error` and `error.error`:
 | GET | `/api/log` | – | buffered log as `text/plain` (below) |
 | GET | `/api/login/challenge` | – | a login challenge `{"scheme", "iterations", "salt", "nonce"}` (409 without a password) |
 | POST | `/api/login` | – | `{"nonce", "proof"}`, or `{"password"}` in plain text if allowed: a session cookie and `{"ok": true}`, or 401 (after a second) |
-| POST | `/api/login/button` | – | starts a button login: a pending session cookie and `{"ok": true, "pending_s": 60}`; 409 `{"error", "wait_s"}` while another one waits (or without a password) |
+| POST | `/api/login/button` | – | starts a button login: a pending session cookie and `{"ok": true, "pending_s": 60}`; 409 `{"error", "wait_s"}` while the button waits for another login or a firmware upload (or without a password) |
 | POST | `/api/logout` | – | ends the session (deletes the cookie) |
 | POST | `/api/config` | yes | `{"tx_enabled": true, ...}` as in `set_config`; answers the new config |
 | POST | `/api/wifi` | yes | `{"ssid": "...", "password": "..."}`; saves and restarts |
@@ -349,7 +349,10 @@ A chip that has keys burned but `enabled: false` lists them too.
 (`espflash save-image` output) as body. The answer is streamed as text lines:
 `PROGRESS:<received>,<total>` while writing, then `DONE:...` or
 `ERROR:...`. After `DONE`, the adapter closes the connection and restarts into the new
-firmware; a client can stop reading at the `DONE`/`ERROR` line.
+firmware; a client can stop reading at the `DONE`/`ERROR` line. With
+`signature=skip`, an image not signed by a trusted key is followed by a
+`CONFIRM:...` line, and the adapter waits up to 60 s for the button before
+`DONE` (see [firmware-signing.md](firmware-signing.md#skipping-the-signature-check-manual-upload-only)).
 `tools/ota-update.sh` does all of this (it signs the image first and, with
 `OPENEBUS_PASSWORD`, logs in with the challenge and uploads with the session
 cookie).
