@@ -42,10 +42,9 @@ against the network:
   needs the password *and*, for anything not signed by a trusted key, the
   owner's hand on the device. A stolen password is not enough.
 
-On the Shield v5 the firmware does not read the button yet (it shares its
-pin with the bus LED, see [adapter.md](adapter.md#push-button)): there the
-owner adds signing keys on the serial console (`owner-key add`), and
-firmware not signed by a trusted key goes in over USB.
+On a board without a button, the owner adds signing keys on the serial
+console (`owner-key add`), and firmware not signed by a trusted key goes
+in over USB.
 
 If you sell devices in this state and document these ways (a link to this
 project's documentation is fine), the buyer has the Installation

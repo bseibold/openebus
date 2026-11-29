@@ -142,8 +142,10 @@ fn output(pin: Option<AnyPin<'static>>, input: bool) -> Option<Flex<'static>> {
         pin.set_level(board::LED_OFF);
         pin.set_output_enable(true);
         if input {
-            // the board pulls the pin up
-            pin.apply_input_config(&InputConfig::default().with_pull(Pull::None));
+            // pulled up by the chip: the released pin must go high again after
+            // the LED pulled it low (on the Shield v5 it stayed low without,
+            // which read as a held button)
+            pin.apply_input_config(&InputConfig::default().with_pull(Pull::Up));
             pin.set_input_enable(true);
         }
         pin
@@ -200,7 +202,13 @@ pub async fn run(
                 }
                 (None, None) => false,
             };
-            match button.sample(now, pressed) {
+            let mut action = button.sample(now, pressed);
+            if cfg!(feature = "test-button-log-only")
+                && let Some(a) = action.take()
+            {
+                info!("button: {a:?} (test-button-log-only: not done)");
+            }
+            match action {
                 Some(Action::Confirm) if confirm_waiting_ms().is_some() => {
                     CONFIRM_PRESSED.signal(())
                 }

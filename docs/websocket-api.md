@@ -211,9 +211,8 @@ are their ASCII bytes, `HMAC` is HMAC-SHA256.
   press always confirms the login its user started; the status shows
   `button_pending_s` to everyone. The client polls `GET /api/status` until
   `session.pending` is false. A button session may set a new password
-  without the old one (that is its purpose). Not on a board without a
-  button the firmware reads (the Shield v5 for now): there the request is
-  refused (409).
+  without the old one (that is its purpose). On a board without a button
+  the request is refused (409).
 - **Password** (`POST /api/password`, one of):
 
   | Body | Allowed |

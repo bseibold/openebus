@@ -27,6 +27,9 @@ test-hang-boot = ["test-hang"]
 # during the trial of a new firmware, so it is rolled back at the deadline
 # (shorten it with OPENEBUS_TRIAL_DEADLINE_S=<seconds> at build time).
 test-no-health = []
+# Button test, never in normal builds: button actions are only logged (to
+# check the reading on a board, e.g. the Shield v5 under bus traffic).
+test-button-log-only = []
 # Decoding test, never in normal builds: publishes a fixed list of telegrams
 # (Wolf CHA at 08, a date/time broadcast) every 2 s as if from the bus.
 test-replay = []

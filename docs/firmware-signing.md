@@ -208,8 +208,7 @@ the signature check; the status shows it as signed by `owner: <name>`.
   trusted key), so a stolen password is not enough to make the adapter
   trust someone else's firmware. The console needs no press (it is
   physical access already). Removing a key only needs the login. On a
-  board without a button the firmware reads (the Shield v5 for now), keys
-  are added on the console only.
+  board without a button, keys are added on the console only.
 - Stored in the settings (NVS key `oe_owner_keys`): a factory reset or
   erasing the flash removes them. Nothing is written to the chip's eFuses;
   with Secure Boot on, the bootloader still accepts only the chip's keys.
@@ -332,9 +331,9 @@ enough to install arbitrary firmware over the network: that takes
 someone at the device (or USB). The button confirms one thing at a time:
 while a button login waits for its press, such an upload is refused
 (`ERROR:the button is waiting to confirm something else ...`), and while an upload
-waits, a button login cannot start. On a board without a button the
-firmware reads (the Shield v5 for now) such an upload ends with `ERROR:not
-confirmed ...` at once: use USB, or sign the image with an owner key.
+waits, a button login cannot start. On a board without a button such an
+upload ends with `ERROR:not confirmed ...` at once: use USB, or sign the
+image with an owner key.
 
 With `Skip`, any size is accepted. An image with an `OEFW` block must still
 parse and pass the update policy (board, chip), so an openebus image for

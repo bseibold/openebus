@@ -37,8 +37,7 @@ header badge shows whether the bus signal is present.
 | green | flashes on network activity (HTTP, WebSocket) |
 | red | blinks once per second while something is wrong: no WiFi connection, no bus signal, or a failed transmit check. Blue and green stay off meanwhile. |
 
-On boards whose button the firmware reads (not the Shield v5 for now, see
-below), the button's feedback takes precedence: green blinks fast while
+The button's feedback (see below) takes precedence: green blinks fast while
 something waits for the press (a button login, an upload or a new signing
 key), red is on while releasing the button would reset the WiFi.
 
@@ -57,13 +56,11 @@ install its firmware or trust its key). The button login needs physical access, 
 console does (which can remove the password too); it is logged. During a
 firmware trial the WiFi reset is refused (it would restart the adapter).
 
-**On the Shield v5 the firmware does not use the button yet.** It shares
-GPIO9 with the blue LED, and with bus traffic the pin read as pressed
-although nobody touched it (which reset the WiFi). Until reading it is
-verified on that board, use the serial console instead: it can remove the
-password (`password clear`), add signing keys (`owner-key add`) and reset
-the WiFi (`wifi forget`). Pressing the button still lights the blue LED
-(also without firmware: a quick check of the power supply). GPIO9 is a strapping pin: **held while the adapter powers up, the
+On the Shield v5 the button shares GPIO9 with the blue LED: the firmware
+reads it while it releases the LED for a moment, with the chip's pull-up
+(without it the pin stayed low after the LED and read as a held button).
+Pressing the button lights the blue LED (also without firmware: a quick
+check of the power supply). GPIO9 is a strapping pin: **held while the adapter powers up, the
 chip starts in USB download mode** instead of the firmware; release it and
 reconnect power.
 
@@ -181,9 +178,8 @@ check one (it derives the key on its SHA accelerator; the last right one is
 remembered, so following requests are fast). Switch
 them off once all your clients use the new login.
 
-A forgotten password: remove it with `password clear` on the serial
-console, or [log in with the button](#push-button) and set a new one (not
-on the Shield v5, whose button the firmware does not read yet).
+A forgotten password: [log in with the button](#push-button) and set a new
+one, or remove it with `password clear` on the serial console.
 
 ## Factory reset
 
@@ -270,9 +266,8 @@ openebus image are still checked, and the adapter then reports an unsigned, untr
 invalid signature. Any other ESP32-C3 app image is accepted as well; such a
 foreign firmware has no way back over this path (recovery via USB). Such an
 upload needs a press of the button on the adapter within 60 s after the
-upload (see [Push button](#push-button); not possible on the Shield v5 for
-now: use USB there, or sign your build with your own key, see
-[Owner keys](firmware-signing.md#owner-keys)).
+upload (see [Push button](#push-button)), or sign your build with your own
+key ([Owner keys](firmware-signing.md#owner-keys)).
 
 The image is written to the inactive app slot, its CRC-32 and signature are
 checked, and only then is it activated and the adapter restarted. A new

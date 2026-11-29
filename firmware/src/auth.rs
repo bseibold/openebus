@@ -249,7 +249,7 @@ pub fn new_session() -> Id {
 pub enum ButtonError {
     /// Without a password there is nothing to log in to.
     NoPassword,
-    /// The board has no button the firmware reads (the Shield v5 for now).
+    /// The board has no button.
     NoButton,
     Busy(ButtonBusy),
 }
