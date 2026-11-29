@@ -13,7 +13,7 @@ use alloc::string::String;
 use core::ops::DerefMut;
 use core::pin::pin;
 use embassy_executor::Spawner;
-use embassy_futures::select::{select, select3, Either, Either3};
+use embassy_futures::select::{select, select4, Either, Either4};
 use embassy_net::{Config, DhcpConfig, Runner, StackResources};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -39,6 +39,7 @@ macro_rules! include_panel {
         $crate::Panel::Gzip($crate::__private::include_minified_gzip!($path))
     };
 }
+pub use external::{provision, provisioning, scan, scan_results, ProvisionError, ScanEntry};
 pub use nvs::Nvs;
 pub use structs::{
     ConnSignal, Panel, ProvisioningSignal, Result, Ssid, WifiManager, WmError, WmSettings,
@@ -47,6 +48,7 @@ pub use utils::get_efuse_mac;
 
 #[cfg(feature = "ap")]
 mod dns;
+mod external;
 #[cfg(feature = "ap")]
 mod http;
 
@@ -149,6 +151,7 @@ pub async fn init_wm_with<const SOCKETS: usize>(
         wifi_setup
     } else {
         log::info!("Starting wifimanager with ssid: {generated_ssid}");
+        external::set_provisioning(true);
 
         // provisioning state is on the heap and freed once a setup connects
         let wm_signals = &*alloc::boxed::Box::new(WmInnerSignals::new());
@@ -197,9 +200,11 @@ pub async fn init_wm_with<const SOCKETS: usize>(
             &sta_stack,
         );
         let wifi_setup = match select(worker, provisioning).await {
-            Either::First(res) => res?,
+            Either::First(res) => res,
             Either::Second(never) => match never {},
         };
+        external::set_provisioning(false);
+        let wifi_setup = wifi_setup?;
 
         controller.set_config(&Setup::parse(&wifi_setup)?.to_configuration()?)?;
         if settings.esp_restart_after_connection {
@@ -276,7 +281,15 @@ async fn wifi_connection_worker(
 ) -> Result<SetupData> {
     let start_time = Instant::now();
     let mut last_scan = Instant::MIN;
+    // a setup from the app (external::provision) is waiting for its result
+    let mut external_setup = false;
     loop {
+        if let Some(setup) = external::take_setup() {
+            // the AP panel polls the status: not the previous attempt's
+            wm_signals.set_status(SetupStatus::Connecting);
+            wm_signals.wifi_conn_info_sig.signal(setup);
+            external_setup = true;
+        }
         if wm_signals.wifi_conn_info_sig.signaled() {
             let setup_info_buf = wm_signals.wifi_conn_info_sig.wait().await;
             wm_signals.set_status(SetupStatus::Connecting);
@@ -300,6 +313,9 @@ async fn wifi_connection_worker(
                     log::warn!("Invalid wifi setup received: {e}");
                     wm_signals.set_status(SetupStatus::Invalid);
                     wm_signals.wifi_conn_res_sig.signal(false);
+                    if core::mem::take(&mut external_setup) {
+                        external::report(Err(external::ProvisionError::Invalid));
+                    }
                     continue;
                 }
             }
@@ -335,6 +351,13 @@ async fn wifi_connection_worker(
             wm_signals.set_status(status);
 
             wm_signals.wifi_conn_res_sig.signal(wifi_connected);
+            if core::mem::take(&mut external_setup) {
+                external::report(match (wifi_connected, status) {
+                    (true, _) => Ok(wm_signals.ip()),
+                    (false, SetupStatus::Invalid) => Err(external::ProvisionError::Invalid),
+                    (false, _) => Err(external::ProvisionError::Failed),
+                });
+            }
 
             if wifi_connected {
                 if let Some(nvs) = nvs {
@@ -363,6 +386,9 @@ async fn wifi_connection_worker(
 
         if last_scan.elapsed() >= settings.wifi_scan_interval {
             let scan_res = controller.scan_async(&Default::default()).await;
+            if let Ok(aps) = &scan_res {
+                external::set_scan(external::entries(aps));
+            }
             let mut wifis = wm_signals.wifi_scan_res.lock().await;
             wifis.clear();
             if let Ok(aps) = scan_res {
@@ -432,25 +458,74 @@ async fn connection(
                 log::info!("Wifi connected!");
                 set_connected(true);
 
-                // one subscription for the whole connection, so no disconnect event slips by
-                // between RSSI samples
-                let mut disconnected = pin!(ctrl.wait_for_disconnect_async());
+                external::set_connected(true);
+                // what ended the wait below
+                enum Event {
+                    /// disconnected (as before: also when waiting for it failed)
+                    Disconnected(
+                        core::result::Result<
+                            esp_radio::wifi::sta::DisconnectedInfo,
+                            esp_radio::wifi::WifiError,
+                        >,
+                    ),
+                    Stop,
+                    Scan,
+                }
+                let stop = loop {
+                    let event = {
+                        // one subscription per wait, so no disconnect event slips by between
+                        // RSSI samples (only during a scan, checked after it)
+                        let mut disconnected = pin!(ctrl.wait_for_disconnect_async());
 
-                // wait for disconnect or stop, sampling RSSI meanwhile; restart requests while
-                // running are ignored
-                loop {
-                    sample_rssi(ctrl);
-                    let tick = Timer::after(RSSI_SAMPLE_INTERVAL);
-                    match select3(&mut disconnected, stop_signal.wait(), tick).await {
-                        Either3::First(info) => {
+                        // wait for disconnect, stop or a scan request, sampling RSSI meanwhile;
+                        // restart requests while running are ignored
+                        loop {
+                            sample_rssi(ctrl);
+                            let tick = Timer::after(RSSI_SAMPLE_INTERVAL);
+                            match select4(
+                                &mut disconnected,
+                                stop_signal.wait(),
+                                tick,
+                                external::scan_requested(),
+                            )
+                            .await
+                            {
+                                Either4::First(info) => break Event::Disconnected(info),
+                                Either4::Second(true) => break Event::Stop,
+                                Either4::Second(false) | Either4::Third(()) => {}
+                                Either4::Fourth(()) => break Event::Scan,
+                            }
+                        }
+                    };
+                    match event {
+                        Event::Disconnected(info) => {
                             log::info!("Wifi disconnected: {info:?}");
+                            external::set_connected(false);
                             set_connected(false);
                             break wait_or_stop(reconnect_delay, stop_signal).await;
                         }
-                        Either3::Second(true) => break true,
-                        Either3::Second(false) | Either3::Third(()) => {}
+                        Event::Stop => {
+                            external::set_connected(false);
+                            break true;
+                        }
+                        Event::Scan => {
+                            // a scan on the connected station: the radio leaves the channel
+                            // briefly
+                            match ctrl.scan_async(&Default::default()).await {
+                                Ok(aps) => external::set_scan(external::entries(&aps)),
+                                Err(e) => log::warn!("Wifi scan failed: {e:?}"),
+                            }
+                            external::scan_done();
+                            if !ctrl.is_connected() {
+                                log::info!("Wifi disconnected during a scan");
+                                external::set_connected(false);
+                                set_connected(false);
+                                break wait_or_stop(reconnect_delay, stop_signal).await;
+                            }
+                        }
                     }
-                }
+                };
+                stop
             }
             Either::First(Err(e)) => {
                 log::info!("Failed to connect to wifi: {e:?}");

@@ -3,6 +3,16 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased
+
+### Added
+- `provision`, `provisioning`, `scan_results`: provisioning from the app (e.g. Improv Wi-Fi over a
+  serial port). While provisioning, `provision(ssid, psk)` tries a network exactly as a setup from
+  the AP panel or BLE (saved on success, no restart) and returns the address; `scan_results` gives
+  the networks of the last provisioning scan, with a `secured` flag. `scan()`: the networks in
+  reach, also while connected (the connection task scans on request; a result is reused for 10 s,
+  since each scan takes the station off its channel).
+
 ## 0.6.7
 
 ### Added

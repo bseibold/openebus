@@ -35,6 +35,7 @@ pub mod driver;
 pub mod http;
 pub mod httpclient;
 pub mod image;
+pub mod improv;
 pub mod leds;
 pub mod mqtt;
 pub mod ota;

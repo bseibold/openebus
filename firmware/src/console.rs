@@ -2,6 +2,9 @@
 //! WiFi setup, web password, status, restart. Works from boot on, also while
 //! the setup access point is open. Line editing and commands:
 //! `openebus_device::console`.
+//!
+//! The same port speaks Improv Wi-Fi (`openebus_device::improv`): the web
+//! flasher sets up the WiFi through it right after an install.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -11,6 +14,7 @@ use esp_hal::Async;
 use esp_hal::usb::usb_serial_jtag::UsbSerialJtagRx;
 use esp_println::print;
 use openebus_device::console::{Command, HELP, Input, LineEditor, parse};
+use openebus_device::improv::{self, Demux, Push, Rpc, State};
 
 use crate::{auth, board, bus, config, wifi};
 
@@ -22,20 +26,122 @@ pub static IP: AtomicU32 = AtomicU32::new(0);
 #[embassy_executor::task]
 pub async fn run(mut rx: UsbSerialJtagRx<'static, Async>) {
     let mut editor = LineEditor::new();
+    let mut demux = Demux::new();
     let mut buf = [0u8; 32];
     loop {
         // the USB serial port cannot fail to read
         let Ok(n) = rx.read(&mut buf).await;
         for &byte in &buf[..n] {
-            match editor.push(byte) {
-                Input::None => {}
-                Input::Echo(text) => print!("{text}"),
-                Input::Line(line) => {
-                    print!("\r\n");
-                    execute(parse(&line)).await;
-                    print!("{PROMPT}");
+            let bytes = match demux.push(byte) {
+                Push::Held => continue,
+                Push::Rpc(rpc) => {
+                    improv_rpc(rpc).await;
+                    continue;
+                }
+                Push::Console(bytes) => bytes,
+            };
+            for byte in bytes {
+                match editor.push(byte) {
+                    Input::None => {}
+                    Input::Echo(text) => print!("{text}"),
+                    Input::Line(line) => {
+                        print!("\r\n");
+                        execute(parse(&line)).await;
+                        print!("{PROMPT}");
+                    }
                 }
             }
+        }
+    }
+}
+
+/// Writes an Improv packet in one piece (log lines cannot get between).
+fn send(packet: &[u8]) {
+    esp_println::Printer::write_bytes(packet);
+}
+
+/// The adapter's address once on the network.
+fn url() -> Option<alloc::string::String> {
+    let ip = IP.load(Ordering::Relaxed);
+    (ip != 0 && crate::leds::WIFI_CONNECTED.load(core::sync::atomic::Ordering::Relaxed))
+        .then(|| alloc::format!("http://{}/", core::net::Ipv4Addr::from(ip)))
+}
+
+/// Answers an Improv command.
+async fn improv_rpc(rpc: Rpc) {
+    match rpc {
+        Rpc::CurrentState => match url() {
+            Some(url) => {
+                send(&improv::current_state(State::Provisioned));
+                send(&improv::rpc_result(improv::CMD_CURRENT_STATE, &[&url]));
+            }
+            None => send(&improv::current_state(State::Ready)),
+        },
+        Rpc::Info => send(&improv::rpc_result(
+            improv::CMD_INFO,
+            &[
+                "openebus",
+                crate::VERSION,
+                improv::chip_family(crate::image::CHIP_ID),
+                board::NAME,
+            ],
+        )),
+        Rpc::WifiNetworks => {
+            // setup mode: its last scan; connected: a scan now (reused for
+            // 10 s); otherwise none, and the browser asks for the name
+            for net in esp_hal_wifimanager::scan().await {
+                let rssi = alloc::format!("{}", net.rssi);
+                let secured = if net.secured { "YES" } else { "NO" };
+                send(&improv::rpc_result(
+                    improv::CMD_WIFI_NETWORKS,
+                    &[&net.ssid, &rssi, secured],
+                ));
+            }
+            send(&improv::rpc_result(improv::CMD_WIFI_NETWORKS, &[]));
+        }
+        Rpc::WifiSettings { ssid, password } => improv_wifi(&ssid, &password).await,
+        Rpc::Other(_) => send(&improv::error_state(improv::Error::UnknownCommand)),
+        Rpc::Invalid => send(&improv::error_state(improv::Error::InvalidRpc)),
+    }
+}
+
+/// Joins the network the web flasher sent.
+async fn improv_wifi(ssid: &str, password: &str) {
+    if openebus_device::console::validate_wifi(ssid, password).is_err() {
+        send(&improv::error_state(improv::Error::InvalidRpc));
+        return;
+    }
+    send(&improv::error_state(improv::Error::None));
+    send(&improv::current_state(State::Provisioning));
+    if !esp_hal_wifimanager::provisioning() {
+        // a network is saved and in use: save the new one and restart (the
+        // browser loses the port then, the adapter joins the new network)
+        match wifi::save(ssid, password).await {
+            Ok(()) => {
+                log::info!("Improv: new WiFi network saved, restarting to join it");
+                wifi::restart_after(300).await;
+            }
+            Err(_) => send(&improv::error_state(improv::Error::Unknown)),
+        }
+        return;
+    }
+    log::info!("Improv: joining {ssid:?}");
+    match esp_hal_wifimanager::provision(ssid, password).await {
+        Ok(ip) => {
+            if let Some(ip) = ip {
+                // main stores it too, a moment later
+                IP.store(u32::from(ip), Ordering::Relaxed);
+            }
+            let url = ip
+                .map(|ip| alloc::format!("http://{ip}/"))
+                .unwrap_or_default();
+            send(&improv::current_state(State::Provisioned));
+            send(&improv::rpc_result(improv::CMD_WIFI_SETTINGS, &[&url]));
+        }
+        Err(e) => {
+            log::warn!("Improv: could not join {ssid:?}: {e:?}");
+            send(&improv::error_state(improv::Error::UnableToConnect));
+            send(&improv::current_state(State::Ready));
         }
     }
 }
