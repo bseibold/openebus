@@ -182,7 +182,8 @@
           <details open={!cat.category?.collapsed}>
             <summary>{cat.category?.title ?? t("values.other")} <span class="muted">({cat.values.length})</span></summary>
             <div class="table-wrap">
-              <table>
+              <table class="values">
+                <colgroup><col /><col class="value" /><col class="seen" /></colgroup>
                 <thead>
                   <tr><th>{t("values.name")}</th><th>{t("values.value")}</th><th>{t("values.seen")}</th></tr>
                 </thead>
@@ -204,3 +205,20 @@
     <p class="muted">{t("values.count", { n: response.count })}</p>
   {/if}
 </div>
+
+<style>
+  /* one table per category: fixed column widths, so the columns of all
+     categories line up */
+  table.values {
+    table-layout: fixed;
+  }
+  col.value {
+    width: 35%;
+  }
+  col.seen {
+    width: 4.5rem;
+  }
+  table.values td {
+    overflow-wrap: anywhere;
+  }
+</style>
