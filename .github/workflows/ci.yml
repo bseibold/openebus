@@ -1,5 +1,8 @@
 # Checks of every push and pull request: host crates, web interface and the
-# firmware of every board. See docs/releases.md.
+# firmware of every board (dev images, unsigned). On a push to main that
+# passes everything, the dev images are signed with the dev key (job
+# dev-images, GitHub environment "dev"); the update server workflow
+# (pages.yml) then publishes them as the channel dev. See docs/releases.md.
 name: CI
 
 on:
@@ -22,7 +25,7 @@ jobs:
     name: Host crates
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # the same Rust as the firmware (firmware/rust-toolchain.toml), so the
       # host crates are checked with the lints of the version in use
       - name: Rust toolchain
@@ -45,8 +48,8 @@ jobs:
       run:
         working-directory: firmware-ui
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22.22.1
           cache: npm
@@ -68,10 +71,10 @@ jobs:
           - { board: ebus-c5, target: riscv32imac-unknown-none-elf, chip: esp32c5 }
           - { board: devkit-c3, target: riscv32imc-unknown-none-elf, chip: esp32c3 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # tags, for the version (git describe)
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22.22.1
           cache: npm
@@ -88,6 +91,19 @@ jobs:
             firmware -> target
             . -> target
           key: ${{ matrix.board }}
+      # dev images trust the dev keys and the release keys (a dev adapter
+      # takes release images too, an adapter on release or beta never trusts
+      # a dev key); without the repository variables: every key in
+      # firmware/keys
+      - name: Channel and keys
+        env:
+          DEV: ${{ vars.OPENEBUS_DEV_KEYS }}
+          RELEASE: ${{ vars.OPENEBUS_RELEASE_KEYS }}
+        run: |
+          echo "OPENEBUS_CHANNEL=dev" >> "$GITHUB_ENV"
+          if [[ -n $DEV && -n $RELEASE ]]; then
+            echo "OPENEBUS_TRUSTED_KEYS=$DEV,$RELEASE" >> "$GITHUB_ENV"
+          fi
       - name: espflash
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
@@ -102,32 +118,96 @@ jobs:
         run: >
           cargo build --release --locked --no-default-features
           --features board-${{ matrix.board }},tls --target ${{ matrix.target }}
-      - name: Image, signed with the test key
+      # as tools/repro/build-inside.sh: the image and, for the web flasher,
+      # bootloader and partition table (0x0..0x9000)
+      - name: Image (unsigned) and boot file
         run: |
           mkdir -p out
-          espflash save-image --chip ${{ matrix.chip }} \
-            firmware/target/${{ matrix.target }}/release/openebus-firmware out/app.bin
-          cargo run -q -p openebus-cli -- image sign --key firmware/keys/test.pem out/app.bin \
-            -o out/openebus-${{ matrix.board }}-dev-test-signed.bin
-          rm out/app.bin
+          elf=firmware/target/${{ matrix.target }}/release/openebus-firmware
+          espflash save-image --chip ${{ matrix.chip }} "$elf" out/app.bin
+          version=$(cargo run -q -p openebus-cli -- image show out/app.bin | sed -n 's/^version: *//p')
+          [[ -n $version ]] || { echo "no version in the image" >&2; exit 1; }
+          mv out/app.bin "out/openebus-${{ matrix.board }}-$version-dev.bin"
+          espflash save-image --chip ${{ matrix.chip }} --merge --skip-padding \
+            --partition-table firmware/partitions.csv "$elf" out/merged.bin
+          head -c $((0x9000)) out/merged.bin > "out/boot-${{ matrix.board }}-$version.bin"
+          rm out/merged.bin
+          ls -l out
       - name: Size check (app slot of firmware/partitions.csv)
         run: |
           slot=$(( $(awk -F, '$1 ~ /^ota_0/ {gsub(/ /, "", $5); print $5}' firmware/partitions.csv) ))
-          size=$(stat -c %s out/openebus-${{ matrix.board }}-dev-test-signed.bin)
+          size=$(stat -c %s out/openebus-*.bin)
           echo "image $size bytes of $slot ($(( size * 100 / slot ))%)"
           # keep 5% for growth before a release breaks
           test $(( size * 100 )) -le $(( slot * 95 ))
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: firmware-${{ matrix.board }}
           path: out/*.bin
+
+  dev-images:
+    name: Sign dev images
+    needs: [host, web-ui, firmware]
+    # only what is on main, never a pull request; the key is a secret of the
+    # environment "dev" (deployments limited to main)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.OPENEBUS_DEV_KEYS != ''
+    runs-on: ubuntu-24.04
+    environment: dev
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain
+        run: |
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+      - uses: Swatinem/rust-cache@v2
+      - name: openebus CLI
+        run: cargo build --release --locked -p openebus-cli
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: firmware-*
+          path: unsigned
+          merge-multiple: true
+      - name: Sign with the dev key
+        env:
+          KEY: ${{ secrets.OPENEBUS_DEV_KEY }}
+          DEV: ${{ vars.OPENEBUS_DEV_KEYS }}
+        run: |
+          [[ -n $KEY ]] || { echo "the environment dev has no secret OPENEBUS_DEV_KEY" >&2; exit 1; }
+          trust=()
+          IFS=, read -ra names <<<"$DEV"
+          for name in "${names[@]}"; do
+            [[ $name != test ]] || { echo "OPENEBUS_DEV_KEYS must not name the test key" >&2; exit 1; }
+            trust+=(--trust "firmware/keys/$name.pub.pem")
+          done
+          key=$RUNNER_TEMP/dev.pem
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$KEY" > "$key")
+          mkdir -p signed
+          shopt -s nullglob
+          for image in unsigned/openebus-*-dev.bin; do
+            channel=$(target/release/openebus image show "$image" | sed -n 's/^channel: *//p')
+            [[ $channel == dev ]] || { echo "$image: channel $channel, not dev" >&2; exit 1; }
+            out=signed/$(basename "$image")
+            target/release/openebus image sign --key "$key" "$image" -o "$out"
+            # signed by a dev key, or the job fails
+            target/release/openebus image verify "${trust[@]}" "$out" >/dev/null
+            echo "signed $(basename "$out")"
+          done
+          cp unsigned/boot-*.bin signed/
+          (cd signed && sha256sum -- *.bin | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dev-images
+          path: signed/
+          retention-days: 90
 
   reproducible:
     name: Reproducible build (v5)
     runs-on: ubuntu-24.04
     if: github.event_name == 'push'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Build in the container
@@ -135,7 +215,7 @@ jobs:
           ENGINE: docker
           OUT: out
         run: tools/repro-build.sh HEAD ebus-v5
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: repro-ebus-v5
           path: out/

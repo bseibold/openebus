@@ -6,8 +6,8 @@ usage: tools/pages/build_flasher.py <site> <boot-dir> <esp-web-tools-dir> <repos
   <site>               the site: <site>/updates/<board>/<channel>/manifest.json
                        and the signed image next to it must exist already
                        (`openebus image publish --server-dir <site>/updates`)
-  <boot-dir>           boot-<board>-<version>.bin of those releases
-                       (tools/repro/build-inside.sh)
+  <boot-dir>           boot-<board>-<version>.bin of those images
+                       (tools/repro/build-inside.sh, CI's dev builds)
   <esp-web-tools-dir>  dist/web of the esp-web-tools npm package
   <repository>         owner/name on GitHub, for the links to the source
 
@@ -39,7 +39,7 @@ BOARDS = {
     # development boards: shown only if a build of them is published
     "devkit-c3": ("ESP32-C3 development board (no eBUS hardware)", "ESP32-C3", True),
 }
-CHANNELS = ("release", "beta")
+CHANNELS = ("release", "beta", "dev")
 
 
 def main() -> None:
@@ -95,7 +95,7 @@ def main() -> None:
             entries.append((board, channel, version, m["commit"], file))
             print(f"flasher: {board} {channel} {version}")
     if not entries:
-        sys.exit("no published images: nothing to flash")
+        print("flasher: no published images (the page says so)")
     (site / "index.html").write_text(page(entries, repository))
 
 
@@ -134,6 +134,12 @@ def page(entries, repository: str) -> str:
             f'<tr><th scope="row">{html.escape(name)}<div class="badges">{badges}</div></th>'
             + "".join(cells)
             + "</tr>"
+        )
+    if not rows:
+        rows.append(
+            f'<tr><td colspan="{1 + len(CHANNELS)}" class="muted">'
+            + t("No firmware is published yet.", "Noch keine Firmware veröffentlicht.")
+            + "</td></tr>"
         )
     repo = html.escape(repository)
     return TEMPLATE.replace("{{rows}}", "\n".join(rows)).replace("{{repo}}", repo)
@@ -241,7 +247,7 @@ TEMPLATE = """<!doctype html>
   <section class="card">
     <h2>{{install_title}}</h2>
     <table>
-      <thead><tr><th>{{board}}</th><th>release</th><th>beta</th></tr></thead>
+      <thead><tr><th>{{board}}</th><th>release</th><th>beta</th><th>dev</th></tr></thead>
       <tbody>
 {{rows}}
       </tbody>
@@ -321,8 +327,8 @@ TEXTS = {
     ),
     "channels_title": t("Channels", "Kanäle"),
     "channels": t(
-        "<b>release</b> is the stable firmware, <b>beta</b> gets pre-releases and every stable release. The images are signed with the project's release keys. Adapters with automatic updates switched on fetch updates of their channel from this site.",
-        "<b>release</b> ist die stabile Firmware, <b>beta</b> bekommt Vorabversionen und jede stabile Version. Die Images sind mit den Release-Schlüsseln des Projekts signiert. Adapter mit eingeschalteten automatischen Updates holen die Updates ihres Kanals von dieser Seite.",
+        "<b>release</b> is the stable firmware, <b>beta</b> gets pre-releases and every stable release; both are signed offline with the project's release keys. <b>dev</b> is built from every change that passes the automatic tests, signed automatically with the development key: untested, for trying out new things. A dev adapter accepts release images too, an adapter on release or beta does not accept dev images. Adapters with automatic updates switched on fetch updates of their channel from this site.",
+        "<b>release</b> ist die stabile Firmware, <b>beta</b> bekommt Vorabversionen und jede stabile Version; beide sind offline mit den Release-Schlüsseln des Projekts signiert. <b>dev</b> wird aus jeder Änderung gebaut, die die automatischen Tests besteht, und automatisch mit dem Entwicklungsschlüssel signiert: ungetestet, zum Ausprobieren von Neuem. Ein Dev-Adapter nimmt auch Release-Images an, ein Adapter auf release oder beta keine Dev-Images. Adapter mit eingeschalteten automatischen Updates holen die Updates ihres Kanals von dieser Seite.",
     ),
     "footer": t(
         "openebus is free software under the GNU GPL version 3. The installer is <a href=\"https://github.com/esphome/esp-web-tools\">ESP Web Tools</a> (Apache License 2.0).",

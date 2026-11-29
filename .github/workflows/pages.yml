@@ -1,23 +1,33 @@
 # The project's GitHub Pages site: the update server
 # (https://<owner>.github.io/openebus/updates/<board>/<channel>/manifest.json
 # and the image, as the adapters fetch them, docs/updates.md) and the web
-# flasher (index.html, tools/pages/build_flasher.py). Runs when a release is published (after its unsigned
-# images were replaced by the signed ones, docs/releases.md) and by hand.
+# flasher (index.html, tools/pages/build_flasher.py). Rebuilt as a whole when
+# a release is published (after its unsigned images were replaced by the
+# signed ones, docs/releases.md), when CI passed on main (new dev images) and
+# by hand.
 #
 # Channel release: the newest stable release. Channel beta: the newest
 # release of all, stable or pre-release (a stable release has beta images
-# too). Only images signed by a release key (vars.OPENEBUS_RELEASE_KEYS) are
-# published; anything else stops the workflow, so an unsigned or test-key
-# image never reaches an adapter.
+# too). Channel dev: the dev images of the newest main run of CI that has them
+# (signed there with the dev key; kept 90 days). Release and beta images must
+# be signed by a release key (vars.OPENEBUS_RELEASE_KEYS), dev images by a dev
+# key (vars.OPENEBUS_DEV_KEYS), and every image must be of the channel it is
+# published for; anything else stops the workflow, so an unsigned, test-key
+# or dev-key image never reaches an adapter on release or beta.
 name: Update server
 
 on:
   release:
     types: [published]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read        # the dev images of CI runs
   pages: write
   id-token: write
 
@@ -27,12 +37,16 @@ concurrency:
 
 jobs:
   publish:
+    # after CI: only a passed run of a push to main
+    if: >
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}updates/
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Rust toolchain
         run: |
           version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
@@ -41,54 +55,94 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: openebus CLI
         run: cargo build --release --locked -p openebus-cli
-      - name: Release keys
+      - name: Keys
         id: keys
         env:
-          KEYS: ${{ vars.OPENEBUS_RELEASE_KEYS }}
+          RELEASE: ${{ vars.OPENEBUS_RELEASE_KEYS }}
+          DEV: ${{ vars.OPENEBUS_DEV_KEYS }}
         run: |
-          if [[ -z "$KEYS" || ",$KEYS," == *",test,"* ]]; then
-            echo "OPENEBUS_RELEASE_KEYS must name the release keys (not test)" >&2
-            exit 1
-          fi
-          trust=""
-          IFS=, read -ra names <<<"$KEYS"
-          for name in "${names[@]}"; do
-            [[ -f firmware/keys/$name.pub.pem ]] || { echo "missing firmware/keys/$name.pub.pem" >&2; exit 1; }
-            trust="$trust --trust firmware/keys/$name.pub.pem"
-          done
-          echo "trust=$trust" >> "$GITHUB_OUTPUT"
+          # "--trust <file>..." for a list of key names; the test key never,
+          # and no key in both lists
+          trust() {
+            local out="" name
+            IFS=, read -ra names <<<"$1"
+            for name in "${names[@]}"; do
+              [[ $name != test ]] || { echo "the test key is never trusted here" >&2; exit 1; }
+              [[ ",$2," != *",$name,"* ]] || { echo "key $name is both a release and a dev key" >&2; exit 1; }
+              [[ -f firmware/keys/$name.pub.pem ]] || { echo "missing firmware/keys/$name.pub.pem" >&2; exit 1; }
+              out="$out --trust firmware/keys/$name.pub.pem"
+            done
+            echo "$out"
+          }
+          release=$(trust "$RELEASE" "$DEV")
+          dev=$(trust "$DEV" "$RELEASE")
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
       - name: Images of the newest releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p release boot
           # published releases (no drafts), newest first
           gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             --jq '[.[] | select(.draft | not)] | sort_by(.published_at) | reverse' > releases.json
           stable=$(jq -r '[.[] | select(.prerelease | not)][0].tag_name // empty' releases.json)
           newest=$(jq -r '.[0].tag_name // empty' releases.json)
           echo "release channel: ${stable:-none}, beta channel: ${newest:-none}"
-          mkdir -p images boot
           if [[ -n $stable ]]; then
-            gh release download "$stable" -p 'openebus-*-release.bin' -D images
+            gh release download "$stable" -p 'openebus-*-release.bin' -D release
             gh release download "$stable" -p 'boot-*.bin' -D boot --clobber
           fi
           if [[ -n $newest ]]; then
-            gh release download "$newest" -p 'openebus-*-beta.bin' -D images
+            gh release download "$newest" -p 'openebus-*-beta.bin' -D release --clobber
             gh release download "$newest" -p 'boot-*.bin' -D boot --clobber
           fi
-          ls -l images boot
-      - name: Check the signatures and lay out the server
+      - name: Dev images of the newest CI run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          mkdir -p dev
+          # the run that started this workflow first, then the newest passed
+          # pushes to main (artifacts expire after 90 days)
+          runs=$( { [[ -n $RUN ]] && echo "$RUN"; gh run list --workflow ci.yml --branch main \
+            --event push --status success --limit 20 --json databaseId --jq '.[].databaseId'; } )
+          for run in $runs; do
+            if gh run download "$run" -n dev-images -D dev 2>/dev/null; then
+              echo "dev images of CI run $run"
+              break
+            fi
+          done
+          ls -l release dev boot
+      - name: Check the signatures and channels, lay out the server
+        env:
+          RELEASE_TRUST: ${{ steps.keys.outputs.release }}
+          DEV_TRUST: ${{ steps.keys.outputs.dev }}
         run: |
           shopt -s nullglob
-          images=(images/*.bin)
-          [[ ${#images[@]} -gt 0 ]] || { echo "no images to publish" >&2; exit 1; }
-          for image in "${images[@]}"; do
-            # a valid signature by a release key, or the workflow stops
-            target/release/openebus image verify ${{ steps.keys.outputs.trust }} "$image"
-            target/release/openebus image publish --server-dir site/updates "$image"
-          done
+          openebus=target/release/openebus
+          # publish <trust> <allowed channels> <images>...
+          publish() {
+            local trust=$1 allowed=$2 image channel
+            shift 2
+            [[ -n $trust ]] || { [[ $# -eq 0 ]] && return; echo "images, but no keys to check them" >&2; exit 1; }
+            for image in "$@"; do
+              # signed by one of these keys, or the workflow stops
+              $openebus image verify $trust "$image"
+              channel=$($openebus image show "$image" | sed -n 's/^channel: *//p')
+              if [[ " $allowed " != *" $channel "* || $image != *-"$channel".bin ]]; then
+                echo "$image: channel $channel does not belong here" >&2
+                exit 1
+              fi
+              $openebus image publish --server-dir site/updates "$image"
+            done
+          }
+          publish "$RELEASE_TRUST" "release beta" release/*.bin
+          publish "$DEV_TRUST" "dev" dev/openebus-*.bin
+          cp dev/boot-*.bin boot/ 2>/dev/null || true
+          mkdir -p site
           find site -type f | sort
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22.22.1
       - name: Web flasher
@@ -98,9 +152,9 @@ jobs:
           tar xzf esp-web-tools-10.5.2.tgz
           cp package/LICENSE package/dist/web/LICENSE
           python3 tools/pages/build_flasher.py site boot package/dist/web "$GITHUB_REPOSITORY"
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

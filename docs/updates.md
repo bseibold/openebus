@@ -31,10 +31,11 @@ says why. `server` and `channel` are stored as typed; an empty value means
 "the build's default" (so a later firmware with another default is followed).
 `interval_h` counts real hours; a test build can shorten the hour with
 `OPENEBUS_UPDATE_HOUR_SECS` (see below). The project's update server is
-GitHub Pages, filled by the release process ([releases.md](releases.md)):
-channels `release` and `beta`. A development build follows its own channel
-`dev` by default, which that server does not offer (a check reports "not
-found").
+GitHub Pages, filled by the release process and CI ([releases.md](releases.md)):
+channels `release` and `beta` (signed offline with the release keys) and
+`dev` (every change on `main` that passes CI, signed by CI with the dev key).
+A development build follows `dev` by default; one built locally trusts the
+dev key only if `firmware/keys/` has it (the default trusts every key there).
 
 A manual check (`POST /api/updates/check`) works with `auto` off too; it only
 reports what is available and answers with the `updates` object. `POST
@@ -97,7 +98,7 @@ release is: build, sign with the release key, publish, copy the directory to
 the server. It refuses an image without a valid signature block, writes the
 image first and the manifest last (both atomically), and names the file
 `openebus-<board>-<version>.bin`: a newer build of the same version replaces
-the file and the manifest (dev builds all have the version of `Cargo.toml`).
+the file and the manifest (a rebuild of the same commit).
 `size` and `crc32` (zlib) are of the whole signed file. Files are made world
 readable. Unknown manifest fields are ignored, `secure_version` is optional
 (0).

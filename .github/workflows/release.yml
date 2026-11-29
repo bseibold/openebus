@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Tag and version
@@ -44,16 +44,21 @@ jobs:
       - name: Release keys
         env:
           KEYS: ${{ vars.OPENEBUS_RELEASE_KEYS }}
+          DEV: ${{ vars.OPENEBUS_DEV_KEYS }}
         run: |
           # names of public keys in firmware/keys/, e.g. "release-1,release-2"
           if [[ -z "$KEYS" ]]; then
             echo "set the repository variable OPENEBUS_RELEASE_KEYS" >&2
             exit 1
           fi
-          if [[ ",$KEYS," == *",test,"* ]]; then
-            echo "a release build must not trust the test key" >&2
-            exit 1
-          fi
+          IFS=, read -ra names <<<"$KEYS"
+          for name in "${names[@]}"; do
+            # neither the test key nor a dev key (that one is a GitHub secret)
+            if [[ $name == test || ",$DEV," == *",$name,"* ]]; then
+              echo "a release build must not trust the key $name" >&2
+              exit 1
+            fi
+          done
       - name: Reproducible build (all boards)
         env:
           ENGINE: docker
@@ -61,7 +66,7 @@ jobs:
           OPENEBUS_CHANNEL: ${{ steps.version.outputs.channels }}
           OPENEBUS_TRUSTED_KEYS: ${{ vars.OPENEBUS_RELEASE_KEYS }}
         run: tools/repro-build.sh "$GITHUB_SHA"
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: out/*.bin
       - name: Draft release

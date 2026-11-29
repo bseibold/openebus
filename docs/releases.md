@@ -1,7 +1,8 @@
 # CI, reproducible builds and releases
 
 How the code is checked on GitHub, how a firmware release is built and how
-it gets signed, without a release key ever being online.
+it gets signed, without a release key ever being online; and how every
+change on `main` becomes a dev image, signed by CI with a key of its own.
 
 ```mermaid
 flowchart LR
@@ -21,21 +22,36 @@ channels `release` and `beta`, so adapters on beta get stable releases too
 GitHub release is marked as a pre-release. Images are named
 `openebus-<board>-<version>-<channel>.bin`.
 
+**Channel dev.** Every push to `main` that passes CI becomes a dev image of
+every board (including `devkit-c3`), signed by CI with the **dev key**
+([below](#dev-key)). Dev builds trust the dev key and the release keys, so an
+adapter on dev also takes release images (switching back works); release and
+beta builds never trust the dev key, so a dev image (or a leaked dev key)
+never reaches an adapter on release or beta. The images are not
+reproducible builds (CI's normal build), and their version is the commit's
+`git describe` (`0.2.0-5-g34cad8f3`).
+
 **The update server** is GitHub Pages:
 `https://bseibold.github.io/openebus/updates/<board>/<channel>/manifest.json`
 and the image next to it, the default server compiled into the firmware
 (`OPENEBUS_UPDATE_SERVER`, see [updates.md](updates.md)). The workflow
-`.github/workflows/pages.yml` rebuilds it whenever a release is published
-(and by hand): `release` gets the newest stable release, `beta` the newest
-release of all. It checks every image against the release keys
-(`OPENEBUS_RELEASE_KEYS`) and stops at the first that is not signed by one,
-so nothing unsigned or test-signed reaches an adapter. Automatic updates are
+`.github/workflows/pages.yml` rebuilds it whenever a release is published,
+after CI passed on `main`, and by hand: `release` gets the newest stable
+release, `beta` the newest release of all, `dev` the dev images of the
+newest passed CI run on `main` (artifacts, kept 90 days: without a push for
+that long the dev channel disappears at the next rebuild). It checks
+release and beta images against the release keys (`OPENEBUS_RELEASE_KEYS`),
+dev images against the dev keys (`OPENEBUS_DEV_KEYS`), and that every image
+is of the channel it is published for; it stops at the first that fails, so
+nothing unsigned, test-signed or dev-signed reaches an adapter on release or
+beta. Without any image it still deploys the flasher page ("no firmware
+published yet"). Automatic updates are
 off on the adapters by default; the server is only the preset.
 
 **The web flasher** is the start page of the same site
 (`https://bseibold.github.io/openebus/`, made by
 `tools/pages/build_flasher.py`): one install button per board and channel,
-using [ESP Web Tools](https://github.com/esphome/esp-web-tools) (pinned
+(release, beta, dev) using [ESP Web Tools](https://github.com/esphome/esp-web-tools) (pinned
 version, served from the site itself, no CDN). A USB install writes what
 `tools/flash.sh` writes: bootloader and partition table at `0x0` (the
 release's `boot-<board>-<version>.bin`, built with the images, unsigned like
@@ -49,7 +65,7 @@ download mode across the installer's reset (the strapping pins are read
 only on power-on and RTC watchdog resets; esptool-js has no watchdog reset
 for the C3), so the page says to replug it.
 The development board `devkit-c3` appears on the page only if a build of it
-is published (the release builds do not include it).
+is published: the dev builds include it, the release builds do not.
 
 ## CI (`.github/workflows/ci.yml`)
 
@@ -59,12 +75,15 @@ On every push to `main` and every pull request:
 |---|---|
 | Host crates | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` of the workspace |
 | Web interface | `npm run check`, `npm test`, `npm run build` |
-| Firmware (one per board) | clippy and release build for `ebus-v5`, `ebus-c6`, `ebus-c5`; image signed with the test key (artifact); fails above 95% of the app slot |
+| Firmware (one per board) | clippy and release build of `ebus-v5`, `ebus-c6`, `ebus-c5`, `devkit-c3` as dev builds (channel `dev`, trusting the dev and release keys); the unsigned image and the boot file (artifact); fails above 95% of the app slot |
+| Sign dev images | pushes to `main` only, after all other jobs passed, in the environment `dev`: signs the images with the dev key, checks them (artifact `dev-images`, 90 days); then the update server workflow publishes them |
 | Reproducible build | `tools/repro-build.sh` of the v5 (pushes only): keeps the container build working |
 
 The firmware jobs build like a developer does (no container), so they are
-quick with the cache; their images are dev images (test key) and not
-reproducible.
+quick with the cache; their images are not reproducible. Without the
+repository variables (`OPENEBUS_DEV_KEYS`, `OPENEBUS_RELEASE_KEYS`) they
+trust every key in `firmware/keys/` (the test key too) and nothing is
+signed.
 
 ## Reproducible builds (`tools/repro-build.sh`)
 
@@ -142,6 +161,25 @@ never the test key (the workflow refuses that).
   `firmware/keys/`, and set the GitHub repository variable
   `OPENEBUS_RELEASE_KEYS` to `release-1,release-2`.
 
+### Dev key
+
+The dev images are signed by CI, so the dev key's private half is a GitHub
+secret: whoever compromises the repository or a workflow on `main` can sign
+dev firmware. That reaches only adapters someone put on the dev channel
+(they trust it); release and beta builds never do, and the release and Pages
+workflows refuse a key list that names a dev key as a release key.
+
+- Make it on any machine (`openebus image keygen dev-1`), commit
+  `firmware/keys/dev-1.pub.pem`, set the repository variable
+  `OPENEBUS_DEV_KEYS` to `dev-1`.
+- Create the GitHub environment `dev` (Settings → Environments), deployment
+  branches: only `main`; add the environment secret `OPENEBUS_DEV_KEY` with
+  the content of `dev-1.pem`; then delete `dev-1.pem` (a new key is cheap:
+  only dev builds trust it).
+- A dev build trusts the dev key and both release keys. A build without
+  `OPENEBUS_TRUSTED_KEYS` (a local one) trusts every key in `firmware/keys/`:
+  the test key, the dev key and the release keys.
+
 Alternatives if offline signing becomes a burden: a cloud KMS (AWS or GCP
 support RSA-3072 PSS signatures; GitHub can authenticate by OIDC, so no
 secret is stored) or a hardware token. Both need a signing step that sends
@@ -163,7 +201,10 @@ Once, before the first release:
 - optionally, protect the GitHub environment `release` (created by the first
   run) with a required reviewer, so a tag alone does not start a build;
 - switch on GitHub Pages: Settings → Pages → Source "GitHub Actions" (the
-  update server).
+  update server); in Settings → Environments → `github-pages`, deployment
+  branches and tags: "Selected", the branch `main` (CI, manual runs) and the
+  tag pattern `v*` (a published release runs on its tag);
+- the dev key and the environment `dev` ([Dev key](#dev-key)).
 
 Then, for each release:
 
