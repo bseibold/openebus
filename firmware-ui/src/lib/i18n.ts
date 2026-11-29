@@ -125,6 +125,9 @@ const en = {
   "status.syn_missed": "SYN missed",
   "status.arbitration_delay": "Arbitration delay",
   "status.target": "target {min} … {max} µs",
+  "status.histogram": "Distribution of the arbitration delay",
+  "status.histogram_caption": "Arbitration delay in µs, {width} µs per bar, highest bar {max}; green: target window",
+  "status.histogram_outside": "{below} below, {above} above the shown range",
 
   "monitor.filter": "Filter",
   "monitor.address": "Address",
@@ -406,6 +409,9 @@ const de: Record<MessageKey, string> = {
   "status.syn_missed": "SYN verpasst",
   "status.arbitration_delay": "Arbitrierungsverzögerung",
   "status.target": "Ziel {min} … {max} µs",
+  "status.histogram": "Verteilung der Arbitrierungsverzögerung",
+  "status.histogram_caption": "Arbitrierungsverzögerung in µs, {width} µs pro Balken, höchster Balken {max}; grün: Zielfenster",
+  "status.histogram_outside": "{below} darunter, {above} darüber",
 
   "monitor.filter": "Filter",
   "monitor.address": "Adresse",

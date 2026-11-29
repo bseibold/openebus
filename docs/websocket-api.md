@@ -283,7 +283,10 @@ and (at debug level) bus telegrams.
   "bus": {"bytes": 4810233, "decoded": 182311, "unanswered": 20517, "rejected": 12,
           "failed": 3, "rx_errors": 0, "sent_ok": 412, "sent_failed": 0, "signal": true,
           "arbitrations": 415, "syn_missed": 0,
-          "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360]},
+          "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360],
+          "arbitration_histogram": {"start_us": 4290, "width_us": 2,
+            "counts": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 230, 160, 13, 0, 0, …],
+            "below": 0, "above": 0}},
   "password_set": true,
   "authorized": false,
   "session": {"via": "password", "pending": false, "expires_s": 1790},
@@ -297,6 +300,13 @@ and (at debug level) bus telegrams.
               "last_result": null, "last_error": null, "available": null, "busy": null}
 }
 ```
+
+In `bus`, `arbitration_delay_us` is the range of the measured arbitration
+delay (start edge of the own address echo after the `SYN` start edge, `null`
+before the first), `arbitration_target_us` the window it should lie in.
+`arbitration_histogram` is the distribution since boot: `counts[i]` delays in
+`start_us + i·width_us` … `start_us + (i+1)·width_us`, `below`/`above` those
+outside the bins.
 
 `updates` is the state of the automatic updates, see
 [updates.md](updates.md#status): `last_result` is `"up-to-date"`, `"available"`

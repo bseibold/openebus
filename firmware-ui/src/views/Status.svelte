@@ -1,5 +1,6 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
+  import DelayHistogram from "../components/DelayHistogram.svelte";
   import { api } from "../lib/api";
   import { device } from "../lib/device.svelte";
   import { bytes, uptime } from "../lib/format";
@@ -194,6 +195,7 @@
           >
         </dd>
       </dl>
+      <DelayHistogram histogram={s.bus.arbitration_histogram} target={s.bus.arbitration_target_us} />
     </Card>
   </div>
 {/if}

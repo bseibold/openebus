@@ -28,6 +28,52 @@ pub fn plan(syn_start: Option<u64>, now: u64, advance_us: u64) -> ArbitrationPla
     }
 }
 
+/// First bin of the delay histogram (µs after the `SYN` start edge).
+pub const HISTOGRAM_START_US: u32 = (T_ZMIN_US - 10) as u32;
+/// Width of one bin.
+pub const HISTOGRAM_WIDTH_US: u32 = 2;
+/// Bins: 4290 … 4370 µs, the window tZmin … tZmin + tVmax with 10 µs margin.
+pub const HISTOGRAM_BINS: usize = 40;
+
+/// How the measured delays are distributed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelayHistogram {
+    /// `counts[i]`: delays in `start + i·width … start + (i+1)·width`.
+    pub counts: [u32; HISTOGRAM_BINS],
+    /// Delays before the first bin.
+    pub below: u32,
+    /// Delays after the last bin.
+    pub above: u32,
+}
+
+impl DelayHistogram {
+    pub const fn new() -> Self {
+        Self {
+            counts: [0; HISTOGRAM_BINS],
+            below: 0,
+            above: 0,
+        }
+    }
+
+    fn add(&mut self, delay_us: u32) {
+        if delay_us < HISTOGRAM_START_US {
+            self.below = self.below.saturating_add(1);
+            return;
+        }
+        let bin = ((delay_us - HISTOGRAM_START_US) / HISTOGRAM_WIDTH_US) as usize;
+        match self.counts.get_mut(bin) {
+            Some(c) => *c = c.saturating_add(1),
+            None => self.above = self.above.saturating_add(1),
+        }
+    }
+}
+
+impl Default for DelayHistogram {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Arbitration statistics for the status page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArbitrationStats {
@@ -39,6 +85,8 @@ pub struct ArbitrationStats {
     /// the `SYN` start edge.
     delay_min_us: u32,
     delay_max_us: u32,
+    /// Distribution of the measured delays.
+    pub histogram: DelayHistogram,
 }
 
 impl Default for ArbitrationStats {
@@ -54,6 +102,7 @@ impl ArbitrationStats {
             missed: 0,
             delay_min_us: u32::MAX,
             delay_max_us: 0,
+            histogram: DelayHistogram::new(),
         }
     }
 
@@ -61,6 +110,7 @@ impl ArbitrationStats {
         let delay = echo_start.saturating_sub(syn_start).min(u32::MAX as u64) as u32;
         self.delay_min_us = self.delay_min_us.min(delay);
         self.delay_max_us = self.delay_max_us.max(delay);
+        self.histogram.add(delay);
     }
 
     /// `(min, max)` of the measured delays, if any.
@@ -108,5 +158,28 @@ mod tests {
         // echo before the SYN start (clock oddity) does not underflow
         stats.record_delay(5000, 4000);
         assert_eq!(stats.delay_range_us(), Some((0, 4400)));
+    }
+
+    #[test]
+    fn histogram() {
+        let mut stats = ArbitrationStats::new();
+        for (syn, echo) in [
+            (0, 4289),
+            (0, 4290),
+            (0, 4291),
+            (0, 4292),
+            (0, 4369),
+            (0, 4370),
+            (5000, 4000),
+        ] {
+            stats.record_delay(syn, echo);
+        }
+        let h = stats.histogram;
+        assert_eq!(h.below, 2); // 4289 and the underflow (0)
+        assert_eq!(h.counts[0], 2); // 4290, 4291
+        assert_eq!(h.counts[1], 1); // 4292
+        assert_eq!(h.counts[HISTOGRAM_BINS - 1], 1); // 4369
+        assert_eq!(h.above, 1); // 4370
+        assert_eq!(h.counts.iter().sum::<u32>() + h.below + h.above, 7);
     }
 }

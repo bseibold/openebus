@@ -151,6 +151,8 @@ export interface Status {
     syn_missed: number;
     arbitration_delay_us: [number, number] | null;
     arbitration_target_us: [number, number];
+    /** Bin i: delays in start_us + i·width_us … start_us + (i+1)·width_us. */
+    arbitration_histogram: { start_us: number; width_us: number; counts: number[]; below: number; above: number };
   };
   password_set: boolean;
   /** This request may change settings (an active session, or no password set). */

@@ -12,7 +12,9 @@ use crate::driver::DriverStats;
 use crate::rollback::{LastRollback, RollbackStatus, TrialStatus};
 use crate::secureboot::{SecureBootState, hex};
 use crate::selfcheck::SignatureStatus;
-use crate::timing::{ArbitrationStats, T_VMAX_US, T_ZMIN_US};
+use crate::timing::{
+    ArbitrationStats, DelayHistogram, HISTOGRAM_START_US, HISTOGRAM_WIDTH_US, T_VMAX_US, T_ZMIN_US,
+};
 use crate::updates::UpdatesStatus;
 
 /// Everything shown on the status page.
@@ -263,7 +265,7 @@ struct Json<'a> {
     wifi: JsonWifi<'a>,
     memory: JsonMemory,
     config: openebus_api::Config,
-    bus: JsonBus,
+    bus: JsonBus<'a>,
     password_set: bool,
     authorized: bool,
     /// The request's session, or `null`.
@@ -364,7 +366,7 @@ struct JsonWifi<'a> {
 }
 
 #[derive(serde::Serialize)]
-struct JsonBus {
+struct JsonBus<'a> {
     bytes: u32,
     decoded: u32,
     unanswered: u32,
@@ -380,6 +382,30 @@ struct JsonBus {
     /// Measured arbitration delay range in µs, `null` before the first.
     arbitration_delay_us: Option<(u32, u32)>,
     arbitration_target_us: (u64, u64),
+    arbitration_histogram: JsonHistogram<'a>,
+}
+
+/// Arbitration delay histogram: bin `i` counts delays in
+/// `start_us + i·width_us … start_us + (i+1)·width_us`.
+#[derive(serde::Serialize)]
+struct JsonHistogram<'a> {
+    start_us: u32,
+    width_us: u32,
+    counts: &'a [u32],
+    below: u32,
+    above: u32,
+}
+
+impl<'a> JsonHistogram<'a> {
+    fn new(h: &'a DelayHistogram) -> Self {
+        Self {
+            start_us: HISTOGRAM_START_US,
+            width_us: HISTOGRAM_WIDTH_US,
+            counts: &h.counts,
+            below: h.below,
+            above: h.above,
+        }
+    }
 }
 
 /// The status as JSON, for the web interface.
@@ -462,6 +488,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             syn_missed: info.arbitration.missed,
             arbitration_delay_us: info.arbitration.delay_range_us(),
             arbitration_target_us: (T_ZMIN_US, T_ZMIN_US + T_VMAX_US),
+            arbitration_histogram: JsonHistogram::new(&info.arbitration.histogram),
         },
         password_set: extra.password_set,
         authorized: extra.authorized,
