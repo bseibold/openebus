@@ -93,6 +93,7 @@ The full walk-through, including the daemon, is in
 | [Device definitions](docs/definitions.md) | how decoding works, writing and testing definitions |
 | [Architecture](docs/architecture.md) | components, data flow, firmware internals, design decisions |
 | [Development](docs/development.md) | building, testing, adding a board, open points |
+| [Releases](docs/releases.md) | CI, reproducible builds, release keys and signing |
 | [Definitions library](definitions/README.md) | covered devices, Wolf protocol details |
 | [Hardware](hardware/README.md) | schematic sketches for own adapter designs |
 

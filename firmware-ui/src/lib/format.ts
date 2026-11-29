@@ -10,6 +10,12 @@ export function uptime(secs: number, lang: Language): string {
   return d > 0 ? `${translate(lang, "age.d", { n: d })} ${hms}` : hms;
 }
 
+/** Seconds as `m:ss`. */
+export function minutesSeconds(secs: number): string {
+  const s = Math.max(0, Math.floor(secs));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
 /** Bytes as KB/MB with the language's number format. */
 export function bytes(n: number, lang: Language): string {
   const fmt = (v: number, unit: string) => `${v.toLocaleString(lang, { maximumFractionDigits: 1 })} ${unit}`;

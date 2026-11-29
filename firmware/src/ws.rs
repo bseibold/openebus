@@ -57,8 +57,19 @@ async fn send(socket: &mut TcpSocket<'_>, msg: &FromDevice) -> Result<(), ()> {
 }
 
 /// Completes the upgrade and serves the connection until it closes.
-/// `authorized`: the upgrade request had the right password (or none is set).
-pub async fn session(socket: &mut TcpSocket<'_>, key: &str, mut authorized: bool) {
+/// `authorized`: the upgrade request had the right password (HTTP Basic;
+/// for the whole connection); `session`: its active session cookie (rights
+/// while the session lasts).
+pub async fn session(
+    socket: &mut TcpSocket<'_>,
+    key: &str,
+    mut authorized: bool,
+    session: Option<openebus_device::session::Id>,
+) {
+    // checked for every message: a session ends, a password is set or removed
+    let allowed = |authorized: bool| {
+        authorized || !auth::password_set() || session.is_some_and(|id| auth::session_active(&id))
+    };
     if socket
         .write_all(ws_handshake_response(key).as_bytes())
         .await
@@ -86,7 +97,7 @@ pub async fn session(socket: &mut TcpSocket<'_>, key: &str, mut authorized: bool
         crate::FULL_VERSION,
         board::NAME,
         config::get(),
-        auth::password_set(),
+        !allowed(authorized),
     );
     if send(socket, &hello).await.is_err() {
         return;
@@ -121,12 +132,24 @@ pub async fn session(socket: &mut TcpSocket<'_>, key: &str, mut authorized: bool
                 };
                 let reply = match frame {
                     FrameType::Text(false) => {
-                        // a password set or removed meanwhile applies at once
-                        let allowed = authorized || !auth::password_set();
-                        match api::handle_message(&buf[..len], conn, &config::get(), allowed) {
+                        let may = allowed(authorized);
+                        match api::handle_message(&buf[..len], conn, &config::get(), may) {
                             Command::Login(password) => {
-                                authorized = auth::check(Some(&password)).await;
-                                Some(if authorized {
+                                authorized = auth::check_plain(&password).await;
+                                Some(if allowed(authorized) {
+                                    api::logged_in(&config::get())
+                                } else {
+                                    api::unauthorized()
+                                })
+                            }
+                            Command::LoginChallenge => Some(match auth::challenge() {
+                                Some(challenge) => FromDevice::Challenge(challenge),
+                                // nothing to log in to
+                                None => api::logged_in(&config::get()),
+                            }),
+                            Command::LoginProof { nonce, proof } => {
+                                authorized = auth::check_proof(&nonce, &proof).await;
+                                Some(if allowed(authorized) {
                                     api::logged_in(&config::get())
                                 } else {
                                     api::unauthorized()
@@ -191,7 +214,7 @@ async fn execute(command: Command) -> Option<FromDevice> {
             }
             Err(error) => Some(api::config_rejected(error)),
         },
-        // handled by the session (it changes the connection's state)
-        Command::Login(_) => None,
+        // handled by the session (they change the connection's state)
+        Command::Login(_) | Command::LoginChallenge | Command::LoginProof { .. } => None,
     }
 }

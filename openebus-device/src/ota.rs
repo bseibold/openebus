@@ -1751,6 +1751,7 @@ mod tests {
             build_time,
             secure_version: sv,
             commit: "5b6ef7f0".into(),
+            dirty: false,
             size: img.len() as u32,
             crc32: openebus_image::sector::crc32(img),
             file: "x.bin".into(),

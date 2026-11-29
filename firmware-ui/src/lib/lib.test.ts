@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { crc32 } from "./crc32";
-import { bytes, isMasterAddress, parseHexByte, spacedHex, uptime } from "./format";
+import { bytes, minutesSeconds, isMasterAddress, parseHexByte, spacedHex, uptime } from "./format";
 import { MESSAGES, detectLanguage, translate } from "./i18n";
 import { appendBounded, entryOf, matches } from "./monitor";
-import { basicAuth, uploadResult } from "./api";
+import { uploadResult } from "./api";
 import { validCaCert, validClientId, validHost, validPort, validTopic } from "./mqtt";
 import { hrefFor, parseHash } from "./router";
 import { age, groupValues, validDeviceName, valueText, type ValuesResponse } from "./values";
@@ -25,6 +25,11 @@ describe("format", () => {
     expect(uptime(3723, "en")).toBe("01:02:03");
     expect(uptime(90061, "en")).toBe("1 d 01:01:01");
     expect(uptime(90061, "de")).toBe("1 T 01:01:01");
+  });
+  it("minutesSeconds", () => {
+    expect(minutesSeconds(300)).toBe("5:00");
+    expect(minutesSeconds(65)).toBe("1:05");
+    expect(minutesSeconds(-3)).toBe("0:00");
   });
   it("bytes", () => {
     expect(bytes(512, "en")).toBe("512 B");
@@ -79,11 +84,6 @@ describe("monitor", () => {
 });
 
 describe("api", () => {
-  it("basic auth with an empty user name", () => {
-    expect(basicAuth("secret12")).toBe(`Basic ${btoa(":secret12")}`);
-    // non-ASCII passwords are sent as UTF-8
-    expect(atob(basicAuth("ä").slice(6))).toBe(":\xc3\xa4");
-  });
   it("upload result", () => {
     expect(uploadResult("PROGRESS:1,2\nPROGRESS:2,2\nDONE:OTA Update Successful. Restarting...\n")).toEqual({
       ok: true,

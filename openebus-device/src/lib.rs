@@ -28,6 +28,7 @@ extern crate alloc;
 
 pub mod api;
 pub mod auth;
+pub mod button;
 pub mod config;
 pub mod console;
 pub mod driver;
@@ -42,6 +43,7 @@ pub mod rollback;
 pub mod rtcmem;
 pub mod secureboot;
 pub mod selfcheck;
+pub mod session;
 pub mod status;
 pub mod timing;
 pub mod updates;

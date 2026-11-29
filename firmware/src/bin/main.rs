@@ -61,6 +61,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(watchdog::run(wdt).expect("spawn watchdog"));
 
     let board = take_board!(peripherals);
+    openebus_firmware::hwsha::init(peripherals.SHA).await;
     let flash_size = openebus_firmware::init_flash();
     openebus_firmware::measure_image();
     info!(
@@ -120,8 +121,15 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(openebus_firmware::values::run().expect("spawn decoder"));
     #[cfg(feature = "test-replay")]
     spawner.spawn(openebus_firmware::replay::run().expect("spawn replay"));
-    spawner
-        .spawn(leds::run(board.led_bus, board.led_network, board.led_error).expect("spawn LEDs"));
+    spawner.spawn(
+        leds::run(
+            board.led_bus,
+            board.led_network,
+            board.led_error,
+            board.button,
+        )
+        .expect("spawn LEDs"),
+    );
 
     // --- WiFi: saved network, or provisioning AP "openebus-<MAC>" with captive portal ---
 
@@ -183,6 +191,8 @@ async fn main(spawner: Spawner) -> ! {
     );
 
     openebus_firmware::secure_boot::log_state();
+    #[cfg(feature = "bench-pbkdf2")]
+    openebus_firmware::hwsha::bench().await;
 
     spawner.spawn(updates::run(stack).expect("spawn updates"));
     let mac = esp_hal_wifimanager::get_efuse_mac().to_be_bytes();

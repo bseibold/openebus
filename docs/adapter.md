@@ -37,6 +37,30 @@ header badge shows whether the bus signal is present.
 | green | flashes on network activity (HTTP, WebSocket) |
 | red | blinks once per second while something is wrong: no WiFi connection, no bus signal, or a failed transmit check. Blue and green stay off meanwhile. |
 
+The button's feedback (see below) takes precedence: green blinks fast while
+a button login waits for the press, red is on while releasing the button
+would reset the WiFi.
+
+## Push button
+
+| Press | Does |
+|---|---|
+| short (up to 3 s) | **confirms a button login**: in the web interface choose "Log in with the button", then press within 60 s (green blinks fast while it waits). That browser is logged in for 10 minutes and can set a new password without the old one. A press without a waiting login does nothing. |
+| hold 10 s, then release | **WiFi reset**: forgets the network and restarts into the setup access point (as `wifi forget`). Red lights up at 10 s: release then. |
+| release between 3 and 10 s, or hold longer than 20 s | nothing (cancelled) |
+
+The action happens on release. Only one button login can wait at a time: if
+the web interface says another device is waiting, don't press (you would log
+in that device). The button login needs physical access, as the serial
+console does (which can remove the password too); it is logged. During a
+firmware trial the WiFi reset is refused (it would restart the adapter).
+
+On the Shield v5 the button shares GPIO9 with the blue LED: pressing it
+lights the blue LED (also without firmware: a quick check of the power
+supply). GPIO9 is a strapping pin: **held while the adapter powers up, the
+chip starts in USB download mode** instead of the firmware; release it and
+reconnect power.
+
 ## Serial console
 
 Connect USB and open the serial port with any terminal program (`picocom`,
@@ -50,6 +74,7 @@ the WiFi setup access point is open, and shows the log.
 | `wifi forget` | forget the network, restart into the setup access point |
 | `password <new password>` | set the web interface password |
 | `password clear` | remove the password |
+| `factory-reset [keep-wifi]` | delete all settings and restart (see [Factory reset](#factory-reset)) |
 | `reboot` | restart |
 | `help` | list the commands |
 
@@ -108,17 +133,49 @@ bus (once sending is enabled) and install firmware; the web interface warns
 about this. With a password set, these need it:
 
 - in the web interface: settings, WiFi, password, firmware update, restart;
-- in the HTTP API: every `POST`, as HTTP Basic authentication with any user
-  name (`curl -u :<password> ...`);
-- in the WebSocket API: `send` and `set_config`, after a `login` message.
-  The CLI reads the password from `OPENEBUS_PASSWORD`.
+- in the HTTP API: every `POST`, with a session (after a login) or HTTP
+  Basic authentication with any user name (`curl -u :<password> ...`, if
+  plain passwords are allowed);
+- in the WebSocket API: `send` and `set_config`, after a login on the
+  connection. The CLI reads the password from `OPENEBUS_PASSWORD`.
 
 Reading the status and watching telegrams stays open to everyone.
 
-The adapter stores only a salted, iterated SHA-256 hash. A wrong password
-costs one second. Plain HTTP carries the password unencrypted, so use the
-adapter in your own network only. A forgotten password is removed with
-`password clear` on the serial console.
+The password does not cross the network: the web interface, the CLI and
+the daemon log in with a challenge (the adapter sends a one-time value, the
+client answers with a proof computed from the password), and the web
+interface then has a session cookie (30 minutes without use, at most 12
+hours; "Log out" ends it). The adapter stores only a key derived from the
+password (PBKDF2, 10 000 iterations); a wrong password costs one second.
+Changing the password needs the current one, and the new key is sent
+encrypted with the old one. Details: [Login and sessions](websocket-api.md#login-and-sessions).
+
+Without TLS this protects the password against listening on the network,
+not the session (whoever reads the cookie can use it while it lasts), and
+not against an attacker who can change the traffic. Setting the first
+password (and a new one after a button login) sends the new key
+unprotected: do it from a network you trust.
+
+Plain passwords (HTTP Basic, e.g. `curl -u :<password>`, older clients) are
+still accepted by default (Settings → Password → "Allow plain passwords").
+They are readable on the network, and the adapter takes about 0.2 seconds to
+check one (it derives the key on its SHA accelerator; the last right one is
+remembered, so following requests are fast). Switch
+them off once all your clients use the new login.
+
+A forgotten password: [log in with the button](#push-button) and set a new
+one, or remove it with `password clear` on the serial console.
+
+## Factory reset
+
+Settings → Factory reset, `POST /api/factory-reset` (`{}` or
+`{"keep_wifi": true}`, with the password) or `factory-reset [keep-wifi]` on
+the console deletes all settings: the password, the eBUS settings (address,
+sending), the device bindings, MQTT (with the CA certificate), the automatic
+update settings and, unless kept, the WiFi network. Then the adapter
+restarts with the defaults (without WiFi: into the setup access point). The
+firmware stays installed, and so does the record of a rolled-back firmware
+(automatic updates keep skipping it). Refused during a firmware trial.
 
 ## Sending
 

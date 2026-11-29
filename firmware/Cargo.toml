@@ -30,6 +30,9 @@ test-no-health = []
 # Decoding test, never in normal builds: publishes a fixed list of telegrams
 # (Wolf CHA at 08, a date/time broadcast) every 2 s as if from the bus.
 test-replay = []
+# Benchmark, never in normal builds: compares the PBKDF2 of the SHA
+# accelerator with the software one at boot and logs the times.
+bench-pbkdf2 = []
 
 # Boards: exactly one must be enabled. Each board selects its chip below.
 # To add a board: add a feature here, a module in src/board/, and see README.md.
@@ -118,6 +121,9 @@ embedded-storage = "0.3.2"
 embedded-tls = { version = "0.19.0", default-features = false, features = ["rsa", "p384"], optional = true }
 rand_core = { version = "0.6.4", default-features = false, optional = true }
 openebus-api = { version = "0.1.0", path = "../openebus-api" }
+# the plain password cache (auth.rs)
+sha2 = { version = "0.11", default-features = false }
+nb = "1"
 serde_json = { version = "1.0.154", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 edge-ws = { version = "0.8.0", features = ["io", "log"] }
@@ -153,8 +159,8 @@ openebus-image = { path = "../openebus-image", features = ["sign"] }
 
 [patch.crates-io]
 # Local copy of esp-hal-wifimanager 0.6.7 with its unconditional
-# `#![feature(impl_trait_in_assoc_type)]` removed, so it builds on stable Rust.
-# Drop this once upstream makes the attribute conditional.
+# `#![feature(impl_trait_in_assoc_type)]` removed, so it builds on stable Rust,
+# and with `Nvs::keys` added (the factory reset deletes all keys).
 esp-hal-wifimanager = { path = "patches/esp-hal-wifimanager" }
 # Local copy of esp-storage 0.10.0 that detects the flash size once: a later
 # detection (after flash reads) returns 0, which broke NVS and OTA. Drop this

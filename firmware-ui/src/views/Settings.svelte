@@ -8,7 +8,8 @@
   import { uptime } from "../lib/format";
   import { i18n } from "../lib/i18n.svelte";
   import { device } from "../lib/device.svelte";
-  import { session } from "../lib/session.svelte";
+  import { keyFor, proofFor } from "../lib/session.svelte";
+  import { DEFAULT_ITERATIONS, changeMac, derive, hex, randomBytes, sealKey, unhex, validatePassword } from "../lib/auth";
   import { isMasterAddress, parseHexByte } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
 
@@ -40,9 +41,15 @@
   let wifiMessage = $state<Message>(null);
 
   // --- password ---
+  let currentPassword = $state("");
+  let passwordBusy = $state(false);
   let newPassword = $state("");
   let repeat = $state("");
   let passwordMessage = $state<Message>(null);
+
+  // --- factory reset ---
+  let keepWifi = $state(false);
+  let resetMessage = $state<Message>(null);
 
   // --- MQTT ---
   const MQTT_REFRESH_MS = 5000;
@@ -92,14 +99,14 @@
   async function loadMqtt() {
     if (device.locked) return;
     try {
-      const m = await api.mqtt(session.password);
+      const m = await api.mqtt();
       mqtt = m;
       if (!mqttForm) {
         mqttForm = true;
         fillMqtt(m);
       }
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) session.logout();
+      if (e instanceof ApiError && e.status === 401) void device.refresh();
     }
   }
 
@@ -128,7 +135,7 @@
     if (mqttTls && mqttCa.trim() !== "") update.ca_cert = mqttCa.trim();
     mqttBusy = true;
     try {
-      const saved = await api.setMqtt(session.password, update);
+      const saved = await api.setMqtt(update);
       mqtt = saved;
       fillMqtt(saved);
       mqttMessage = { ok: true, text: t("settings.saved") };
@@ -148,7 +155,7 @@
     if (!mqtt || mqttBusy) return;
     mqttBusy = true;
     try {
-      mqtt = await api.setMqtt(session.password, { ca_cert: "" });
+      mqtt = await api.setMqtt({ ca_cert: "" });
       mqttMessage = { ok: true, text: t("settings.saved") };
     } catch (err) {
       mqttMessage = failure(err);
@@ -158,7 +165,7 @@
   }
 
   function failure(e: unknown): Message {
-    if (e instanceof ApiError && e.status === 401) session.logout();
+    if (e instanceof ApiError && e.status === 401) void device.refresh();
     return { ok: false, text: t("error.request", { error: e instanceof Error ? e.message : String(e) }) };
   }
 
@@ -166,7 +173,7 @@
     e.preventDefault();
     if (addressValue === null) return;
     try {
-      const c = await api.setConfig(session.password, {
+      const c = await api.setConfig({
         address: addressValue.toString(16).padStart(2, "0"),
         tx_enabled: txEnabled,
         lockout,
@@ -184,7 +191,7 @@
     e.preventDefault();
     if (!confirm(t("settings.connect_confirm", { ssid }))) return;
     try {
-      await api.setWifi(session.password, ssid, wifiPassword);
+      await api.setWifi(ssid, wifiPassword);
       wifiMessage = { ok: true, text: t("settings.restarting") };
     } catch (err) {
       wifiMessage = failure(err);
@@ -194,40 +201,107 @@
   async function forgetWifi() {
     if (!confirm(t("settings.forget_confirm"))) return;
     try {
-      await api.forgetWifi(session.password);
+      await api.forgetWifi();
       wifiMessage = { ok: true, text: t("settings.restarting") };
     } catch (err) {
       wifiMessage = failure(err);
     }
   }
 
+  /** Where the password stands: none set, a password session or a button session. */
+  const passwordMode = $derived(
+    !device.status?.password_set ? "first" : device.status.session?.via === "button" ? "button" : "password",
+  );
+
+  function passwordError(p: string): string | null {
+    const e = validatePassword(p);
+    return e ? t(`settings.password_${e}`) : null;
+  }
+
   async function setPassword(e: SubmitEvent) {
     e.preventDefault();
+    const invalid = passwordError(newPassword);
+    if (invalid) {
+      passwordMessage = { ok: false, text: invalid };
+      return;
+    }
     if (newPassword !== repeat) {
       passwordMessage = { ok: false, text: t("settings.mismatch") };
       return;
     }
+    passwordBusy = true;
     try {
-      await api.setPassword(session.password, newPassword);
-      // stay logged in with the new password
-      session.remember(newPassword);
-      newPassword = repeat = "";
+      if (passwordMode === "password") {
+        const c = await api.challenge();
+        const old = await keyFor(currentPassword, c);
+        const nonce = unhex(c.nonce)!;
+        const salt = randomBytes(16);
+        const neu = await derive("pbkdf2", newPassword, salt, DEFAULT_ITERATIONS);
+        const sealed = sealKey(old, nonce, neu);
+        await api.changePassword({
+          nonce: c.nonce,
+          iterations: DEFAULT_ITERATIONS,
+          salt: hex(salt),
+          key: hex(sealed),
+          mac: hex(changeMac(old, nonce, DEFAULT_ITERATIONS, salt, sealed)),
+        });
+      } else {
+        const salt = randomBytes(16);
+        const neu = await derive("pbkdf2", newPassword, salt, DEFAULT_ITERATIONS);
+        await api.setKey({ iterations: DEFAULT_ITERATIONS, salt: hex(salt), key: hex(neu) });
+      }
+      newPassword = repeat = currentPassword = "";
       passwordMessage = { ok: true, text: t("settings.password_set") };
       await device.refresh();
     } catch (err) {
+      passwordMessage = wrongCurrent(err) ?? failure(err);
+    } finally {
+      passwordBusy = false;
+    }
+  }
+
+  function wrongCurrent(err: unknown): Message {
+    if (passwordMode === "password" && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      return { ok: false, text: t("auth.wrong") };
+    }
+    return null;
+  }
+
+  async function setAllowPlain(e: Event) {
+    const box = e.currentTarget as HTMLInputElement;
+    try {
+      await api.setAllowPlain(box.checked);
+    } catch (err) {
       passwordMessage = failure(err);
+    }
+    await device.refresh();
+    box.checked = device.status?.allow_plain ?? box.checked;
+  }
+
+  async function factoryReset() {
+    const text = t("settings.reset_confirm") + (keepWifi ? "" : " " + t("settings.reset_confirm_wifi"));
+    if (!confirm(text)) return;
+    try {
+      await api.factoryReset(keepWifi);
+      resetMessage = { ok: true, text: t(keepWifi ? "settings.reset_done_kept" : "settings.reset_done") };
+    } catch (err) {
+      resetMessage = failure(err);
     }
   }
 
   async function removePassword() {
     if (!confirm(t("settings.remove_confirm"))) return;
+    passwordBusy = true;
     try {
-      await api.setPassword(session.password, null);
-      session.logout();
+      if (passwordMode === "password") await api.removePassword(await proofFor(currentPassword));
+      else await api.removePassword();
+      currentPassword = "";
       passwordMessage = { ok: true, text: t("settings.password_removed") };
       await device.refresh();
     } catch (err) {
-      passwordMessage = failure(err);
+      passwordMessage = wrongCurrent(err) ?? failure(err);
+    } finally {
+      passwordBusy = false;
     }
   }
 </script>
@@ -391,22 +465,55 @@
     <Card title={t("settings.password")}>
       <form class="stack form" onsubmit={setPassword}>
         <p class="muted hint">{t("settings.password_hint")}</p>
+        {#if passwordMode === "password"}
+          <label>
+            {t("settings.current_password")}
+            <input type="password" bind:value={currentPassword} required autocomplete="current-password" />
+          </label>
+        {/if}
         <label>
           {t("settings.new_password")}
-          <input type="password" bind:value={newPassword} minlength="8" maxlength="64" required autocomplete="new-password" />
+          <input type="password" bind:value={newPassword} required autocomplete="new-password" />
         </label>
         <label>
           {t("settings.repeat_password")}
-          <input type="password" bind:value={repeat} minlength="8" maxlength="64" required autocomplete="new-password" />
+          <input type="password" bind:value={repeat} required autocomplete="new-password" />
         </label>
+        {#if passwordMode !== "password"}<p class="muted hint">{t("settings.unprotected_note")}</p>{/if}
         <div class="row">
-          <button type="submit" class="primary" disabled={newPassword.length < 8}>{t("settings.set_password")}</button>
+          <button type="submit" class="primary" disabled={passwordBusy || !newPassword}>
+            {passwordBusy ? t("auth.checking") : t("settings.set_password")}
+          </button>
           {#if device.status.password_set}
-            <button type="button" class="danger" onclick={removePassword}>{t("settings.remove_password")}</button>
+            <button
+              type="button"
+              class="danger"
+              disabled={passwordBusy || (passwordMode === "password" && !currentPassword)}
+              onclick={removePassword}>{t("settings.remove_password")}</button
+            >
           {/if}
         </div>
         {@render message(passwordMessage)}
+        {#if device.status.password_set}
+          <label class="check">
+            <input type="checkbox" checked={device.status.allow_plain} onchange={setAllowPlain} />
+            {t("settings.allow_plain")}
+          </label>
+          <p class="muted hint">{t("settings.allow_plain_hint")}</p>
+        {/if}
       </form>
+    </Card>
+
+    <Card title={t("settings.reset")}>
+      <div class="stack form">
+        <p class="muted hint">{t("settings.reset_hint")}</p>
+        <label class="check">
+          <input type="checkbox" bind:checked={keepWifi} />
+          {t("settings.reset_keep_wifi")}
+        </label>
+        <div><button type="button" class="danger" onclick={factoryReset}>{t("settings.reset_button")}</button></div>
+        {@render message(resetMessage)}
+      </div>
     </Card>
   </div>
 {/if}

@@ -1,0 +1,139 @@
+# CI, reproducible builds and releases
+
+How the code is checked on GitHub, how a firmware release is built and how
+it gets signed, without a release key ever being online.
+
+```mermaid
+flowchart LR
+    tag["tag v1.2.3"] --> ci["release workflow:<br/>reproducible build,<br/>provenance, draft release"]
+    tag --> local["your computer:<br/>tools/repro-build.sh v1.2.3"]
+    ci --> cmp{"SHA256SUMS<br/>equal?"}
+    local --> cmp
+    cmp -->|yes| sign["signing machine (offline):<br/>tools/release-sign.sh"]
+    sign --> pub["upload signed images,<br/>publish release and update server"]
+```
+
+## CI (`.github/workflows/ci.yml`)
+
+On every push to `main` and every pull request:
+
+| Job | Checks |
+|---|---|
+| Host crates | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` of the workspace |
+| Web interface | `npm run check`, `npm test`, `npm run build` |
+| Firmware (one per board) | clippy and release build for `ebus-v5`, `ebus-c6`, `ebus-c5`; image signed with the test key (artifact); fails above 95% of the app slot |
+| Reproducible build | `tools/repro-build.sh` of the v5 (pushes only): keeps the container build working |
+
+The firmware jobs build like a developer does (no container), so they are
+quick with the cache; their images are dev images (test key) and not
+reproducible.
+
+## Reproducible builds (`tools/repro-build.sh`)
+
+The same commit gives byte-identical images on any machine:
+
+```sh
+tools/repro-build.sh v1.2.3                 # all boards → target/repro/<commit>/
+tools/repro-build.sh HEAD ebus-v5           # one board
+```
+
+- Only committed files are built (`git archive` of the commit, never the
+  working tree), at a fixed path (`/openebus`) in a container
+  (`tools/repro/Containerfile`, podman or docker, always `linux/amd64`).
+- Pinned: Rust (`firmware/rust-toolchain.toml`, the container image by
+  digest), Node (checksum), espflash (version); crates and npm packages by
+  `Cargo.lock` and `package-lock.json` (`--locked`, `npm ci`).
+- The image's time is the commit time, as for every build of a clean
+  checkout; the container has no `.git`, so the script passes commit and
+  commit time as `OPENEBUS_COMMIT` and `OPENEBUS_COMMIT_TIME`. A build with
+  uncommitted changes gets the time of the build instead, is flagged dirty
+  and labelled "built" (versus "committed") wherever the time is shown; it is
+  not reproducible. Updates are ordered by it,
+  so a dev and a release build of the same commit count as equal: an adapter
+  on the dev build does not auto-update to the release build of that commit.
+- Output: unsigned `openebus-<board>-<version>.bin` and `SHA256SUMS`.
+  `EXPECT=<SHA256SUMS>` compares with given checksums (exit code 1 if
+  different).
+
+Why the container: crate hashes and panic messages contain the absolute
+source path (a build in another directory differs in code layout, not just
+strings), and Cargo's `trim-paths` is not stable yet. The container also
+fixes the toolchain versions. The first run builds the container image
+(about 10 minutes); the crate and npm downloads are cached in the volumes
+`openebus-cargo-registry` and `openebus-npm-cache` (checked against the
+lock files, so the cache cannot change the result).
+
+When updating Rust: change `firmware/rust-toolchain.toml` and the image in
+`tools/repro/Containerfile` together (same version, new digest:
+`docker buildx imagetools inspect rust:<version>-slim-trixie`).
+
+## Release keys
+
+Release images are signed with RSA-3072 keys whose private half never
+leaves an offline machine. A release build trusts only the release keys,
+never the test key (the workflow refuses that).
+
+- **Two keys from the start**: `release-1` signs; `release-2` is a backup,
+  stored elsewhere and never used. Release builds trust both. If
+  `release-1` is lost or leaks, an update signed with `release-2` that trusts
+  only `release-2` and a new key retires it on every adapter that installs
+  it. A build trusts at most three keys, and an adapter with Secure Boot has
+  only three eFuse key slots, so keys are long-lived.
+- **Storage**: the private keys on an encrypted medium, a second copy in
+  another place (a safe). The machine that signs needs no network.
+- **Making them** (on the offline machine):
+
+  ```sh
+  openebus image keygen release-1      # release-1.pem (secret), release-1.pub.pem
+  openebus image keygen release-2
+  ```
+
+  Commit only `release-1.pub.pem` and `release-2.pub.pem` to
+  `firmware/keys/`, and set the GitHub repository variable
+  `OPENEBUS_RELEASE_KEYS` to `release-1,release-2`.
+
+Alternatives if offline signing becomes a burden: a cloud KMS (AWS or GCP
+support RSA-3072 PSS signatures; GitHub can authenticate by OIDC, so no
+secret is stored) or a hardware token. Both need a signing step that sends
+only the digest to the key (not implemented). A key stored as a GitHub
+secret is not an option: whoever compromises the repository or a workflow
+could sign firmware for every adapter.
+
+## Making a release
+
+1. Set the version in `firmware/Cargo.toml`, commit, tag `v<version>` and
+   push the tag. The release workflow (`.github/workflows/release.yml`, in
+   the GitHub environment `release`) builds all boards with
+   `tools/repro-build.sh` (channel `release`, the release keys), records
+   build provenance and creates a **draft** release with the unsigned images
+   and `SHA256SUMS`.
+2. On your computer, build the same tag and compare:
+
+   ```sh
+   gh release download v1.2.3 -p SHA256SUMS -D /tmp/ci
+   OPENEBUS_CHANNEL=release OPENEBUS_TRUSTED_KEYS=release-1,release-2 \
+     EXPECT=/tmp/ci/SHA256SUMS OUT=release-v1.2.3 tools/repro-build.sh v1.2.3
+   ```
+
+   "identical" means the images are exactly what this source gives; the
+   provenance (`gh attestation verify <image> --repo <owner>/openebus`)
+   additionally shows that the release ones come from the workflow.
+3. Copy the directory (your own build) to the signing machine and sign:
+
+   ```sh
+   tools/release-sign.sh release-v1.2.3 /media/keys/release-1.pem
+   ```
+
+   It checks the images against `SHA256SUMS`, signs each one and verifies
+   the signature (`release-v1.2.3/signed/`). The signing machine has no
+   network for `cargo run`: bring the `openebus` binary
+   (`cargo build --release -p openebus-cli`, `target/release/openebus`) and
+   set `OPENEBUS_CLI=<path>`.
+4. Back online: replace the unsigned images of the draft with the signed
+   ones (`gh release upload v1.2.3 release-v1.2.3/signed/* --clobber`),
+   publish the release, and put the images on the update server
+   (`openebus image publish`, see [updates.md](updates.md)).
+
+What a signature then says: the image is the reproducible build of that
+tag, checked by you on your own machine, and signed with a key that was
+never online.

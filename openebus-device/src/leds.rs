@@ -57,6 +57,37 @@ impl Leds {
     }
 }
 
+/// Half period of the network LED's blinking while a button login waits for
+/// the press.
+pub const PENDING_BLINK_MS: u64 = 250;
+
+/// `state` with the button's feedback, which takes precedence:
+/// - held long enough for the WiFi reset: only the error LED, steadily on
+///   ("release now");
+/// - held too long (cancelled): all off;
+/// - a button login waits for the press: only the network LED, blinking
+///   fast ("press now"; the error blinking pauses, the colours would mix).
+pub fn with_button(
+    state: LedState,
+    now_ms: u64,
+    hold: crate::button::Hold,
+    login_pending: bool,
+) -> LedState {
+    use crate::button::Hold;
+    match hold {
+        Hold::WifiReset => LedState {
+            error: true,
+            ..LedState::default()
+        },
+        Hold::Cancelled => LedState::default(),
+        Hold::Released | Hold::Pressed if login_pending => LedState {
+            network: (now_ms / PENDING_BLINK_MS).is_multiple_of(2),
+            ..LedState::default()
+        },
+        Hold::Released | Hold::Pressed => state,
+    }
+}
+
 /// Whether the adapter is in an error state.
 pub fn is_error(wifi_connected: bool, bus_signal: bool, tx_failed: bool) -> bool {
     !wifi_connected || !bus_signal || tx_failed
@@ -94,6 +125,27 @@ mod tests {
         );
         assert_eq!(leds.state(1010 + BLINK_MS, true), LedState::default());
         assert!(leds.state(1010 + 2 * BLINK_MS, true).error);
+    }
+
+    #[test]
+    fn button_feedback() {
+        use crate::button::Hold;
+        let normal = LedState {
+            bus: true,
+            network: false,
+            error: true,
+        };
+        assert_eq!(with_button(normal, 0, Hold::Released, false), normal);
+        assert_eq!(with_button(normal, 0, Hold::Pressed, false), normal);
+        let reset = with_button(normal, 0, Hold::WifiReset, true);
+        assert!(reset.error && !reset.bus && !reset.network);
+        assert_eq!(
+            with_button(normal, 0, Hold::Cancelled, false),
+            LedState::default()
+        );
+        let on = with_button(normal, 0, Hold::Released, true);
+        assert!(on.network && !on.bus && !on.error);
+        assert!(!with_button(normal, PENDING_BLINK_MS, Hold::Released, true).network);
     }
 
     #[test]

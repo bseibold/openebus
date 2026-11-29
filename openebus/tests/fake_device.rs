@@ -8,6 +8,23 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// Starts a fake device; returns its URL.
 async fn fake_device() -> String {
+    fake_device_with(true).await
+}
+
+/// The fake device's password key (scheme, salt, iterations of its challenge).
+fn fake_key() -> [u8; 32] {
+    openebus_api::auth::derive(
+        openebus_api::auth::Scheme::Pbkdf2,
+        "secret12",
+        &[5; 16],
+        1000,
+    )
+}
+const FAKE_NONCE: [u8; 16] = [6; 16];
+
+/// A fake device; `challenges`: it knows the login challenge (else it is an
+/// older firmware that answers it with an error).
+async fn fake_device_with(challenges: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -80,6 +97,32 @@ async fn fake_device() -> String {
                     error: ErrorCode::Unauthorized,
                     message: "wrong password".into(),
                 }],
+                ToDevice::LoginChallenge if !challenges => vec![FromDevice::Error {
+                    error: ErrorCode::Invalid,
+                    message: "unknown message".into(),
+                }],
+                ToDevice::LoginChallenge => {
+                    vec![FromDevice::Challenge(openebus_api::auth::Challenge {
+                        scheme: openebus_api::auth::Scheme::Pbkdf2,
+                        iterations: 1000,
+                        salt: openebus_api::auth::hex(&[5; 16]),
+                        nonce: openebus_api::auth::hex(&FAKE_NONCE),
+                    })]
+                }
+                ToDevice::LoginProof { nonce, proof }
+                    if nonce == openebus_api::auth::hex(&FAKE_NONCE)
+                        && proof
+                            == openebus_api::auth::hex(&openebus_api::auth::login_proof(
+                                &fake_key(),
+                                &FAKE_NONCE,
+                            )) =>
+                {
+                    vec![FromDevice::Config(config)]
+                }
+                ToDevice::LoginProof { .. } => vec![FromDevice::Error {
+                    error: ErrorCode::Unauthorized,
+                    message: "wrong proof".into(),
+                }],
                 ToDevice::SetConfig(update) => match config.apply(&update) {
                     Ok(new) => {
                         config = new;
@@ -140,6 +183,18 @@ async fn hello_config_and_send() {
 async fn login() {
     let client = Client::connect(&fake_device().await).await.unwrap();
     assert!(!client.info().login_required);
+    assert!(matches!(
+        client.login("wrong").await,
+        Err(Error::Device(ErrorCode::Unauthorized))
+    ));
+    assert!(client.login("secret12").await.is_ok());
+}
+
+#[tokio::test]
+async fn login_falls_back_to_the_plain_password_on_older_firmware() {
+    let client = Client::connect(&fake_device_with(false).await)
+        .await
+        .unwrap();
     assert!(matches!(
         client.login("wrong").await,
         Err(Error::Device(ErrorCode::Unauthorized))

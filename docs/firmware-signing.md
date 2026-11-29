@@ -65,7 +65,7 @@ All integers little-endian, written at compile time (`build.rs`).
 | 32 | 32 | version, NUL-padded (`CARGO_PKG_VERSION`) |
 | 64 | 16 | release channel, NUL-padded (`dev`, `beta`, `release`, ...) |
 | 80 | 16 | git commit, NUL-padded (`5b6ef7f0`, `5b6ef7f0-dirty`) |
-| 96 | 8 | build time, Unix seconds (`SOURCE_DATE_EPOCH` if set) |
+| 96 | 8 | image time, Unix seconds: the **commit time** of a clean build (from git, or `OPENEBUS_COMMIT_TIME` without `.git`); the **build time** (current time) of a build with uncommitted changes or no known commit, which is then flagged dirty. The dirty flag says which one it is. Orders updates (must be later than the running firmware's) |
 | 104 | 24 | reserved, 0 |
 
 Text fields are UTF-8, NUL-padded, and must not use the full field width
@@ -127,8 +127,8 @@ invalidating the first signature. At most three, a fixed limit of the format
 RSA-PSS is randomised (the salt), so signing the same image twice gives
 different signatures; the image bytes are unaffected. `espflash save-image`
 itself is deterministic: the same ELF gives a bit-identical image, and the
-ELF changes only through the build time (`SOURCE_DATE_EPOCH` pins it) and the
-commit.
+ELF of a clean commit is reproducible (see [releases.md](releases.md)): its
+time is the commit time.
 
 ### Signing
 

@@ -1,0 +1,29 @@
+# Build environment for reproducible firmware images (tools/repro-build.sh).
+#
+# Everything that ends up in an image is pinned here: Rust (image digest; the
+# version must match firmware/rust-toolchain.toml), Node (checksum) and
+# espflash (version, --locked). The crates and npm packages are pinned by
+# Cargo.lock and package-lock.json. Always built for linux/amd64.
+FROM docker.io/library/rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67
+
+ARG NODE_VERSION=22.22.1
+ARG NODE_SHA256=9a6bc82f9b491279147219f6a18add1e18424dce90d41d2a5fcd69d4924ba3aa
+ARG ESPFLASH_VERSION=4.7.0
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils pkg-config libudev-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+ && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+ && rm /tmp/node.tar.xz
+
+RUN rustup component add rust-src \
+ && rustup target add riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf \
+ && cargo install espflash --version "${ESPFLASH_VERSION}" --locked \
+ && rm -rf /usr/local/cargo/registry
+
+# the source is unpacked here (a fixed path: crate hashes and panic
+# messages contain it)
+WORKDIR /openebus

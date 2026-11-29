@@ -4,7 +4,6 @@
   import { api, ApiError, upload } from "../lib/api";
   import { crc32 } from "../lib/crc32";
   import { device } from "../lib/device.svelte";
-  import { session } from "../lib/session.svelte";
   import { t, i18n } from "../lib/i18n.svelte";
   import { uptime } from "../lib/format";
   import type { Updates } from "../lib/api";
@@ -26,7 +25,7 @@
       const image = new Uint8Array(await file.arrayBuffer());
       total = image.length;
       sent = 0;
-      const outcome = await upload(image, crc32(image), session.password, (s, n) => {
+      const outcome = await upload(image, crc32(image), (s, n) => {
         sent = s;
         total = n;
       }, skipSignature);
@@ -34,7 +33,7 @@
         ? { ok: true, text: t("update.done") }
         : { ok: false, text: t("update.failed", { error: outcome.message }) };
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) session.logout();
+      if (err instanceof ApiError && err.status === 401) void device.refresh();
       result = { ok: false, text: t("update.failed", { error: err instanceof Error ? err.message : String(err) }) };
     } finally {
       busy = false;
@@ -75,7 +74,7 @@
   });
 
   function fail(e: unknown) {
-    if (e instanceof ApiError && e.status === 401) session.logout();
+    if (e instanceof ApiError && e.status === 401) void device.refresh();
     updMessage = { ok: false, text: t("error.request", { error: e instanceof Error ? e.message : String(e) }) };
   }
 
@@ -84,7 +83,7 @@
     if (!channelOk || !serverOk || !intervalOk) return;
     updBusy = true;
     try {
-      await api.setUpdates(session.password, {
+      await api.setUpdates({
         auto,
         // the build's own channel is stored as "no choice", so it follows the build
         channel: channel === up?.default_channel ? "" : channel,
@@ -105,7 +104,7 @@
     updBusy = true;
     updMessage = null;
     try {
-      await api.checkUpdates(session.password);
+      await api.checkUpdates();
       await device.refresh();
     } catch (err) {
       fail(err);
@@ -118,7 +117,7 @@
     updBusy = true;
     updMessage = null;
     try {
-      await api.installUpdates(session.password);
+      await api.installUpdates();
       updMessage = { ok: true, text: t("updates.installing") };
       await device.refresh();
     } catch (err) {
@@ -137,7 +136,7 @@
   async function reboot() {
     if (!confirm(t("update.reboot_confirm"))) return;
     try {
-      await api.reboot(session.password);
+      await api.reboot();
       result = { ok: true, text: t("settings.restarting") };
     } catch (err) {
       result = { ok: false, text: t("error.request", { error: err instanceof Error ? err.message : String(err) }) };
@@ -152,7 +151,9 @@
     <form class="stack form" onsubmit={install}>
       <p class="muted" style="margin:0">
         {t("update.current", {
-          version: `${device.status.firmware.version} (${device.status.firmware.commit}, ${device.status.firmware.build})`,
+          version: `${device.status.firmware.version} (${device.status.firmware.commit}, ${t(
+            device.status.firmware.time_kind === "build" ? "update.built" : "update.committed",
+          )} ${device.status.firmware.build})`,
         })}
       </p>
       <p class="muted" style="margin:0">{t("update.hint")}</p>
@@ -257,7 +258,7 @@
           {#if up.available}
             <dt>{t("updates.available")}</dt>
             <dd>
-              {t("updates.available_value", {
+              {t(up.available.time_kind === "build" ? "updates.available_built" : "updates.available_value", {
                 version: up.available.version,
                 channel: up.available.channel,
                 time: new Date(up.available.build_time * 1000).toLocaleString(i18n.lang),

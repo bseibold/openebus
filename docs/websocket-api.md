@@ -28,7 +28,9 @@ sequenceDiagram
     A-->>C: hello (protocol, firmware, board, config, login_required)
     A-->>C: status (signal)
     opt password set and client wants to send or change settings
-        C->>A: login (password)
+        C->>A: login_challenge
+        A-->>C: challenge (scheme, iterations, salt, nonce)
+        C->>A: login_proof (nonce, proof)
         A-->>C: config (or error unauthorized)
     end
     loop bus traffic
@@ -46,24 +48,30 @@ sequenceDiagram
 | `send` | `id` (number, chosen by the client), `dst`, `pb`, `sb`, `data` (optional) | `result` with the same `id` |
 | `get_config` | – | `config` |
 | `set_config` | any of `address`, `tx_enabled`, `lockout`, `retries` | `config` with the new settings, or `error` |
-| `login` | `password` | `config` on success, `error` `unauthorized` otherwise |
+| `login_challenge` | – | `challenge` |
+| `login_proof` | `nonce`, `proof` (hex, see [Login and sessions](#login-and-sessions)) | `config` on success, `error` `unauthorized` otherwise |
+| `login` | `password` (plain text; only if the adapter allows plain passwords) | as `login_proof` |
 
 ```json
 {"type":"send","id":7,"dst":"08","pb":"07","sb":"04","data":""}
 {"type":"get_config"}
 {"type":"set_config","tx_enabled":true}
-{"type":"login","password":"secret"}
+{"type":"login_challenge"}
+{"type":"login_proof","nonce":"5f0c…","proof":"9a1e…"}
 ```
 
-With a password set, `send` and `set_config` need a `login` first (or HTTP
-Basic authentication on the upgrade request); otherwise they are answered
-with `unauthorized`.
+With a password set, `send` and `set_config` need a login first: on the
+connection (`login_proof`, or `login`), or before it, by the upgrade request
+(a session cookie, which the browser sends by itself, or HTTP Basic if
+plain passwords are allowed). Otherwise they are answered with
+`unauthorized`. Rights from a session cookie end with the session.
 
 ### Adapter → client
 
 | `type` | Fields | When |
 |---|---|---|
 | `hello` | `protocol`, `firmware`, `board`, `config`, `login_required` | first message |
+| `challenge` | `scheme`, `iterations`, `salt`, `nonce` | answer to `login_challenge` |
 | `telegram` | `ts`, `src`, `dst`, `pb`, `sb`, `data`, `response`?, `unanswered`?, `rejected`? | every valid telegram, own ones included |
 | `bus_error` | `ts`, `error`, `raw`? | bytes between two `SYN`s that formed no valid telegram |
 | `result` | `id`, `ok`, `response`?, `error`? | outcome of a `send` |
@@ -74,7 +82,7 @@ with `unauthorized`.
 Fields marked `?` are left out when empty or false.
 
 ```json
-{"type":"hello","protocol":1,"firmware":"0.1.0 (a1b2c3d4, build 20261122-163212)","board":"eBUS Adapter Shield v5 (ESP32-C3)","config":{"address":"ff","tx_enabled":false,"lockout":3,"retries":3},"login_required":true}
+{"type":"hello","protocol":1,"firmware":"0.1.0 (a1b2c3d4, committed 20261122-163212)","board":"eBUS Adapter Shield v5 (ESP32-C3)","config":{"address":"ff","tx_enabled":false,"lockout":3,"retries":3},"login_required":true}
 {"type":"status","signal":true}
 {"type":"telegram","ts":81234,"src":"30","dst":"08","pb":"50","sb":"22","data":"cc0c00","response":"5300"}
 {"type":"telegram","ts":81530,"src":"10","dst":"76","pb":"07","sb":"04","data":"","unanswered":true}
@@ -138,11 +146,15 @@ Used in `result.error` and `error.error`:
 | GET | `/status` | – | status as text |
 | GET | `/api/status` | – | status as JSON (below) |
 | GET | `/api/log` | – | buffered log as `text/plain` (below) |
-| POST | `/api/login` | yes | checks the password: 200 or 401 |
+| GET | `/api/login/challenge` | – | a login challenge `{"scheme", "iterations", "salt", "nonce"}` (409 without a password) |
+| POST | `/api/login` | – | `{"nonce", "proof"}`, or `{"password"}` in plain text if allowed: a session cookie and `{"ok": true}`, or 401 (after a second) |
+| POST | `/api/login/button` | – | starts a button login: a pending session cookie and `{"ok": true, "pending_s": 60}`; 409 `{"error", "wait_s"}` while another one waits (or without a password) |
+| POST | `/api/logout` | – | ends the session (deletes the cookie) |
 | POST | `/api/config` | yes | `{"tx_enabled": true, ...}` as in `set_config`; answers the new config |
 | POST | `/api/wifi` | yes | `{"ssid": "...", "password": "..."}`; saves and restarts |
 | POST | `/api/wifi/forget` | yes | restarts into the setup access point |
-| POST | `/api/password` | yes | `{"password": "new"}` or `{"password": null}` to remove it |
+| POST | `/api/factory-reset` | yes | `{}` or `{"keep_wifi": true}`: deletes all settings, restarts (409 while a new firmware is on trial); see [adapter.md](adapter.md#factory-reset) |
+| POST | `/api/password` | yes | set, change or remove the password, and `allow_plain`; see [Login and sessions](#login-and-sessions) |
 | POST | `/api/reboot` | yes | restarts (409 while a new firmware is on trial) |
 | GET | `/api/updates` | – | settings and state of the automatic updates (the `updates` object below) |
 | POST | `/api/updates` | yes | `{"auto": false, "channel": "release", "server": "http://host/path", "interval_h": 24}`, any subset; answers the `updates` object, or 400 `{"error": ...}` (also: `auto` without a server) |
@@ -157,8 +169,74 @@ Used in `result.error` and `error.error`:
 | POST | `/api/mqtt` | yes | any subset of the settings, `ca_cert` (PEM) included; body up to 8 KB; answers the same as GET, or 400 `{"error": ...}` |
 | GET | `/ws` | – | WebSocket API |
 
-"Password: yes" applies once a password is set: HTTP Basic authentication
-with any user name, e.g. `curl -u :secret -X POST http://<adapter>/api/reboot`.
+"Password: yes" applies once a password is set: a session cookie (from
+`POST /api/login`), or HTTP Basic authentication with any user name if
+plain passwords are allowed, e.g.
+`curl -u :secret -X POST http://<adapter>/api/reboot`.
+
+### Login and sessions
+
+The password never needs to cross the network. The adapter stores a key
+`K` derived from it; definitions in `openebus-api/src/auth.rs` (Rust) and
+`firmware-ui/src/lib/auth.ts` (web interface), with test vectors.
+
+| Scheme | `K` |
+|---|---|
+| `pbkdf2` | PBKDF2-HMAC-SHA256(password as UTF-8, salt, iterations), 32 bytes. New keys: 10 000 iterations (accepted: 10 000–1 000 000), 16-byte salt |
+| `sha256i` | passwords set by the first firmware versions: `h₁ = SHA256(salt ‖ password)`, `hᵢ = SHA256(hᵢ₋₁ ‖ salt ‖ password)`; works until the password is changed |
+
+All binary values are lowercase hex in JSON. `‖` is concatenation, strings
+are their ASCII bytes, `HMAC` is HMAC-SHA256.
+
+- **Challenge** (`GET /api/login/challenge`, or WebSocket
+  `login_challenge`): `{"scheme": "pbkdf2", "iterations": 10000, "salt":
+  "…", "nonce": "…"}`. The 16-byte nonce is valid once, for a minute (at
+  most four are outstanding).
+- **Login**: `proof = HMAC(K, "openebus-login" ‖ nonce)`, sent as
+  `{"nonce", "proof"}`. A wrong proof is answered after a second.
+- **Session**: a successful HTTP login sets the cookie `oe_session` (128-bit
+  random ID; `HttpOnly; SameSite=Strict; Path=/`). It ends after 30 minutes
+  without requests or 12 hours after the login, at a logout, a restart, or
+  when the password changes (except the session that changed it). At most
+  four sessions; a new one replaces the least recently used. The status
+  shows the request's own session: `"session": {"via": "password" |
+  "button", "pending": false, "expires_s": 1790}` (or `null`).
+- **Button login** (`POST /api/login/button`): a *pending* session cookie;
+  a short press of the adapter's [push button](adapter.md#push-button)
+  within 60 s activates it for 10 minutes (not extended by use). While one
+  waits, every other button login is refused (409 with `wait_s`), so a
+  press always confirms the login its user started; the status shows
+  `button_pending_s` to everyone. The client polls `GET /api/status` until
+  `session.pending` is false. A button session may set a new password
+  without the old one (that is its purpose).
+- **Password** (`POST /api/password`, one of):
+
+  | Body | Allowed |
+  |---|---|
+  | `{"change": {"nonce", "iterations", "salt", "key", "mac"}}`: `key = K_new ⊕ HMAC(K_old, "openebus-key" ‖ nonce)`, `mac = HMAC(K_old, "openebus-change" ‖ nonce ‖ iterations (4 bytes, big endian) ‖ salt ‖ key)`, nonce from a challenge | always (proves the old password) |
+  | `{"key": {"iterations", "salt", "key"}}`: `K_new` unprotected | no password set yet, a button session, or HTTP Basic |
+  | `{"password": "new"}` in plain text (the adapter derives `K`, a few seconds) | as `key`, and only if plain passwords are allowed |
+  | `{"remove": {"nonce", "proof"}}` (a login proof) or, as for `key`, `{"remove": {}}` | removes the password |
+  | `{"allow_plain": false}` | with a password session too |
+
+  A password session alone cannot change or remove the password: a stolen
+  session cookie does not give the password away. `key`, `password` and
+  `remove` answer 403 otherwise.
+- **Plain passwords** (`allow_plain`, default on, in the status): HTTP
+  Basic, plain `login` and `{"password": …}` send the password readable to
+  anyone listening; switch them off once all clients use the challenge (the
+  web interface, the CLI and the daemon do). The adapter derives the key on
+  its SHA accelerator (ESP32-C3: 17 µs per iteration, about 0.2 s for
+  10 000; `firmware/src/hwsha.rs`) and remembers the last plain password
+  that matched, so only the first request pays it.
+
+What is protected on a network without TLS: the password against passive
+listening (not against a man in the middle, who can change the web
+interface itself). Not protected: the session cookie (whoever reads it can
+use the session while it lasts), and the new key when the first password
+is set or after a button login (set it from a network you trust). From a
+recorded login, guesses can be tested offline at the cost of the key
+derivation per guess.
 
 ### Log
 
@@ -175,7 +253,7 @@ and (at debug level) bus telegrams.
 
 ```text
 --- boot 4, reset reason CpuSw, log kept ---
-   0.021 INFO  openebus-firmware 0.1.0 (5b6ef7fc-dirty, build 20261128-081200) on ...
+   0.021 INFO  openebus-firmware 0.1.0 (5b6ef7fc-dirty, built 20261128-081200) on ...
   12.340 INFO  WiFi connected, ip 10.0.2.136
 ```
 
@@ -185,7 +263,7 @@ and (at debug level) bus telegrams.
 {
   "firmware": {"board": "ebus-v5", "version": "0.1.0", "channel": "release",
                "commit": "a1b2c3d4", "dirty": false, "build": "20261122-163212",
-               "build_time": 1795809000, "secure_version": 0,
+               "build_time": 1795809000, "time_kind": "commit", "secure_version": 0,
                "signature": {"signed_by": ["release"]},
                "secure_boot": {"enabled": false, "keys": [], "efuse_secure_version": 0,
                                "test_key": false, "image_signed_by_chip_key": null,
@@ -204,6 +282,9 @@ and (at debug level) bus telegrams.
           "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360]},
   "password_set": true,
   "authorized": false,
+  "session": {"via": "password", "pending": false, "expires_s": 1790},
+  "allow_plain": true,
+  "button_pending_s": null,
   "log_port": 3333,
   "tx_rest_ok": true,
   "updates": {"auto": false, "channel": "release", "default_channel": "release",
@@ -215,12 +296,19 @@ and (at debug level) bus telegrams.
 
 `updates` is the state of the automatic updates, see
 [updates.md](updates.md#status): `last_result` is `"up-to-date"`, `"available"`
-(then `available` has `version`, `build_time`, `channel`), `"installed"` or
+(then `available` has `version`, `build_time`, `time_kind`, `channel`), `"installed"` or
 `"error"` (then `last_error`); `busy` is `"checking"` or `"downloading"`.
 
 `firmware` comes from the signed build metadata of the image
 ([firmware-signing.md](firmware-signing.md)): `board` is the board id (the
-top-level `board` is the display name), `build_time` is Unix seconds. The
+top-level `board` is the display name). `build_time` (Unix seconds) and
+`build` (the same as `YYYYMMDD-HHMMSS` UTC) are the commit time of a clean
+build, or the time of the build for one with uncommitted changes; `time_kind`
+says which (`"commit"` or `"build"`, the latter exactly when `dirty`).
+`authorized` is true if the request may change settings (an active session,
+the right password by HTTP Basic, or no password set); `session`,
+`allow_plain` and `button_pending_s` are described under
+[Login and sessions](#login-and-sessions). The
 `secure_version` is the anti-rollback counter of the ESP app descriptor
 (0 unless raised at build time). The
 adapter checks its own image in flash once after boot (a few seconds, after

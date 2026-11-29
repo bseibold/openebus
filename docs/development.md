@@ -104,10 +104,19 @@ stops reading at the `DONE:`/`ERROR:` line.
   updates. NVS (WiFi network, settings, password) is kept. `NO_MONITOR=1`
   skips the log, `DRY_RUN=1` prints the flash commands instead of running
   them. See [Signed firmware images](firmware-signing.md).
+  CI, reproducible release builds (`tools/repro-build.sh`) and signing
+  releases: [releases.md](releases.md).
+- Plain passwords (HTTP Basic, the console) are checked with PBKDF2 on the
+  SHA accelerator (`firmware/src/hwsha.rs`, by its registers; self-tested
+  against the software at boot, which it falls back to). The feature
+  `bench-pbkdf2` logs software, esp-hal `ShaDigest` and register timings at
+  boot. ESP32-C3: 67, 28 and 17 µs per iteration.
 - Log level: `ESP_LOG` in `firmware/.cargo/esp-config.toml` (`debug` also
   shows arbitration-only frames).
 - `firmware/build.rs` embeds the version (`OPENEBUS_COMMIT`, with `-dirty`
-  for uncommitted changes, and `OPENEBUS_BUILD`, the build time), the signed
+  for uncommitted changes, and `OPENEBUS_BUILD`: the commit time, or the
+  build time for uncommitted changes, labelled "committed" or "built"
+  wherever it is shown), the signed
   image block (`OPENEBUS_CHANNEL`, default `dev`), the update defaults
   (`OPENEBUS_UPDATE_SERVER`, `OPENEBUS_UPDATE_FIRST_CHECK_SECS`,
   `OPENEBUS_UPDATE_HOUR_SECS`), the trusted public keys
@@ -138,7 +147,8 @@ power-on reset only.
 ### Testing automatic updates with a local server
 
 ```sh
-# a signed newer build (rebuild: later build time) into a server directory
+# a signed newer build into a server directory: its time is the commit time,
+# so commit again (or build with uncommitted changes: the current time)
 openebus image publish --server-dir /tmp/updsrv signed.bin     # -> /tmp/updsrv/<board>/<channel>/
 python3 -m http.server 8099 --directory /tmp/updsrv           # reachable from the adapter
 curl -u :pw -X POST http://<adapter>/api/updates -d '{"server":"http://<host-ip>:8099"}'
@@ -173,7 +183,8 @@ The channel defaults to the build's `OPENEBUS_CHANNEL` (`dev`), so publish a
 minutes build the running firmware with
 `OPENEBUS_UPDATE_FIRST_CHECK_SECS=90 OPENEBUS_UPDATE_HOUR_SECS=60` (the first
 check after 90 s, `interval_h: 1` means 60 s), switch `auto` on and publish a
-build with a later `SOURCE_DATE_EPOCH`. `OPENEBUS_UPDATE_SERVER` sets the
+build of a later commit (or with uncommitted changes, which uses the time of
+the build). `OPENEBUS_UPDATE_SERVER` sets the
 default server of a build. An older build, or a manifest that claims more than
 the image holds, is refused (`last_error` says why). See [updates.md](updates.md).
 
@@ -296,7 +307,8 @@ the issues.
 - **esp-hal-wifimanager 0.6.7**
   ([upstream](https://github.com/filipton/esp-hal-wifimanager)) declares a
   nightly-only `#![feature(...)]` it does not use on stable; the copy removes
-  that line.
+  that line. It also adds `Nvs::keys` (all keys of its namespace), for the
+  factory reset (`firmware/src/factory.rs`).
 - **esp-storage 0.10.0** ([upstream](https://github.com/esp-rs/esp-hal))
   detects the flash size from the chip ID each time a `FlashStorage` is
   created. On the ESP32-C3 that detection returns 0 once flash has been read,

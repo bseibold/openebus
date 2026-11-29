@@ -2010,6 +2010,7 @@ version = "0.1.0"
 dependencies = [
  "ebus-protocol",
  "serde",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -2057,6 +2058,7 @@ dependencies = [
  "esp-storage",
  "flate2",
  "log",
+ "nb 1.1.0",
  "openebus-api",
  "openebus-device",
  "openebus-image",
@@ -2065,6 +2067,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "static_cell",
 ]
 

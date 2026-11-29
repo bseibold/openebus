@@ -101,6 +101,10 @@ pub enum Command {
     Password(String),
     /// Remove the password: the web interface is open again.
     PasswordClear,
+    /// Delete all settings and restart; `keep_wifi`: but the network.
+    FactoryReset {
+        keep_wifi: bool,
+    },
     Reboot,
     /// Not understood; the text says why.
     Invalid(String),
@@ -113,6 +117,7 @@ commands:\r
   wifi forget                   forget the network, restart into setup\r
   password <new password>       set the web interface password\r
   password clear                remove the web interface password\r
+  factory-reset [keep-wifi]     delete all settings (restarts)\r
   reboot                        restart\r
   help                          this text\r
 Use \"double quotes\" for values with spaces, \\\" and \\\\ inside them.\r
@@ -177,6 +182,9 @@ pub fn parse(line: &str) -> Command {
         ["password", "clear"] => Command::PasswordClear,
         ["password", password] => Command::Password(String::from(*password)),
         ["password", ..] => invalid("usage: password <new password> | password clear"),
+        ["factory-reset"] => Command::FactoryReset { keep_wifi: false },
+        ["factory-reset", "keep-wifi"] => Command::FactoryReset { keep_wifi: true },
+        ["factory-reset", ..] => invalid("usage: factory-reset [keep-wifi]"),
         [other, ..] => Command::Invalid(alloc::format!("unknown command {other:?}, try help")),
     }
 }
@@ -284,6 +292,15 @@ mod tests {
             }
         );
         assert_eq!(parse("wifi forget"), Command::WifiForget);
+        assert_eq!(
+            parse("factory-reset"),
+            Command::FactoryReset { keep_wifi: false }
+        );
+        assert_eq!(
+            parse("factory-reset keep-wifi"),
+            Command::FactoryReset { keep_wifi: true }
+        );
+        assert!(matches!(parse("factory-reset now"), Command::Invalid(_)));
         assert!(matches!(parse("wifi net short"), Command::Invalid(_)));
         assert!(matches!(parse("wifi"), Command::Invalid(_)));
         assert_eq!(

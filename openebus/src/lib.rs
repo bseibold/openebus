@@ -93,6 +93,8 @@ pub struct Client {
     events: broadcast::Sender<Event>,
     /// Config replies and errors, for `config`/`set_config`.
     replies: broadcast::Sender<Result<Config, ErrorCode>>,
+    /// Login challenges, for `login`.
+    challenges: broadcast::Sender<openebus_api::auth::Challenge>,
     next_id: AtomicU32,
     initial_config: Config,
     /// Events for the [`Adapter`] implementation, subscribed before the
@@ -133,6 +135,7 @@ impl Client {
         let pending: Pending = Arc::default();
         let (events, adapter_events) = broadcast::channel(1024);
         let (replies, _) = broadcast::channel(16);
+        let (challenges, _) = broadcast::channel(4);
         let (outgoing, mut outgoing_rx) = mpsc::channel::<ToDevice>(16);
 
         // set once this side starts closing (the client is dropped), so the
@@ -171,6 +174,7 @@ impl Client {
             pending: pending.clone(),
             events: events.clone(),
             replies: replies.clone(),
+            challenges: challenges.clone(),
         };
         tokio::spawn(async move {
             // any message (also the pong to our ping) shows the connection lives
@@ -209,6 +213,7 @@ impl Client {
             pending,
             events,
             replies,
+            challenges,
             next_id: AtomicU32::new(1),
             initial_config: config,
             adapter_events,
@@ -268,10 +273,47 @@ impl Client {
     }
 
     /// Logs in with the device password, so this connection may send and
-    /// change settings; returns the current settings.
+    /// change settings; returns the current settings. The password is not
+    /// sent: the device's challenge is answered with a proof
+    /// (`openebus_api::auth`). A device without challenges (older firmware)
+    /// gets the password in plain text.
     pub async fn login(&self, password: &str) -> Result<Config, Error> {
-        self.config_request(ToDevice::Login {
-            password: password.to_string(),
+        use openebus_api::auth;
+        let mut challenges = self.challenges.subscribe();
+        let mut replies = self.replies.subscribe();
+        self.outgoing
+            .send(ToDevice::LoginChallenge)
+            .await
+            .map_err(|_| Error::Closed)?;
+        let challenge = tokio::time::timeout(REPLY_TIMEOUT, async {
+            tokio::select! {
+                c = challenges.recv() => c.ok(),
+                // an older firmware does not know the message
+                _ = replies.recv() => None,
+            }
+        })
+        .await
+        .map_err(|_| Error::Timeout)?;
+        let Some(challenge) = challenge else {
+            log::warn!("the device has no login challenge (older firmware): sending the password");
+            return self
+                .config_request(ToDevice::Login {
+                    password: password.to_string(),
+                })
+                .await;
+        };
+        let bad = || Error::Protocol(format!("invalid challenge {challenge:?}"));
+        let salt = auth::unhex(&challenge.salt).ok_or_else(bad)?;
+        let nonce = auth::unhex(&challenge.nonce).ok_or_else(bad)?;
+        let (scheme, iterations, password) =
+            (challenge.scheme, challenge.iterations, password.to_string());
+        let key =
+            tokio::task::spawn_blocking(move || auth::derive(scheme, &password, &salt, iterations))
+                .await
+                .map_err(|e| Error::Protocol(format!("key derivation: {e}")))?;
+        self.config_request(ToDevice::LoginProof {
+            nonce: challenge.nonce.clone(),
+            proof: auth::hex(&auth::login_proof(&key, &nonce)),
         })
         .await
     }
@@ -366,6 +408,7 @@ struct Reader {
     pending: Pending,
     events: broadcast::Sender<Event>,
     replies: broadcast::Sender<Result<Config, ErrorCode>>,
+    challenges: broadcast::Sender<openebus_api::auth::Challenge>,
 }
 
 impl Reader {
@@ -398,6 +441,9 @@ impl Reader {
             }
             FromDevice::Status { signal } => {
                 let _ = self.events.send(Event::Signal(signal));
+            }
+            FromDevice::Challenge(challenge) => {
+                let _ = self.challenges.send(challenge);
             }
             FromDevice::Hello { .. } => {}
         }

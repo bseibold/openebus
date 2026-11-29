@@ -41,7 +41,7 @@ bootloader, partition table and app, and then shows the log. You should see a
 line like
 
 ```text
-openebus-firmware 0.1.0 (a1b2c3d4, build 20261122-163212) on eBUS Adapter Shield v5 (ESP32-C3), flash 4096 KB
+openebus-firmware 0.1.0 (a1b2c3d4, committed 20261122-163212) on eBUS Adapter Shield v5 (ESP32-C3), flash 4096 KB
 ```
 
 All later updates go over WiFi (see [adapter.md](adapter.md#firmware-updates)).

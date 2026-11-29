@@ -168,6 +168,20 @@ impl Nvs {
             .set(&WIFIMANAGER_NAMESPACE, key, value)?)
     }
 
+    /// All keys of the namespace (openebus addition: the factory reset
+    /// deletes them).
+    pub async fn keys(&self) -> crate::Result<alloc::vec::Vec<Key>> {
+        let mut nvs = self.inner.lock().await;
+        let mut keys = alloc::vec::Vec::new();
+        for entry in nvs.keys() {
+            let (namespace, key) = entry?;
+            if namespace == WIFIMANAGER_NAMESPACE {
+                keys.push(key);
+            }
+        }
+        Ok(keys)
+    }
+
     pub async fn delete(&self, key: &Key) -> crate::Result<()> {
         Ok(self
             .inner

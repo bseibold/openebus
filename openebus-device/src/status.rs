@@ -20,11 +20,12 @@ pub struct StatusInfo<'a> {
     pub version: &'a str,
     /// Git commit of the build (`-dirty` for uncommitted changes).
     pub commit: &'a str,
-    /// Build ID (build time).
+    /// Build ID (`YYYYMMDD-HHMMSS` of `build_time`).
     pub build: &'a str,
     pub board: &'a str,
     /// Board id, release channel, dirty flag and build time (Unix seconds)
-    /// from the firmware block.
+    /// from the firmware block. The build time is the commit time, or for a
+    /// dirty build (uncommitted changes) the time of the build.
     pub board_id: &'a str,
     pub channel: &'a str,
     pub dirty: bool,
@@ -97,7 +98,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         s,
         "openebus-firmware {version}\n\
          commit:     {commit}\n\
-         build:      {build}\n\
+         {time_label} {build}\n\
          channel:    {channel}\n\
          signature:  {signature}\n\
          secure ver: {secure_version}\n\
@@ -135,6 +136,11 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         version = info.version,
         commit = info.commit,
         build = info.build,
+        time_label = if info.dirty {
+            "built:     "
+        } else {
+            "committed: "
+        },
         channel = info.channel,
         signature = info.signature_text(),
         secure_version = info.secure_version,
@@ -201,7 +207,7 @@ fn rollback_lines(r: &RollbackStatus) -> String {
         s.push('\n');
     }
     if let Some(l) = &r.last_rollback {
-        let _ = writeln!(s, "rolled back: build {} ({})", l.build, l.reason);
+        let _ = writeln!(s, "rolled back: firmware of {} ({})", l.build, l.reason);
     }
     s
 }
@@ -233,8 +239,22 @@ pub struct StatusExtra<'a> {
     pub ssid: Option<&'a str>,
     /// A web interface password is set.
     pub password_set: bool,
-    /// A client sent a valid password (with this request).
+    /// The request may change settings: an active session, the right
+    /// password (HTTP Basic), or no password set.
     pub authorized: bool,
+    /// The request's session (cookie), if any.
+    pub session: Option<crate::session::Info>,
+    /// Plain passwords are accepted (HTTP Basic, plain login).
+    pub allow_plain: bool,
+    /// Seconds a button login (of any client) still waits for the press.
+    pub button_pending_s: Option<u64>,
+}
+
+#[derive(serde::Serialize)]
+struct JsonSession {
+    via: crate::session::Via,
+    pending: bool,
+    expires_s: u64,
 }
 
 #[derive(serde::Serialize)]
@@ -248,6 +268,11 @@ struct Json<'a> {
     bus: JsonBus,
     password_set: bool,
     authorized: bool,
+    /// The request's session, or `null`.
+    session: Option<JsonSession>,
+    allow_plain: bool,
+    /// Seconds a button login still waits for the press, or `null`.
+    button_pending_s: Option<u64>,
     log_port: u16,
     tx_rest_ok: Option<bool>,
     updates: &'a UpdatesStatus,
@@ -270,10 +295,13 @@ struct JsonFirmware<'a> {
     channel: &'a str,
     commit: &'a str,
     dirty: bool,
-    /// Build ID (`YYYYMMDD-HHMMSS` UTC).
+    /// Build ID (`YYYYMMDD-HHMMSS` UTC) of `build_time`.
     build: &'a str,
-    /// Build time, Unix seconds.
+    /// Unix seconds: the commit time, or for a dirty build the time of the
+    /// build (`time_kind`). Orders updates.
     build_time: u64,
+    /// What `build_time` is: `"commit"` or `"build"` (dirty).
+    time_kind: &'static str,
     /// `secure_version` of the ESP app descriptor (anti-rollback counter).
     secure_version: u32,
     signature: JsonSignature<'a>,
@@ -368,6 +396,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             dirty: info.dirty,
             build: info.build,
             build_time: info.build_time,
+            time_kind: if info.dirty { "build" } else { "commit" },
             secure_version: info.secure_version,
             signature: match info.signature {
                 SignatureStatus::Signed(_) => JsonSignature::SignedBy {
@@ -438,6 +467,13 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
         },
         password_set: extra.password_set,
         authorized: extra.authorized,
+        session: extra.session.map(|s| JsonSession {
+            via: s.via,
+            pending: s.pending,
+            expires_s: s.remaining_ms.div_ceil(1000),
+        }),
+        allow_plain: extra.allow_plain,
+        button_pending_s: extra.button_pending_s,
         log_port: info.log_port,
         tx_rest_ok: info.tx_rest_ok,
         updates: &info.updates,
@@ -541,7 +577,7 @@ mod tests {
         for expected in [
             "openebus-firmware 1.2.3\n",
             "commit:     63e1e97a-dirty\n",
-            "build:      20261122-121530\n",
+            "built:      20261122-121530\n",
             "channel:    dev\n",
             "signature:  checking\n",
             "uptime:     1d 01:01:01\n",
@@ -669,12 +705,16 @@ mod tests {
             ssid: Some("home"),
             password_set: true,
             authorized: false,
+            session: None,
+            allow_plain: true,
+            button_pending_s: None,
         };
         let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra)).unwrap();
         assert_eq!(v["firmware"]["commit"], "abc");
         assert_eq!(v["firmware"]["board"], "ebus-v5");
         assert_eq!(v["firmware"]["channel"], "beta");
         assert_eq!(v["firmware"]["dirty"], false);
+        assert_eq!(v["firmware"]["time_kind"], "commit");
         assert_eq!(v["firmware"]["build_time"], 1_700_000_000u64);
         assert_eq!(v["firmware"]["signature"], "pending");
         assert_eq!(v["firmware"]["secure_version"], 0);
@@ -727,6 +767,9 @@ mod tests {
             ssid: None,
             password_set: false,
             authorized: false,
+            session: None,
+            allow_plain: true,
+            button_pending_s: None,
         };
         let json = |info: &StatusInfo<'_>| -> serde_json::Value {
             serde_json::from_str(&status_json(info, &extra)).unwrap()
@@ -761,6 +804,9 @@ mod tests {
             ssid: None,
             password_set: false,
             authorized: false,
+            session: None,
+            allow_plain: true,
+            button_pending_s: None,
         }
     }
 
@@ -829,7 +875,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("rolled back: build 20261128-135114 (no eBUS signal)\n"),
+            text.contains("rolled back: firmware of 20261128-135114 (no eBUS signal)\n"),
             "{text}"
         );
         let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
@@ -856,6 +902,7 @@ mod tests {
             available: Some(Available {
                 version: "0.2.0".into(),
                 build_time: 5,
+                time_kind: "commit",
                 channel: "beta".into(),
             }),
             ..Default::default()

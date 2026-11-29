@@ -1,4 +1,5 @@
 [toolchain]
-channel    = "stable"
+# an exact version: release builds must be reproducible (tools/repro-build.sh)
+channel    = "1.100.0"
 components = ["rust-src"]
 targets = ["riscv32imc-unknown-none-elf", "riscv32imac-unknown-none-elf"]

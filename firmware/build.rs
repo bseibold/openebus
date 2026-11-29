@@ -83,29 +83,58 @@ fn version_info() {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    let commit = match git(&["rev-parse", "--short=8", "HEAD"]) {
-        Some(hash) => {
-            let dirty = git(&["status", "--porcelain", "--untracked-files=no"])
-                .is_some_and(|s| !s.is_empty());
-            if dirty { format!("{hash}-dirty") } else { hash }
-        }
-        None => String::from("unknown"),
+    // The image time orders the images for updates and identifies the image
+    // in a rollback record. Two kinds, marked by the dirty flag:
+    // - from a clean commit: the commit time, so the same source gives the
+    //   same image (reproducible builds);
+    // - with uncommitted changes (or no commit known): the build time, the
+    //   current time, so each build differs. Marked dirty.
+    // A build from a source archive without `.git` (tools/repro-build.sh)
+    // gives the commit and its time as OPENEBUS_COMMIT and
+    // OPENEBUS_COMMIT_TIME.
+    println!("cargo:rerun-if-env-changed=OPENEBUS_COMMIT");
+    println!("cargo:rerun-if-env-changed=OPENEBUS_COMMIT_TIME");
+    let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let from_git = || {
+        let hash = git(&["rev-parse", "--short=8", "HEAD"])?;
+        let clean =
+            git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| s.is_empty());
+        let time = git(&["log", "-1", "--format=%ct", "HEAD"]).and_then(|t| t.parse().ok());
+        Some((hash, clean.then_some(time).flatten()))
     };
-    // build time in UTC; SOURCE_DATE_EPOCH for reproducible builds
-    let secs = std::env::var("SOURCE_DATE_EPOCH")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| {
+    let (commit, commit_time) = match env("OPENEBUS_COMMIT") {
+        Some(commit) => {
+            let time = env("OPENEBUS_COMMIT_TIME").map(|t| {
+                t.parse::<u64>()
+                    .unwrap_or_else(|_| panic!("OPENEBUS_COMMIT_TIME {t:?}: not Unix seconds"))
+            });
+            (commit, time)
+        }
+        None => from_git().unwrap_or_else(|| (String::from("unknown"), None)),
+    };
+    let (commit, secs) = match commit_time {
+        Some(time) => (commit, time),
+        None => (
+            if commit.ends_with("-dirty") {
+                commit
+            } else {
+                format!("{commit}-dirty")
+            },
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs())
-        });
+                .map_or(0, |d| d.as_secs()),
+        ),
+    };
     let dirty = commit.ends_with("-dirty");
     println!("cargo:rustc-env=OPENEBUS_COMMIT={commit}");
     println!("cargo:rustc-env=OPENEBUS_DIRTY={}", u8::from(dirty));
     println!("cargo:rustc-env=OPENEBUS_BUILD_TIME={secs}");
+    // what OPENEBUS_BUILD_TIME is: `commit` (commit time) or `build`
+    let kind = if dirty { "build" } else { "commit" };
+    println!("cargo:rustc-env=OPENEBUS_TIME_KIND={kind}");
+    let label = if dirty { "built" } else { "committed" };
+    println!("cargo:rustc-env=OPENEBUS_TIME_LABEL={label}");
     println!("cargo:rerun-if-env-changed=OPENEBUS_CHANNEL");
-    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let channel = std::env::var("OPENEBUS_CHANNEL").unwrap_or_else(|_| "dev".into());
     println!("cargo:rustc-env=OPENEBUS_CHANNEL={channel}");
     println!("cargo:rustc-env=OPENEBUS_BUILD={}", build_id(secs));

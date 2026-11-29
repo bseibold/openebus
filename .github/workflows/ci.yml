@@ -1,0 +1,138 @@
+# Checks of every push and pull request: host crates, web interface and the
+# firmware of every board. See docs/releases.md.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    name: Host crates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # the same Rust as the firmware (firmware/rust-toolchain.toml), so the
+      # host crates are checked with the lints of the version in use
+      - name: Rust toolchain
+        run: |
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
+          rustup toolchain install "$version" --profile minimal --component rustfmt,clippy
+          rustup default "$version"
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  web-ui:
+    name: Web interface
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: firmware-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.1
+          cache: npm
+          cache-dependency-path: firmware-ui/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+
+  firmware:
+    name: Firmware ${{ matrix.board }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { board: ebus-v5, target: riscv32imc-unknown-none-elf, chip: esp32c3 }
+          - { board: ebus-c6, target: riscv32imac-unknown-none-elf, chip: esp32c6 }
+          - { board: ebus-c5, target: riscv32imac-unknown-none-elf, chip: esp32c5 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.1
+          cache: npm
+          cache-dependency-path: firmware-ui/package-lock.json
+      - name: Rust toolchain (firmware/rust-toolchain.toml)
+        working-directory: firmware
+        run: >
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)"
+          --profile minimal --component rust-src,clippy
+          --target riscv32imc-unknown-none-elf --target riscv32imac-unknown-none-elf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            firmware -> target
+            . -> target
+          key: ${{ matrix.board }}
+      - name: espflash
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+          command -v espflash || cargo install espflash --version 4.7.0 --locked
+      - name: Clippy
+        working-directory: firmware
+        run: >
+          cargo clippy --release --locked --no-default-features
+          --features board-${{ matrix.board }},tls --target ${{ matrix.target }} -- -D warnings
+      - name: Build
+        working-directory: firmware
+        run: >
+          cargo build --release --locked --no-default-features
+          --features board-${{ matrix.board }},tls --target ${{ matrix.target }}
+      - name: Image, signed with the test key
+        run: |
+          mkdir -p out
+          espflash save-image --chip ${{ matrix.chip }} \
+            firmware/target/${{ matrix.target }}/release/openebus-firmware out/app.bin
+          cargo run -q -p openebus-cli -- image sign --key firmware/keys/test.pem out/app.bin \
+            -o out/openebus-${{ matrix.board }}-dev-test-signed.bin
+          rm out/app.bin
+      - name: Size check (app slot of firmware/partitions.csv)
+        run: |
+          slot=$(( $(awk -F, '$1 ~ /^ota_0/ {gsub(/ /, "", $5); print $5}' firmware/partitions.csv) ))
+          size=$(stat -c %s out/openebus-${{ matrix.board }}-dev-test-signed.bin)
+          echo "image $size bytes of $slot ($(( size * 100 / slot ))%)"
+          # keep 5% for growth before a release breaks
+          test $(( size * 100 )) -le $(( slot * 95 ))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board }}
+          path: out/*.bin
+
+  reproducible:
+    name: Reproducible build (v5)
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build in the container
+        env:
+          ENGINE: docker
+          OUT: out
+        run: tools/repro-build.sh HEAD ebus-v5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repro-ebus-v5
+          path: out/

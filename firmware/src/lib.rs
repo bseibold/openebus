@@ -13,7 +13,9 @@ pub mod board;
 pub mod bus;
 pub mod config;
 pub mod console;
+pub mod factory;
 pub mod http;
+pub mod hwsha;
 pub mod image;
 pub mod leds;
 pub mod mqtt;
@@ -37,14 +39,22 @@ pub mod ws;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Git commit of the build, with `-dirty` for uncommitted changes.
 pub const COMMIT: &str = env!("OPENEBUS_COMMIT");
-/// Build ID: the build time, `YYYYMMDD-HHMMSS` UTC.
+/// Build ID, `YYYYMMDD-HHMMSS` UTC: the commit time, or the build time for a
+/// build with uncommitted changes ([`TIME_KIND`]).
 pub const BUILD: &str = env!("OPENEBUS_BUILD");
-/// Version, commit and build ID in one string, e.g. `0.1.0 (63e1e97a, build 20261122-121530)`.
+/// What [`BUILD`] and the image's build time are: `commit` (the commit
+/// time) or `build` (the time of the build, uncommitted changes).
+pub const TIME_KIND: &str = env!("OPENEBUS_TIME_KIND");
+/// Version, commit and time in one string, labelled with its kind:
+/// `0.1.0 (63e1e97a, committed 20261122-121530)` or
+/// `0.1.0 (63e1e97a-dirty, built 20261122-121530)`.
 pub const FULL_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
     env!("OPENEBUS_COMMIT"),
-    ", build ",
+    ", ",
+    env!("OPENEBUS_TIME_LABEL"),
+    " ",
     env!("OPENEBUS_BUILD"),
     ")"
 );

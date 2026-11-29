@@ -59,14 +59,33 @@ async fn execute(command: Command) {
             }
             Err(e) => print!("error: {e}\r\n"),
         },
-        Command::Password(password) => match auth::set(Some(&password)).await {
-            Ok(()) => print!("web password set\r\n"),
-            Err(e) => print!("error: {e}\r\n"),
-        },
-        Command::PasswordClear => match auth::set(None).await {
-            Ok(()) => print!("web password removed: the web interface is open\r\n"),
-            Err(e) => print!("error: {e}\r\n"),
-        },
+        Command::Password(password) => {
+            match auth::set_password(auth::PasswordOp::Plain(password), &auth::Caller::CONSOLE)
+                .await
+            {
+                Ok(()) => print!("web password set\r\n"),
+                Err(e) => print!("error: {e}\r\n"),
+            }
+        }
+        Command::PasswordClear => {
+            match auth::set_password(auth::PasswordOp::Remove(None), &auth::Caller::CONSOLE).await {
+                Ok(()) => print!("web password removed: the web interface is open\r\n"),
+                Err(e) => print!("error: {e}\r\n"),
+            }
+        }
+        Command::FactoryReset { keep_wifi } => {
+            if let Some(secs) = crate::rollback::trial_remaining() {
+                print!("error: {}\r\n", crate::rollback::trial_refusal(secs));
+                return;
+            }
+            match crate::factory::reset(keep_wifi).await {
+                Ok(n) => {
+                    print!("{n} settings deleted; restarting\r\n");
+                    wifi::restart_after(300).await;
+                }
+                Err(e) => print!("error: {e}\r\n"),
+            }
+        }
         Command::Reboot => {
             print!("restarting\r\n");
             wifi::restart_after(300).await;

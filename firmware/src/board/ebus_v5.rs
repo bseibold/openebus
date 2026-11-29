@@ -38,6 +38,9 @@ pub const ARBITRATION_ADVANCE_US: u64 = 0;
 pub const LED_ON: Level = Level::Low;
 /// Drive the LEDs open-drain (see the module documentation).
 pub const LED_OPEN_DRAIN: bool = true;
+/// The button pulls the blue LED's pin (GPIO9) low: read while the LED is
+/// released.
+pub const BUTTON_ON_BUS_LED: bool = true;
 
 /// Builds the [`Board`](super::Board) from `esp_hal::init()`'s peripherals.
 ///
@@ -53,6 +56,7 @@ macro_rules! take_board {
             led_bus: Some($p.GPIO9.into()),
             led_network: Some($p.GPIO20.into()),
             led_error: Some($p.GPIO21.into()),
+            button: None,
         }
     };
 }

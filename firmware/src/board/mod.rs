@@ -2,7 +2,7 @@
 //!
 //! Each board lives in its own module and provides:
 //! - the constants `ID` (firmware block), `NAME`, `EBUS_RX_INVERTED`, `EBUS_TX_INVERTED`,
-//!   `ARBITRATION_ADVANCE_US`, `LED_ON`, `LED_OPEN_DRAIN`
+//!   `ARBITRATION_ADVANCE_US`, `LED_ON`, `LED_OPEN_DRAIN`, `BUTTON_ON_BUS_LED`
 //! - a `take_board!(peripherals)` macro building a [`Board`] from the pins it uses
 //!
 //! The rest of the firmware only uses [`Board`] and these constants, so a new
@@ -25,6 +25,10 @@ pub struct Board<'d> {
     pub led_network: Option<AnyPin<'d>>,
     /// LED blinking on errors, if present.
     pub led_error: Option<AnyPin<'d>>,
+    /// Push button on its own pin (pressed = low, pulled up), if present.
+    /// A button on the bus LED's pin is `None` here, see
+    /// `BUTTON_ON_BUS_LED`.
+    pub button: Option<AnyPin<'d>>,
 }
 
 /// The level the board's TX line rests at with the pin unconfigured (its pull

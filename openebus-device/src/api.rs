@@ -25,9 +25,16 @@ pub enum Command {
     /// Apply and persist; broadcast the new settings, or answer
     /// [`config_rejected`] if invalid.
     SetConfig(ConfigUpdate),
-    /// Check the password; on success the connection may send and change
-    /// settings (answer [`logged_in`]), else answer [`unauthorized`].
+    /// Check the plain password; on success the connection may send and
+    /// change settings (answer [`logged_in`]), else answer [`unauthorized`].
     Login(alloc::string::String),
+    /// Answer a fresh challenge (`openebus_api::auth`).
+    LoginChallenge,
+    /// Check a challenge answer (nonce and proof, hex); answers as `Login`.
+    LoginProof {
+        nonce: alloc::string::String,
+        proof: alloc::string::String,
+    },
 }
 
 /// The greeting sent after connecting.
@@ -66,6 +73,8 @@ pub fn handle_message(text: &[u8], conn: u32, config: &Config, authorized: bool)
         ToDevice::SetConfig(_) if !authorized => Command::Reply(unauthorized()),
         ToDevice::SetConfig(update) => Command::SetConfig(update),
         ToDevice::Login { password } => Command::Login(password),
+        ToDevice::LoginChallenge => Command::LoginChallenge,
+        ToDevice::LoginProof { nonce, proof } => Command::LoginProof { nonce, proof },
     }
 }
 

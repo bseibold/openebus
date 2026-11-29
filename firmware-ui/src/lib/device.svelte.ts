@@ -1,6 +1,5 @@
 /** The adapter's status, polled. */
 import { api, type Status } from "./api";
-import { session } from "./session.svelte";
 
 const INTERVAL_MS = 5000;
 
@@ -11,10 +10,8 @@ class Device {
 
   async refresh() {
     try {
-      this.status = await api.status(session.password);
+      this.status = await api.status();
       this.error = null;
-      // a stored password that no longer works (changed elsewhere)
-      if (session.password !== null && this.status.password_set && !this.status.authorized) session.logout();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
     }

@@ -10,7 +10,7 @@
 //! | 24   | eBUS LED (green): bus activity                  |
 //! | 11   | red LED (also TX on headers, UART0 TX): errors  |
 //! | 27   | RGB LED (addressable): not used, no driver yet  |
-//! | 28   | button (pull-up): not used                      |
+//! | 28   | button (pull-up)                                |
 //!
 //! Where the values come from, and what is a guess:
 //!
@@ -42,6 +42,8 @@ pub const ARBITRATION_ADVANCE_US: u64 = 0;
 /// Guess: as on the v5 (see above).
 pub const LED_ON: Level = Level::Low;
 pub const LED_OPEN_DRAIN: bool = true;
+/// The button has its own pin (GPIO28).
+pub const BUTTON_ON_BUS_LED: bool = false;
 
 /// Builds the [`Board`](super::Board) from `esp_hal::init()`'s peripherals.
 #[macro_export]
@@ -54,6 +56,7 @@ macro_rules! take_board {
             led_bus: Some($p.GPIO24.into()),
             led_network: None,
             led_error: Some($p.GPIO11.into()),
+            button: Some($p.GPIO28.into()),
         }
     };
 }

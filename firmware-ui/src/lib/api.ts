@@ -1,6 +1,9 @@
 import type { DeviceSetting, LibraryType, ValuesResponse } from "./values";
 /** The adapter's HTTP API (see firmware/src/http.rs). */
 
+/** What a firmware time is: the commit time, or the time of a build with uncommitted changes. */
+export type TimeKind = "commit" | "build";
+
 export interface Config {
   /** Own master address, hex. */
   address: string;
@@ -66,7 +69,8 @@ export interface Updates {
   clock: "unix" | "uptime";
   last_result: "up-to-date" | "available" | "installed" | "error" | null;
   last_error: string | null;
-  available: { version: string; build_time: number; channel: string } | null;
+  /** `time_kind`: what `build_time` is: the commit time, or the build time of a build with uncommitted changes. */
+  available: { version: string; build_time: number; time_kind: TimeKind; channel: string } | null;
   /** `checking` or `downloading` while the adapter is busy. */
   busy: "checking" | "downloading" | null;
 }
@@ -109,6 +113,7 @@ export interface Status {
     build: string;
     /** Unix seconds. */
     build_time: number;
+    time_kind: TimeKind;
     /** `secure_version` of the ESP app descriptor (anti-rollback counter). */
     secure_version: number;
     /** Boot self-check of the image in flash. */
@@ -148,8 +153,14 @@ export interface Status {
     arbitration_target_us: [number, number];
   };
   password_set: boolean;
-  /** The password sent with this request was right (or none is set). */
+  /** This request may change settings (an active session, or no password set). */
   authorized: boolean;
+  /** This request's own session; `pending`: a button login not yet confirmed. */
+  session: { via: "password" | "button"; pending: boolean; expires_s: number } | null;
+  /** HTTP Basic and plain passwords are accepted. */
+  allow_plain: boolean;
+  /** Seconds another device's button login still waits for the press. */
+  button_pending_s: number | null;
   log_port: number;
   /** The TX line rested at the transmitter-off level at boot (null: not checked). */
   tx_rest_ok: boolean | null;
@@ -165,21 +176,31 @@ export class ApiError extends Error {
   }
 }
 
-/** `Authorization` header for a password (HTTP Basic, empty user name). */
-export function basicAuth(password: string): string {
-  const bytes = new TextEncoder().encode(`:${password}`);
-  let binary = "";
-  for (const b of bytes) binary += String.fromCharCode(b);
-  return `Basic ${btoa(binary)}`;
+export class WaitError extends ApiError {
+  constructor(
+    message: string,
+    readonly wait_s: number,
+  ) {
+    super(409, message);
+  }
 }
 
-async function request<T>(method: string, path: string, password: string | null, body?: unknown): Promise<T> {
+/** A login challenge (`GET /api/login/challenge`). */
+export interface LoginChallenge {
+  scheme: "pbkdf2" | "sha256i";
+  iterations: number;
+  salt: string;
+  nonce: string;
+}
+
+/** Requests carry the session cookie (same origin) and no password. */
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
-  if (password !== null) headers.Authorization = basicAuth(password);
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, {
     method,
     headers,
+    credentials: "same-origin",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
@@ -190,36 +211,45 @@ async function request<T>(method: string, path: string, password: string | null,
     /* not JSON */
   }
   if (!response.ok) {
-    const message =
-      json && typeof json === "object" && "error" in json ? String((json as { error: unknown }).error) : text;
+    const obj = json && typeof json === "object" ? (json as { error?: unknown; wait_s?: unknown }) : null;
+    const message = obj && "error" in obj ? String(obj.error) : text;
+    if (obj && typeof obj.wait_s === "number") throw new WaitError(message || response.statusText, obj.wait_s);
     throw new ApiError(response.status, message || response.statusText);
   }
   return json as T;
 }
 
 export const api = {
-  status: (password: string | null) => request<Status>("GET", "/api/status", password),
-  login: (password: string) => request<{ ok: boolean }>("POST", "/api/login", password),
-  setConfig: (password: string | null, update: ConfigUpdate) =>
-    request<Config>("POST", "/api/config", password, update),
-  setWifi: (password: string | null, ssid: string, wifiPassword: string) =>
-    request<unknown>("POST", "/api/wifi", password, { ssid, password: wifiPassword }),
-  forgetWifi: (password: string | null) => request<unknown>("POST", "/api/wifi/forget", password, {}),
-  setPassword: (password: string | null, newPassword: string | null) =>
-    request<unknown>("POST", "/api/password", password, { password: newPassword }),
-  updates: () => request<Updates>("GET", "/api/updates", null),
-  setUpdates: (password: string | null, update: UpdatesUpdate) =>
-    request<Updates>("POST", "/api/updates", password, update),
-  checkUpdates: (password: string | null) => request<Updates>("POST", "/api/updates/check", password, {}),
-  installUpdates: (password: string | null) => request<unknown>("POST", "/api/updates/install", password, {}),
-  mqtt: (password: string | null) => request<Mqtt>("GET", "/api/mqtt", password),
-  setMqtt: (password: string | null, update: MqttUpdate) => request<Mqtt>("POST", "/api/mqtt", password, update),
-  reboot: (password: string | null) => request<unknown>("POST", "/api/reboot", password, {}),
-  values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`, null),
-  library: () => request<{ types: LibraryType[] }>("GET", "/api/library", null),
-  devices: () => request<DeviceSetting[]>("GET", "/api/devices", null),
-  setDevices: (password: string | null, devices: DeviceSetting[]) =>
-    request<DeviceSetting[]>("POST", "/api/devices", password, devices),
+  status: () => request<Status>("GET", "/api/status"),
+  challenge: () => request<LoginChallenge>("GET", "/api/login/challenge"),
+  login: (nonce: string, proof: string) => request<{ ok: boolean }>("POST", "/api/login", { nonce, proof }),
+  /** Starts a button login; throws `WaitError` (409) while another one waits. */
+  buttonLogin: () => request<{ ok: boolean; pending_s: number }>("POST", "/api/login/button", {}),
+  logout: () => request<unknown>("POST", "/api/logout", {}),
+  setConfig: (update: ConfigUpdate) => request<Config>("POST", "/api/config", update),
+  setWifi: (ssid: string, wifiPassword: string) =>
+    request<unknown>("POST", "/api/wifi", { ssid, password: wifiPassword }),
+  forgetWifi: () => request<unknown>("POST", "/api/wifi/forget", {}),
+  changePassword: (change: { nonce: string; iterations: number; salt: string; key: string; mac: string }) =>
+    request<unknown>("POST", "/api/password", { change }),
+  /** The new key unprotected (first password, or a button session). */
+  setKey: (key: { iterations: number; salt: string; key: string }) =>
+    request<unknown>("POST", "/api/password", { key }),
+  removePassword: (proof?: { nonce: string; proof: string }) =>
+    request<unknown>("POST", "/api/password", { remove: proof ?? {} }),
+  setAllowPlain: (allow_plain: boolean) => request<unknown>("POST", "/api/password", { allow_plain }),
+  updates: () => request<Updates>("GET", "/api/updates"),
+  setUpdates: (update: UpdatesUpdate) => request<Updates>("POST", "/api/updates", update),
+  checkUpdates: () => request<Updates>("POST", "/api/updates/check", {}),
+  installUpdates: () => request<unknown>("POST", "/api/updates/install", {}),
+  mqtt: () => request<Mqtt>("GET", "/api/mqtt"),
+  setMqtt: (update: MqttUpdate) => request<Mqtt>("POST", "/api/mqtt", update),
+  reboot: () => request<unknown>("POST", "/api/reboot", {}),
+  factoryReset: (keepWifi: boolean) => request<unknown>("POST", "/api/factory-reset", { keep_wifi: keepWifi }),
+  values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`),
+  library: () => request<{ types: LibraryType[] }>("GET", "/api/library"),
+  devices: () => request<DeviceSetting[]>("GET", "/api/devices"),
+  setDevices: (devices: DeviceSetting[]) => request<DeviceSetting[]>("POST", "/api/devices", devices),
 };
 
 /** The final line of the upload's streamed answer: `DONE:..` or `ERROR:..`. */
@@ -234,7 +264,6 @@ export function uploadResult(text: string): { ok: boolean; message: string } {
 export function upload(
   image: Uint8Array,
   crc: number,
-  password: string | null,
   onProgress: (sent: number, total: number) => void,
   skipSignature = false,
 ): Promise<{ ok: boolean; message: string }> {
@@ -242,7 +271,6 @@ export function upload(
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `/update?size=${image.length}&crc=${crc}${skipSignature ? "&signature=skip" : ""}`);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
-    if (password !== null) xhr.setRequestHeader("Authorization", basicAuth(password));
     xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total || image.length);
     xhr.onload = () => {
       if (xhr.status === 401) reject(new ApiError(401, "login required"));

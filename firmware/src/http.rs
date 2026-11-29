@@ -8,6 +8,8 @@
 //! - `POST /api/config`         eBUS settings (JSON as in the WebSocket API)
 //! - `POST /api/wifi`           `{"ssid", "password"}`, then restart
 //! - `POST /api/wifi/forget`    restart into the setup access point
+//! - `POST /api/factory-reset`  `{}` or `{"keep_wifi": true}`: delete all
+//!   settings (but the network), restart
 //! - `POST /api/password`       `{"password": ".." | null}`
 //! - `POST /api/reboot`
 //! - `GET /api/updates`, `POST /api/updates`  settings of the automatic updates
@@ -94,9 +96,11 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         }
     };
 
+    let caller = auth::caller(request.authorization, request.cookie).await;
+
     #[cfg(feature = "test-hang")]
     if request.method == "POST" && request.path == "/api/test/hang" {
-        if !auth::check_header(request.authorization).await {
+        if !caller.authorized() {
             let _ = respond(
                 socket,
                 "401 Unauthorized",
@@ -114,7 +118,7 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
     }
 
     let route = http::route(&request);
-    if route.needs_password() && !auth::check_header(request.authorization).await {
+    if route.needs_password() && !caller.authorized() {
         let _ = respond(
             socket,
             "401 Unauthorized",
@@ -146,7 +150,10 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 &StatusExtra {
                     ssid: ssid.as_deref(),
                     password_set: auth::password_set(),
-                    authorized: auth::verify_header(request.authorization),
+                    authorized: caller.authorized(),
+                    session: caller.session.map(|(_, info)| info),
+                    allow_plain: auth::allow_plain(),
+                    button_pending_s: auth::button_pending_ms().map(|ms| ms.div_ceil(1000)),
                 },
             );
             let _ = respond_json(socket, "200 OK", &json).await;
@@ -157,9 +164,34 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 let _ = netlog::dump(socket).await;
             }
         }
+        Route::LoginChallenge => match auth::challenge() {
+            Some(challenge) => {
+                let json = serde_json::to_string(&challenge).unwrap_or_default();
+                let _ = respond_json(socket, "200 OK", &json).await;
+            }
+            None => error(socket, "409 Conflict", "no password set").await,
+        },
         Route::Login => {
-            if auth::check_header(request.authorization).await {
-                let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+            #[derive(serde::Deserialize)]
+            struct Body {
+                nonce: Option<String>,
+                proof: Option<String>,
+                password: Option<String>,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            if !auth::password_set() {
+                return error(socket, "409 Conflict", "no password set").await;
+            }
+            let ok = match (body.nonce, body.proof, body.password) {
+                (Some(nonce), Some(proof), None) => auth::check_proof(&nonce, &proof).await,
+                (None, None, Some(password)) => auth::check_plain(&password).await,
+                _ => return error(socket, "400 Bad Request", "need nonce and proof").await,
+            };
+            if ok {
+                let id = auth::new_session();
+                let _ = respond_with_cookie(socket, "200 OK", r#"{"ok":true}"#, Some(&id)).await;
             } else {
                 let _ = respond(
                     socket,
@@ -169,6 +201,31 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 )
                 .await;
             }
+        }
+        Route::ButtonLogin => match auth::start_button() {
+            Ok(id) => {
+                let json = alloc::format!(
+                    r#"{{"ok":true,"pending_s":{}}}"#,
+                    openebus_device::session::PENDING_MS / 1000
+                );
+                let _ = respond_with_cookie(socket, "200 OK", &json, Some(&id)).await;
+            }
+            Err(auth::ButtonError::NoPassword) => {
+                error(socket, "409 Conflict", "no password set").await
+            }
+            Err(auth::ButtonError::Busy(busy)) => {
+                let json = alloc::format!(
+                    r#"{{"error":"another button login is waiting","wait_s":{}}}"#,
+                    busy.remaining_ms.div_ceil(1000)
+                );
+                let _ = respond_json(socket, "409 Conflict", &json).await;
+            }
+        },
+        Route::Logout => {
+            if let Some((id, _)) = caller.session {
+                auth::logout(&id);
+            }
+            let _ = respond_with_cookie(socket, "200 OK", r#"{"ok":true}"#, None).await;
         }
         Route::Config => {
             let Some(update) = json_body::<ConfigUpdate>(socket, &request).await else {
@@ -182,7 +239,7 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 Err(e) => error(socket, "400 Bad Request", &alloc::format!("{e}")).await,
             }
         }
-        Route::Wifi | Route::WifiForget | Route::Reboot | Route::Update
+        Route::Wifi | Route::WifiForget | Route::FactoryReset | Route::Reboot | Route::Update
             if refuse_during_trial(socket, &route).await => {}
         Route::Wifi => {
             #[derive(serde::Deserialize)]
@@ -209,23 +266,107 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             }
             Err(e) => error(socket, "500 Internal Server Error", e).await,
         },
-        Route::Password => {
+        Route::FactoryReset => {
             #[derive(serde::Deserialize)]
             struct Body {
-                password: Option<String>,
+                #[serde(default)]
+                keep_wifi: bool,
             }
             let Some(body) = json_body::<Body>(socket, &request).await else {
                 return;
             };
-            match auth::set(body.password.as_deref()).await {
-                Ok(()) => {
-                    let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+            match crate::factory::reset(body.keep_wifi).await {
+                Ok(_) => {
+                    let _ = respond_json(socket, "200 OK", r#"{"ok":true,"restart":true}"#).await;
+                    restart(socket).await;
                 }
-                Err(e @ auth::SetError::Invalid(_)) => {
-                    error(socket, "400 Bad Request", &alloc::format!("{e}")).await
-                }
-                Err(e) => error(socket, "500 Internal Server Error", &alloc::format!("{e}")).await,
+                Err(e) => error(socket, "500 Internal Server Error", e).await,
             }
+        }
+        Route::Password => {
+            #[derive(serde::Deserialize)]
+            struct Change {
+                nonce: String,
+                iterations: u32,
+                salt: String,
+                key: String,
+                mac: String,
+            }
+            #[derive(serde::Deserialize)]
+            struct NewKey {
+                iterations: u32,
+                salt: String,
+                key: String,
+            }
+            #[derive(serde::Deserialize)]
+            struct Remove {
+                nonce: Option<String>,
+                proof: Option<String>,
+            }
+            #[derive(serde::Deserialize)]
+            struct Body {
+                change: Option<Change>,
+                key: Option<NewKey>,
+                /// absent: no change; `null`: the old way to remove it
+                #[serde(default, deserialize_with = "present")]
+                password: Option<Option<String>>,
+                remove: Option<Remove>,
+                allow_plain: Option<bool>,
+            }
+            /// `Some(None)` for an explicit `null`.
+            fn present<'de, D: serde::Deserializer<'de>>(
+                d: D,
+            ) -> Result<Option<Option<String>>, D::Error> {
+                serde::Deserialize::deserialize(d).map(Some)
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            let op = match (body.change, body.key, body.password, body.remove) {
+                (Some(c), None, None, None) => Some(auth::PasswordOp::Change {
+                    nonce: c.nonce,
+                    iterations: c.iterations,
+                    salt: c.salt,
+                    key: c.key,
+                    mac: c.mac,
+                }),
+                (None, Some(k), None, None) => Some(auth::PasswordOp::Key {
+                    iterations: k.iterations,
+                    salt: k.salt,
+                    key: k.key,
+                }),
+                (None, None, Some(Some(password)), None) => Some(auth::PasswordOp::Plain(password)),
+                (None, None, Some(None), None) => Some(auth::PasswordOp::Remove(None)),
+                (None, None, None, Some(r)) => Some(auth::PasswordOp::Remove(r.nonce.zip(r.proof))),
+                (None, None, None, None) => None,
+                _ => {
+                    return error(
+                        socket,
+                        "400 Bad Request",
+                        "one of change, key, password, remove",
+                    )
+                    .await;
+                }
+            };
+            if op.is_none() && body.allow_plain.is_none() {
+                return error(socket, "400 Bad Request", "nothing to change").await;
+            }
+            if let Some(op) = op
+                && let Err(e) = auth::set_password(op, &caller).await
+            {
+                let status = match e {
+                    auth::SetError::Forbidden(_) => "403 Forbidden",
+                    auth::SetError::Invalid(_) => "400 Bad Request",
+                    auth::SetError::Storage => "500 Internal Server Error",
+                };
+                return error(socket, status, &alloc::format!("{e}")).await;
+            }
+            if let Some(allow) = body.allow_plain
+                && let Err(e) = auth::set_allow_plain(allow).await
+            {
+                return error(socket, "500 Internal Server Error", &alloc::format!("{e}")).await;
+            }
+            let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
         }
         Route::Reboot => {
             let _ = respond_json(socket, "200 OK", r#"{"ok":true,"restart":true}"#).await;
@@ -342,9 +483,11 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
         }
         Route::WebSocket(key) => {
             let key = String::from(key);
-            let authorized = auth::verify_header(request.authorization);
+            // HTTP Basic lasts for the connection, a session as long as it lasts
+            let session = caller.active_session();
+            let basic = caller.basic;
             drop(buf);
-            ws::session(socket, &key, authorized).await;
+            ws::session(socket, &key, basic, session).await;
         }
         Route::UpgradeRequired => {
             let _ = respond(
@@ -532,6 +675,23 @@ async fn respond_json(
     json: &str,
 ) -> Result<(), embassy_net::tcp::Error> {
     respond(socket, status, JSON, json.as_bytes()).await
+}
+
+/// [`respond_json`] that sets (`Some`) or deletes the session cookie.
+async fn respond_with_cookie(
+    socket: &mut TcpSocket<'_>,
+    status: &str,
+    json: &str,
+    session: Option<&openebus_device::session::Id>,
+) -> Result<(), embassy_net::tcp::Error> {
+    let extra = alloc::format!(
+        "Set-Cookie: {}\r\nCache-Control: no-store\r\n",
+        openebus_device::session::set_cookie(session)
+    );
+    socket
+        .write_all(http::response_head_with(status, JSON, json.len(), &extra).as_bytes())
+        .await?;
+    socket.write_all(json.as_bytes()).await
 }
 
 async fn respond(

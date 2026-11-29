@@ -4,7 +4,6 @@
   import LoginForm from "../components/LoginForm.svelte";
   import { api, ApiError } from "../lib/api";
   import { device } from "../lib/device.svelte";
-  import { session } from "../lib/session.svelte";
   import { parseHexByte } from "../lib/format";
   import { i18n, t } from "../lib/i18n.svelte";
   import {
@@ -93,12 +92,12 @@
       ...(r.type ? { type: r.type } : {}),
     }));
     try {
-      rows = rowsFrom(await api.setDevices(session.password, devices));
+      rows = rowsFrom(await api.setDevices(devices));
       editing = false;
       message = { ok: true, text: t("values.saved") };
       await load();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) session.logout();
+      if (err instanceof ApiError && err.status === 401) void device.refresh();
       message = { ok: false, text: t("error.request", { error: err instanceof Error ? err.message : String(err) }) };
     }
   }

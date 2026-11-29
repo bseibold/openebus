@@ -10,7 +10,7 @@
 //! | 15   | eBUS TX                                                     |
 //! | 16   | red LED (also TX on headers, UART0 TX): errors              |
 //! | 23   | RGB LED (addressable): not used, no driver yet              |
-//! | 9    | button (pull-up, strapping pin): not used                   |
+//! | 9    | button (pull-up, strapping pin)                             |
 //!
 //! The green eBUS LED (PCB 2.36 and later) has no documented pin, so it is
 //! not used.
@@ -46,6 +46,8 @@ pub const ARBITRATION_ADVANCE_US: u64 = 0;
 /// Guess: as on the v5 (see above).
 pub const LED_ON: Level = Level::Low;
 pub const LED_OPEN_DRAIN: bool = true;
+/// The button has its own pin (GPIO9).
+pub const BUTTON_ON_BUS_LED: bool = false;
 
 /// Builds the [`Board`](super::Board) from `esp_hal::init()`'s peripherals.
 #[macro_export]
@@ -58,6 +60,7 @@ macro_rules! take_board {
             led_bus: None,
             led_network: None,
             led_error: Some($p.GPIO16.into()),
+            button: Some($p.GPIO9.into()),
         }
     };
 }

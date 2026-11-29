@@ -11,6 +11,7 @@
   import { device } from "./lib/device.svelte";
   import { session } from "./lib/session.svelte";
   import { i18n, t } from "./lib/i18n.svelte";
+  import { minutesSeconds } from "./lib/format";
   import { LANGUAGES, LANGUAGE_NAMES } from "./lib/i18n";
 
   /** The language the switch changes to (the next one). */
@@ -18,6 +19,19 @@
 
   const routeLabel = (r: RouteName) => t(`route.${r}`);
   const signal = $derived(device.status?.bus.signal ?? false);
+
+  // Seconds left of a button session: counted down locally, resynchronised with every status.
+  let sessionLeft = $state<number | null>(null);
+  $effect(() => {
+    const s = device.status?.session;
+    sessionLeft = s && s.via === "button" && !s.pending ? s.expires_s : null;
+  });
+  onMount(() => {
+    const tick = setInterval(() => {
+      if (sessionLeft !== null) sessionLeft = Math.max(0, sessionLeft - 1);
+    }, 1000);
+    return () => clearInterval(tick);
+  });
 
   onMount(() => {
     device.start();
@@ -38,8 +52,11 @@
   });
 
   async function logout() {
-    session.logout();
-    await device.refresh();
+    try {
+      await session.logout();
+    } catch {
+      /* the status refresh shows the state */
+    }
   }
 </script>
 
@@ -60,7 +77,7 @@
     <div class="status" aria-live="polite">
       {#if device.status}
         <Badge kind={signal ? "ok" : "warn"}>{t(signal ? "badge.signal" : "badge.no_signal")}</Badge>
-        {#if device.status.password_set && device.status.authorized}
+        {#if device.status.password_set && device.status.authorized && device.status.session}
           <Badge>{t("auth.logged_in")}</Badge>
           <button type="button" class="small" onclick={logout}>{t("auth.logout")}</button>
         {/if}
@@ -80,6 +97,9 @@
 <main id="content" tabindex="-1" bind:this={main}>
   {#if device.error}
     <p class="banner bad" role="alert">{t("app.unreachable", { error: device.error })}</p>
+  {/if}
+  {#if sessionLeft !== null}
+    <p class="banner" role="status">{t("app.button_session", { time: minutesSeconds(sessionLeft) })}</p>
   {/if}
   {#if device.status && !device.status.password_set}
     <p class="banner">

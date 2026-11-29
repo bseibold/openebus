@@ -364,6 +364,7 @@ pub fn publish(server_dir: &Path, image: &Path) -> Result<String> {
         build_time: meta.build_time,
         secure_version,
         commit: meta.commit.to_string(),
+        dirty: meta.dirty(),
         size: u32::try_from(data.len()).context("image too large")?,
         crc32: openebus_image::sector::crc32(&data),
         file,
@@ -389,11 +390,12 @@ pub fn publish(server_dir: &Path, image: &Path) -> Result<String> {
     let mut s = String::new();
     writeln!(
         s,
-        "published {} {} ({}, {}) built {}",
+        "published {} {} ({}, {}) {} {}",
         manifest.board,
         manifest.version,
         manifest.channel,
         manifest.commit,
+        if manifest.dirty { "built" } else { "committed" },
         utc(manifest.build_time)
     )?;
     writeln!(s, "signatures: {valid} valid block(s)")?;
@@ -460,7 +462,13 @@ fn write_metadata(s: &mut String, m: &Metadata) -> Result<()> {
     writeln!(s, "channel:    {}", m.channel)?;
     writeln!(s, "commit:     {}", m.commit)?;
     writeln!(s, "dirty:      {}", if m.dirty() { "yes" } else { "no" })?;
-    writeln!(s, "build time: {} ({})", utc(m.build_time), m.build_time)?;
+    // the image time is the commit time, or the build time of a dirty build
+    let label = if m.dirty() {
+        "built:     "
+    } else {
+        "committed: "
+    };
+    writeln!(s, "{label}{} ({})", utc(m.build_time), m.build_time)?;
     Ok(())
 }
 

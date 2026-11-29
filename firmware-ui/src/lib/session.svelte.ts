@@ -1,44 +1,59 @@
-/** Login state: the password, kept for this browser tab only. */
-import { api, ApiError } from "./api";
+/**
+ * Login: challenge-response with a session cookie set by the adapter. No password is
+ * stored anywhere; the session itself comes from the status (`device.status.session`).
+ */
+import { api, ApiError, type LoginChallenge } from "./api";
+import { derive, hex, loginProof, unhex } from "./auth";
+import { device } from "./device.svelte";
 
-const KEY = "openebus.password";
+/** The password of earlier versions was kept here: remove it for users upgrading. */
+try {
+  sessionStorage.removeItem("openebus.password");
+} catch {
+  /* storage unavailable */
+}
 
-function load(): string | null {
-  try {
-    return sessionStorage.getItem(KEY);
-  } catch {
-    return null;
-  }
+/** The key of `password` for a challenge (slow: yields while working). */
+export async function keyFor(password: string, c: LoginChallenge): Promise<Uint8Array> {
+  const salt = unhex(c.salt);
+  if (!salt) throw new Error("bad challenge");
+  return derive(c.scheme, password, salt, c.iterations);
+}
+
+/** A login proof for `password` from a fresh challenge. */
+export async function proofFor(password: string): Promise<{ nonce: string; proof: string }> {
+  const c = await api.challenge();
+  const key = await keyFor(password, c);
+  const nonce = unhex(c.nonce);
+  if (!nonce) throw new Error("bad challenge");
+  return { nonce: c.nonce, proof: hex(loginProof(key, nonce)) };
 }
 
 class Session {
-  /** The password the user entered (checked), or null. */
-  password = $state<string | null>(load());
+  /** True while a key is being derived. */
+  busy = $state(false);
 
-  /** Checks and remembers `password`; false if wrong. */
+  /** Logs in with `password`; false if wrong. */
   async login(password: string): Promise<boolean> {
+    this.busy = true;
     try {
-      await api.login(password);
+      const { nonce, proof } = await proofFor(password);
+      await api.login(nonce, proof);
+      return true;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return false;
       throw e;
+    } finally {
+      this.busy = false;
     }
-    this.remember(password);
-    return true;
   }
 
-  remember(password: string | null) {
-    this.password = password;
+  async logout() {
     try {
-      if (password === null) sessionStorage.removeItem(KEY);
-      else sessionStorage.setItem(KEY, password);
-    } catch {
-      /* storage unavailable: kept until reload */
+      await api.logout();
+    } finally {
+      await device.refresh();
     }
-  }
-
-  logout() {
-    this.remember(null);
   }
 }
 

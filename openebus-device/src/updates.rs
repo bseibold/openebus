@@ -296,6 +296,10 @@ pub struct Manifest {
     #[serde(default)]
     pub secure_version: u32,
     pub commit: String,
+    /// Built with uncommitted changes: `build_time` is the time of the
+    /// build, not the commit time.
+    #[serde(default)]
+    pub dirty: bool,
     /// Size of the signed image file in bytes.
     pub size: u32,
     /// CRC-32 (zlib) of the whole image file.
@@ -528,6 +532,8 @@ impl LastResult {
 pub struct Available {
     pub version: String,
     pub build_time: u64,
+    /// What `build_time` is: `"commit"` (the commit time) or `"build"`.
+    pub time_kind: &'static str,
     pub channel: String,
 }
 
@@ -536,6 +542,7 @@ impl Available {
         Self {
             version: m.version.clone(),
             build_time: m.build_time,
+            time_kind: if m.dirty { "build" } else { "commit" },
             channel: m.channel.clone(),
         }
     }
@@ -612,6 +619,7 @@ mod tests {
             build_time: 2_000,
             secure_version: 1,
             commit: "5b6ef7fc".into(),
+            dirty: false,
             size: 933_888,
             crc32: 2_750_441_296,
             file: "openebus-ebus-v5-0.2.0.bin".into(),

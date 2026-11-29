@@ -19,6 +19,8 @@ pub struct Request<'a> {
     pub ws_key: Option<&'a str>,
     /// Value of the `Authorization` header.
     pub authorization: Option<&'a str>,
+    /// Value of the `Cookie` header (the session, see [`crate::session`]).
+    pub cookie: Option<&'a str>,
     pub body: &'a [u8],
 }
 
@@ -46,6 +48,7 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
     let mut content_length = None;
     let mut ws_key = None;
     let mut authorization = None;
+    let mut cookie = None;
     let mut upgrade = false;
     for (name, value) in lines.filter_map(|l| l.split_once(':')) {
         let (name, value) = (name.trim(), value.trim());
@@ -55,6 +58,8 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
             ws_key = Some(value);
         } else if name.eq_ignore_ascii_case("authorization") {
             authorization = Some(value);
+        } else if name.eq_ignore_ascii_case("cookie") {
+            cookie = Some(value);
         } else if name.eq_ignore_ascii_case("upgrade") {
             upgrade = value.eq_ignore_ascii_case("websocket");
         }
@@ -66,6 +71,7 @@ pub fn parse(buf: &[u8]) -> Option<Request<'_>> {
         content_length,
         ws_key: ws_key.filter(|_| upgrade),
         authorization,
+        cookie,
         body: &buf[head_end + 4..],
     })
 }
@@ -81,14 +87,25 @@ pub enum Route<'a> {
     StatusText,
     /// `GET /api/status`: status as JSON.
     Status,
-    /// `POST /api/login`: checks the password (200 or 401).
+    /// `GET /api/login/challenge`: a login challenge (`openebus_api::auth`).
+    LoginChallenge,
+    /// `POST /api/login`: `{"nonce", "proof"}` (or `{"password"}` in plain
+    /// text, if allowed): on success a session cookie (200, else 401).
     Login,
+    /// `POST /api/login/button`: start a button login (a pending session
+    /// cookie; 409 while another one waits).
+    ButtonLogin,
+    /// `POST /api/logout`: end the session.
+    Logout,
     /// `POST /api/config`: change eBUS settings (JSON as the WebSocket API's).
     Config,
     /// `POST /api/wifi`: `{"ssid": .., "password": ..}`, then restart.
     Wifi,
     /// `POST /api/wifi/forget`: restart into the setup access point.
     WifiForget,
+    /// `POST /api/factory-reset`: `{"keep_wifi": bool}` (optional): delete
+    /// all settings, then restart.
+    FactoryReset,
     /// `POST /api/password`: `{"password": "..."}`, or `null` to remove it.
     Password,
     /// `POST /api/reboot`.
@@ -130,6 +147,7 @@ impl Route<'_> {
             Self::Config
                 | Self::Wifi
                 | Self::WifiForget
+                | Self::FactoryReset
                 | Self::Password
                 | Self::Reboot
                 | Self::UpdatesSet
@@ -152,9 +170,13 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
         ("GET", "/api/status") => Route::Status,
         ("GET", "/api/log") => Route::Log,
         ("POST", "/api/login") => Route::Login,
+        ("GET", "/api/login/challenge") => Route::LoginChallenge,
+        ("POST", "/api/login/button") => Route::ButtonLogin,
+        ("POST", "/api/logout") => Route::Logout,
         ("POST", "/api/config") => Route::Config,
         ("POST", "/api/wifi") => Route::Wifi,
         ("POST", "/api/wifi/forget") => Route::WifiForget,
+        ("POST", "/api/factory-reset") => Route::FactoryReset,
         ("POST", "/api/password") => Route::Password,
         ("POST", "/api/reboot") => Route::Reboot,
         ("GET", "/api/updates") => Route::Updates,
@@ -296,6 +318,9 @@ mod tests {
             route_of(b"POST /api/wifi/forget HTTP/1.1\r\n\r\n"),
             Route::WifiForget
         );
+        let reset = route_of(b"POST /api/factory-reset HTTP/1.1\r\n\r\n");
+        assert_eq!(reset, Route::FactoryReset);
+        assert!(reset.needs_password());
         for (req, route) in [
             (&b"GET /api/updates HTTP/1.1\r\n\r\n"[..], Route::Updates),
             (b"POST /api/updates HTTP/1.1\r\n\r\n", Route::UpdatesSet),
@@ -325,6 +350,8 @@ mod tests {
         let req =
             parse(b"POST /api/reboot HTTP/1.1\r\nAuthorization: Basic OmFiYw==\r\n\r\n").unwrap();
         assert_eq!(req.authorization, Some("Basic OmFiYw=="));
+        let req = parse(b"GET / HTTP/1.1\r\nCookie: oe_session=00\r\n\r\n").unwrap();
+        assert_eq!(req.cookie, Some("oe_session=00"));
     }
 
     #[test]

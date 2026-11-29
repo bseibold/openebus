@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Reproducible firmware build: builds the images of a git commit in a
+# container, so that the same commit gives byte-identical images on any
+# machine (your computer and the release workflow on GitHub). See
+# docs/releases.md.
+#
+# usage: tools/repro-build.sh [<commit-ish>] [<board>...]
+#   <commit-ish>  commit, tag or branch to build (default HEAD); only
+#                 committed files are used (git archive), never the
+#                 working tree
+#   <board>       ebus-v5, ebus-c6, ebus-c5 (default: all)
+# environment:
+#   OUT=<dir>              where the images go (default target/repro/<commit>)
+#   OPENEBUS_CHANNEL       release channel in the image (default dev)
+#   OPENEBUS_TRUSTED_KEYS  keys the firmware trusts (default: all in
+#                          firmware/keys/ of that commit, i.e. the test key)
+#   ENGINE=podman|docker   container engine (default: podman if found)
+#   EXPECT=<SHA256SUMS>    compare the result with these checksums (e.g. the
+#                          ones of a GitHub release); exit code 1 if they differ
+#
+# Output: unsigned images openebus-<board>-<version>.bin and SHA256SUMS.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+rev=${1:-HEAD}
+shift || true
+boards=("$@")
+[[ ${#boards[@]} -gt 0 ]] || boards=(ebus-v5 ebus-c6 ebus-c5)
+
+engine=${ENGINE:-}
+if [[ -z $engine ]]; then
+  if command -v podman >/dev/null; then engine=podman; else engine=docker; fi
+fi
+
+git=(git -C "$root")
+commit=$("${git[@]}" rev-parse --verify "$rev^{commit}")
+short=${commit:0:8}
+epoch=$("${git[@]}" log -1 --format=%ct "$commit")
+out=${OUT:-$root/target/repro/$short}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+
+# the build environment of that commit (its Containerfile), tagged by content
+containerfile=$("${git[@]}" show "$commit:tools/repro/Containerfile")
+tag="openebus-build:$(printf '%s' "$containerfile" | sha256sum | cut -c1-16)"
+if ! $engine image inspect "$tag" >/dev/null 2>&1; then
+  echo "building the build environment $tag"
+  printf '%s' "$containerfile" | $engine build --platform linux/amd64 -t "$tag" -f - "$root/tools/repro"
+fi
+
+echo "building ${boards[*]} of $short (channel ${OPENEBUS_CHANNEL:-dev}) into $out"
+"${git[@]}" archive --format=tar "$commit" |
+  $engine run --rm -i --platform linux/amd64 \
+    -v "$out:/out" \
+    -v openebus-cargo-registry:/usr/local/cargo/registry \
+    -v openebus-npm-cache:/root/.npm \
+    -e OPENEBUS_COMMIT="$short" \
+    -e OPENEBUS_COMMIT_TIME="$epoch" \
+    -e OPENEBUS_CHANNEL="${OPENEBUS_CHANNEL:-dev}" \
+    -e OPENEBUS_TRUSTED_KEYS="${OPENEBUS_TRUSTED_KEYS:-}" \
+    -e BOARDS="${boards[*]}" \
+    "$tag" bash -c 'tar -x -C /openebus && exec bash /openebus/tools/repro/build-inside.sh'
+
+if [[ -n ${EXPECT:-} ]]; then
+  expect=$(cd "$(dirname "$EXPECT")" && pwd)/$(basename "$EXPECT")
+  if (cd "$out" && sha256sum --quiet -c "$expect"); then
+    echo "identical to $EXPECT"
+  else
+    echo "DIFFERENT from $EXPECT" >&2
+    exit 1
+  fi
+fi

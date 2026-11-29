@@ -74,13 +74,16 @@ served by `python3 -m http.server`). Per board and channel:
   "build_time": 1795853138,
   "secure_version": 0,
   "commit": "5b6ef7fc",
+  "dirty": false,
   "size": 933888,
   "crc32": 2750441296,
   "file": "openebus-ebus-v5-0.2.0.bin"
 }
 ```
 
-`file` is relative to the manifest's directory. The manifest is **not**
+`file` is relative to the manifest's directory. `build_time` is the commit
+time, or with `dirty` (uncommitted changes; optional, default `false`) the
+time of the build. The manifest is **not**
 signed and only used to decide whether to download; every value that matters
 is checked again in the signed image (board, channel, build time, secure
 version) and the download is refused if they differ from the manifest.

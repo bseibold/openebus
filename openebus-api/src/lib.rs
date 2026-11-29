@@ -16,6 +16,8 @@
 
 extern crate alloc;
 
+pub mod auth;
+
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -132,10 +134,19 @@ pub enum ToDevice {
     /// Change settings (omitted fields stay unchanged); answered by a
     /// [`FromDevice::Config`] with the new settings.
     SetConfig(ConfigUpdate),
-    /// Log in with the device password (see [`FromDevice::Hello`]'s
-    /// `login_required`); answered by a [`FromDevice::Config`] on success or
-    /// a [`FromDevice::Error`] with [`ErrorCode::Unauthorized`].
+    /// Log in with the device password in plain text (see
+    /// [`FromDevice::Hello`]'s `login_required`); answered by a
+    /// [`FromDevice::Config`] on success or a [`FromDevice::Error`] with
+    /// [`ErrorCode::Unauthorized`]. Refused if the adapter does not allow
+    /// plain passwords; prefer [`ToDevice::LoginChallenge`].
     Login { password: String },
+    /// Ask for a [`FromDevice::Challenge`], to log in without sending the
+    /// password ([`auth`](crate::auth)).
+    LoginChallenge,
+    /// Log in with `proof` = [`auth::login_proof`](crate::auth::login_proof)
+    /// for the challenge's `nonce` (both hex); answered like
+    /// [`ToDevice::Login`].
+    LoginProof { nonce: String, proof: String },
 }
 
 impl ToDevice {
@@ -214,6 +225,9 @@ pub enum FromDevice {
         #[serde(default)]
         login_required: bool,
     },
+    /// Answer to [`ToDevice::LoginChallenge`]; the nonce is valid once,
+    /// for a minute.
+    Challenge(auth::Challenge),
     /// A telegram seen on the bus (own ones included).
     Telegram(TelegramMsg),
     /// Bytes on the bus that did not form a valid telegram.
