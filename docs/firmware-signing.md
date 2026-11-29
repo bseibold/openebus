@@ -470,5 +470,5 @@ digest.
 | `openebus-device/src/ota.rs` | `receive` (header check, streaming digest, signature check), `update_allowed` policy, `OtaError`; extra rules on a Secure Boot chip (`Running::secure_boot`) |
 | `openebus-device/src/secureboot.rs`, `firmware/src/secure_boot.rs` | raw eFuse values (read only) to `SecureBootState`: key slots, revocation, anti-rollback counter |
 | `openebus-cli` | `image keygen`, `sign`, `verify`, `show`, `key-id` |
-| `tools/ota-update.sh` | build, `save-image`, sign (`SIGNING_KEY`, default test key), verify, upload (`DRY_RUN=1`: stop before the upload) |
+| `tools/ota-update.sh` | build, `save-image`, sign (`SIGNING_KEY`, default test key), verify, log in (`OPENEBUS_PASSWORD`, challenge login), upload (`DRY_RUN=1`: stop before the upload) |
 | `firmware/keys/` | `test.pem`, `test.pub.pem`, release `*.pub.pem` |

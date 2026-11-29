@@ -307,6 +307,14 @@ button:disabled {
   background: var(--ok-bg);
   color: var(--ok);
 }
+.banner.dismissable {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.banner.dismissable > span {
+  flex: 1;
+}
 
 ul.plain {
   list-style: none;

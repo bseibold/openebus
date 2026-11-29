@@ -156,6 +156,7 @@ Used in `result.error` and `error.error`:
 | POST | `/api/factory-reset` | yes | `{}` or `{"keep_wifi": true}`: deletes all settings, restarts (409 while a new firmware is on trial); see [adapter.md](adapter.md#factory-reset) |
 | POST | `/api/password` | yes | set, change or remove the password, and `allow_plain`; see [Login and sessions](#login-and-sessions) |
 | POST | `/api/reboot` | yes | restarts (409 while a new firmware is on trial) |
+| POST | `/api/rollback/dismiss` | yes | hides `firmware.last_rollback` in the status; automatic updates still skip that firmware |
 | GET | `/api/updates` | – | settings and state of the automatic updates (the `updates` object below) |
 | POST | `/api/updates` | yes | `{"auto": false, "channel": "release", "server": "http://host/path", "interval_h": 24}`, any subset; answers the `updates` object, or 400 `{"error": ...}` (also: `auto` without a server) |
 | POST | `/api/updates/check` | yes | asks the update server now; answers the `updates` object (409 if busy, 400 without server) |
@@ -346,7 +347,9 @@ A chip that has keys burned but `enabled: false` lists them too.
 `PROGRESS:<received>,<total>` while writing, then `DONE:...` or
 `ERROR:...`. After `DONE`, the adapter closes the connection and restarts into the new
 firmware; a client can stop reading at the `DONE`/`ERROR` line.
-`tools/ota-update.sh` does all of this (it signs the image first).
+`tools/ota-update.sh` does all of this (it signs the image first and, with
+`OPENEBUS_PASSWORD`, logs in with the challenge and uploads with the session
+cookie).
 
 Optional `signature=skip` disables the signature check for this upload (any
 other value: 400). An openebus image must still be for the same

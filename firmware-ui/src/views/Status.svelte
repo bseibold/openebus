@@ -1,10 +1,22 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
+  import { api } from "../lib/api";
   import { device } from "../lib/device.svelte";
   import { bytes, uptime } from "../lib/format";
   import { i18n, t } from "../lib/i18n.svelte";
 
   const s = $derived(device.status);
+
+  let dismissing = $state(false);
+  async function dismissRollback() {
+    dismissing = true;
+    try {
+      await api.dismissRollback();
+      await device.refresh();
+    } finally {
+      dismissing = false;
+    }
+  }
 
   /** Badge (short), note (longer, wraps) and badge class for the boot self-check. */
   const signature = $derived.by(() => {
@@ -44,9 +56,12 @@
 
 {#if s}
   {#if s.firmware.last_rollback}
-    <p class="banner" role="alert">
-      {t("status.rolled_back", { build: s.firmware.last_rollback.build, reason: s.firmware.last_rollback.reason })}
-    </p>
+    <div class="banner dismissable" role="alert">
+      <span>{t("status.rolled_back", { build: s.firmware.last_rollback.build, reason: s.firmware.last_rollback.reason })}</span>
+      {#if !device.locked}
+        <button type="button" onclick={dismissRollback} disabled={dismissing}>{t("status.dismiss")}</button>
+      {/if}
+    </div>
   {/if}
   {#if s.firmware.trial}
     <p class="banner" role="status">

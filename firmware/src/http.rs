@@ -12,6 +12,7 @@
 //!   settings (but the network), restart
 //! - `POST /api/password`       `{"password": ".." | null}`
 //! - `POST /api/reboot`
+//! - `POST /api/rollback/dismiss`  hide the last rollback in the status
 //! - `GET /api/updates`, `POST /api/updates`  settings of the automatic updates
 //! - `POST /api/updates/check`, `POST /api/updates/install`
 //! - `POST /update?size=<bytes>&crc=<zlib crc32>[&signature=skip]`  firmware upload (OTA)
@@ -282,6 +283,10 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 }
                 Err(e) => error(socket, "500 Internal Server Error", e).await,
             }
+        }
+        Route::RollbackDismiss => {
+            crate::rollback::dismiss().await;
+            let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
         }
         Route::Password => {
             #[derive(serde::Deserialize)]

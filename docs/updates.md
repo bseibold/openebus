@@ -251,12 +251,15 @@ survives power loss). An update is activated as `New`.
    `oe_rb_reason`). Automatic updates skip a manifest with that build time
    (log `was rolled back before`, result `up-to-date`); a manual `POST
    /update` or a USB flash of it is allowed and clears the mark when that
-   build runs again.
+   build runs again. The mark also goes once a later build is confirmed
+   (after its trial, or at boot if it is already confirmed): it would skip
+   nothing then, and the status would show an old rollback.
 
 `GET /api/status` shows `firmware.trial` (`null` or `{"deadline_s": seconds
 left, "waiting_for": ["wifi", "ebus"]}`) and `firmware.last_rollback` (`null` or
 `{"build", "reason"}`); the web interface shows a banner for both, `/status`
-has `trial:` and `rolled back:` lines.
+has `trial:` and `rolled back:` lines. "Dismiss" on the rollback banner (`POST
+/api/rollback/dismiss`) hides it; the build is still skipped.
 
 Limits:
 

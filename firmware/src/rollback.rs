@@ -231,6 +231,7 @@ pub async fn boot(nvs: Option<&'static Nvs>) -> Option<Health> {
     match action {
         BootAction::Normal => {
             forget_rolled_back_if_running(own_time).await;
+            forget_rolled_back_if_superseded(own_time).await;
             clear_record();
             None
         }
@@ -342,6 +343,7 @@ pub async fn trial(required: Health) {
                     confirm(&mut layout.ota);
                 }
                 clear_record();
+                forget_rolled_back_if_superseded(own_build_time()).await;
                 critical_section::with(|cs| TRIAL.borrow(cs).set(None));
                 return;
             }
@@ -390,18 +392,36 @@ pub async fn load() {
     let Some(nvs) = critical_section::with(|cs| NVS.borrow(cs).get()) else {
         return;
     };
-    let (Ok(time), Ok(build)) = (
-        nvs.get::<u64>(&KEY_TIME).await,
-        nvs.get::<String>(&KEY_BUILD).await,
-    ) else {
+    let Ok(time) = nvs.get::<u64>(&KEY_TIME).await else {
         return;
     };
-    let reason = nvs.get::<String>(&KEY_REASON).await.unwrap_or_default();
-    info!("rollback: build {build} was rolled back before: {reason}");
+    // without the build (dismissed): still skipped, not shown
+    let last = match nvs.get::<String>(&KEY_BUILD).await {
+        Ok(build) => {
+            let reason = nvs.get::<String>(&KEY_REASON).await.unwrap_or_default();
+            info!("rollback: build {build} was rolled back before: {reason}");
+            Some(LastRollback { build, reason })
+        }
+        Err(_) => {
+            info!("rollback: the build of time {time} was rolled back before (dismissed)");
+            None
+        }
+    };
     critical_section::with(|cs| {
         ROLLED_BACK_TIME.borrow(cs).set(Some(time));
-        *LAST.borrow_ref_mut(cs) = Some(LastRollback { build, reason });
+        *LAST.borrow_ref_mut(cs) = last;
     });
+}
+
+/// Hides the last rollback in the status (`POST /api/rollback/dismiss`);
+/// automatic updates still skip that build.
+pub async fn dismiss() {
+    if let Some(nvs) = critical_section::with(|cs| NVS.borrow(cs).get()) {
+        for key in [&KEY_BUILD, &KEY_REASON] {
+            let _ = nvs.delete(key).await;
+        }
+    }
+    critical_section::with(|cs| *LAST.borrow_ref_mut(cs) = None);
 }
 
 /// The mark goes when that very build runs again (installed by hand or over
@@ -411,6 +431,22 @@ async fn forget_rolled_back_if_running(own_time: u64) {
         return;
     }
     info!("rollback: this build was rolled back before, installed again on purpose");
+    forget_rolled_back().await;
+}
+
+/// The mark also goes once a later build than the rolled-back one is
+/// confirmed: updates only go to later builds, so it no longer skips
+/// anything, and the status would report an old rollback as the last
+/// update.
+async fn forget_rolled_back_if_superseded(own_time: u64) {
+    if !rolled_back_build().is_some_and(|t| own_time > t) {
+        return;
+    }
+    info!("rollback: a later build than the rolled-back one is confirmed, forgetting it");
+    forget_rolled_back().await;
+}
+
+async fn forget_rolled_back() {
     if let Some(nvs) = critical_section::with(|cs| NVS.borrow(cs).get()) {
         for key in [&KEY_TIME, &KEY_BUILD, &KEY_REASON] {
             let _ = nvs.delete(key).await;

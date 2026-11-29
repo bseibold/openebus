@@ -110,6 +110,9 @@ pub enum Route<'a> {
     Password,
     /// `POST /api/reboot`.
     Reboot,
+    /// `POST /api/rollback/dismiss`: hide the last rollback in the status
+    /// (automatic updates still skip that firmware).
+    RollbackDismiss,
     /// `GET /api/updates`: settings and state of the automatic updates.
     Updates,
     /// `POST /api/updates`: change the settings (JSON, absent fields stay).
@@ -150,6 +153,7 @@ impl Route<'_> {
                 | Self::FactoryReset
                 | Self::Password
                 | Self::Reboot
+                | Self::RollbackDismiss
                 | Self::UpdatesSet
                 | Self::UpdatesCheck
                 | Self::UpdatesInstall
@@ -179,6 +183,7 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
         ("POST", "/api/factory-reset") => Route::FactoryReset,
         ("POST", "/api/password") => Route::Password,
         ("POST", "/api/reboot") => Route::Reboot,
+        ("POST", "/api/rollback/dismiss") => Route::RollbackDismiss,
         ("GET", "/api/updates") => Route::Updates,
         ("POST", "/api/updates") => Route::UpdatesSet,
         ("POST", "/api/updates/check") => Route::UpdatesCheck,
@@ -321,6 +326,9 @@ mod tests {
         let reset = route_of(b"POST /api/factory-reset HTTP/1.1\r\n\r\n");
         assert_eq!(reset, Route::FactoryReset);
         assert!(reset.needs_password());
+        let dismiss = route_of(b"POST /api/rollback/dismiss HTTP/1.1\r\n\r\n");
+        assert_eq!(dismiss, Route::RollbackDismiss);
+        assert!(dismiss.needs_password());
         for (req, route) in [
             (&b"GET /api/updates HTTP/1.1\r\n\r\n"[..], Route::Updates),
             (b"POST /api/updates HTTP/1.1\r\n\r\n", Route::UpdatesSet),

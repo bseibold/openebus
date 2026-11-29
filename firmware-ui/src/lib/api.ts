@@ -245,6 +245,7 @@ export const api = {
   mqtt: () => request<Mqtt>("GET", "/api/mqtt"),
   setMqtt: (update: MqttUpdate) => request<Mqtt>("POST", "/api/mqtt", update),
   reboot: () => request<unknown>("POST", "/api/reboot", {}),
+  dismissRollback: () => request<unknown>("POST", "/api/rollback/dismiss", {}),
   factoryReset: (keepWifi: boolean) => request<unknown>("POST", "/api/factory-reset", { keep_wifi: keepWifi }),
   values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`),
   library: () => request<{ types: LibraryType[] }>("GET", "/api/library"),
