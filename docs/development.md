@@ -213,7 +213,7 @@ npm test          # unit tests
 
 | Feature | Board | Chip | Status |
 |---|---|---|---|
-| `board-ebus-v5` (default) | eBUS Adapter Shield v5 | ESP32-C3 | tested: receiving, sending, arbitration |
+| `board-ebus-v5` (default) | eBUS Adapter Shield v5 | ESP32-C3 | tested: receiving, sending, arbitration; the button (GPIO9, shared with the blue LED) is not read: with bus traffic the pin read as pressed (`BUTTON_ON_BUS_LED = false` in `src/board/ebus_v5.rs`) |
 | `board-ebus-c6` | eBUS Adapter C6 Shield and C6 Stick | ESP32-C6 | **untested**: builds, never run on the hardware |
 | `board-ebus-c5` | eBUS Adapter C5 Shield | ESP32-C5 | **untested**: builds, never run on the hardware |
 
@@ -223,7 +223,8 @@ inverted, as on the v5), the arbitration advance (the v5 value, 0) and the
 LED levels (as on the v5: active low, open-drain; if wrong the LEDs stay
 dark). The RGB LED of these boards (one data pin, addressable) is not
 driven, so there is no network LED; the C6's eBUS LED has no documented pin
-and is not used either. Each module's documentation (`src/board/ebus_c6.rs`,
+and is not used either. Their buttons (C6: GPIO9, C5: GPIO28, own pins)
+are read as wired to ground, untested. Each module's documentation (`src/board/ebus_c6.rs`,
 `ebus_c5.rs`) says where each value comes from. Status and API show the
 board name with "untested board file".
 

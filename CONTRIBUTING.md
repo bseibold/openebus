@@ -19,8 +19,8 @@ documentation under restrictive terms).
 
 ## Before you send a change
 
-- `cargo fmt`, `cargo clippy --workspace -- -D warnings`, `cargo test --workspace`
-- firmware: `cd firmware && cargo clippy --release && cargo build --release`
+- `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (what CI runs)
+- firmware: `cd firmware && cargo clippy --release -- -D warnings && cargo build --release`
 - web interface: `cd firmware-ui && npm run check && npm test`
 - Firmware changes that touch the bus need a test on real hardware, or a
   clear note that they are untested.

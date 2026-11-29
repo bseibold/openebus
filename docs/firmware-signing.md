@@ -207,7 +207,9 @@ the signature check; the status shows it as signed by `owner: <name>`.
   60 s for a short press (like a firmware upload that is not signed by a
   trusted key), so a stolen password is not enough to make the adapter
   trust someone else's firmware. The console needs no press (it is
-  physical access already). Removing a key only needs the login.
+  physical access already). Removing a key only needs the login. On a
+  board without a button the firmware reads (the Shield v5 for now), keys
+  are added on the console only.
 - Stored in the settings (NVS key `oe_owner_keys`): a factory reset or
   erasing the flash removes them. Nothing is written to the chip's eFuses;
   with Secure Boot on, the bootloader still accepts only the chip's keys.
@@ -330,7 +332,9 @@ enough to install arbitrary firmware over the network: that takes
 someone at the device (or USB). The button confirms one thing at a time:
 while a button login waits for its press, such an upload is refused
 (`ERROR:the button is waiting to confirm something else ...`), and while an upload
-waits, a button login cannot start.
+waits, a button login cannot start. On a board without a button the
+firmware reads (the Shield v5 for now) such an upload ends with `ERROR:not
+confirmed ...` at once: use USB, or sign the image with an owner key.
 
 With `Skip`, any size is accepted. An image with an `OEFW` block must still
 parse and pass the update policy (board, chip), so an openebus image for
@@ -501,10 +505,12 @@ digest.
 |---|---|
 | `openebus-image/` (`no_std` + `alloc`) | metadata block, ESP image walk, signature sector parsing, key ids, streaming digest, RSA-PSS verification; behind feature `sign`: signing, key files |
 | `firmware/src/image.rs` | the block static in `.flash.appdesc.oefw`, trusted key ids from `build.rs`; boot self-check task (`self_check`, `signature()`) |
-| `firmware/build.rs` | metadata env vars (`OPENEBUS_COMMIT`, `_DIRTY`, `_BUILD_TIME`, `_CHANNEL`), trusted key ids |
+| `firmware/build.rs` | metadata env vars (`OPENEBUS_VERSION` from `git describe`, `OPENEBUS_COMMIT`, `_DIRTY`, `_BUILD_TIME`, `_CHANNEL`), trusted key ids |
+| `openebus-device/src/ownerkeys.rs`, `firmware/src/trust.rs` | owner keys: slots, storage, the trusted keys (compiled-in and owner) for uploads, server updates and the self-check |
 | `tools/flash.sh` | USB: save-image, sign app, `write-bin`, erase `otadata`, monitor |
 | `openebus-device/src/selfcheck.rs` | `SignatureStatus`, check of the flash image against the compiled block and the trusted keys |
-| `openebus-device/src/ota.rs` | `receive` (header check, streaming digest, signature check), `update_allowed` policy, `OtaError`; extra rules on a Secure Boot chip (`Running::secure_boot`) |
+| `openebus-device/src/ota.rs` | `receive` (header check, streaming digest, signature check, the button confirmation via `Confirm`), `update_allowed` policy, `OtaError`; extra rules on a Secure Boot chip (`Running::secure_boot`) |
+| `firmware/src/leds.rs` | `ConfirmButton`: the button confirms one thing at a time (upload, owner key; button logins in `auth.rs`) |
 | `openebus-device/src/secureboot.rs`, `firmware/src/secure_boot.rs` | raw eFuse values (read only) to `SecureBootState`: key slots, revocation, anti-rollback counter |
 | `openebus-cli` | `image keygen`, `sign`, `verify`, `show`, `key-id` |
 | `tools/ota-update.sh` | build, `save-image`, sign (`SIGNING_KEY`, default test key), verify, log in (`OPENEBUS_PASSWORD`, challenge login), upload (`DRY_RUN=1`: stop before the upload) |

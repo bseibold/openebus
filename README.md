@@ -132,13 +132,18 @@ in `hardware/` are untested sketches.
 
 Things to be aware of:
 
-- **The password travels in clear** over plain HTTP. Use the adapter in your
-  own network only. Without a password, anyone in your network can change
-  settings and, once sending is enabled, send on the bus.
+- **No TLS on the adapter.** The web interface, the CLI and the daemon log
+  in with a challenge, so the password itself is not sent, but whoever
+  can read or change the traffic can use the session. Use the adapter in
+  your own network only. Without a password, anyone in your network can
+  change settings and, once sending is enabled, send on the bus.
 - **Sending can affect your heating system.** Reading is harmless; writing
   registers changes settings. Know what a command does before sending it.
-- **OTA rollback is unverified** with the bundled bootloader: keep USB access
-  in mind when testing new firmware.
+- **A failed update rolls back** (the firmware does it, see
+  [updates.md](docs/updates.md#rollback)), but only for updates installed by
+  a firmware that has the rollback (from 2026-11-28 on): an update from an
+  older firmware has no trial. Keep USB access in mind when testing new
+  firmware.
 
 ## License
 

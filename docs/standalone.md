@@ -164,7 +164,7 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
   200 KB (the image is 1.62 MB of the 1.94 MB slot, with the compacted
   definitions).
 
-Tested on the XIAO with the replay build against a local mosquitto with
+Tested on an ESP32-C3 development board without eBUS hardware with the replay build against a local mosquitto with
 user and password: discovery and values arrive, changed values only on
 change, label topics, wrong password (`broker refused: not authorized`),
 broker restart (reconnect, everything published again). TLS (mosquitto
@@ -175,7 +175,7 @@ root; an unrelated CA and the CA of the other chain refused (`broker
 certificate not accepted`); without CA connected (unverified); the plain
 listener still works. Not tested: the name check (the test host's DNS name
 resolved to a stale address first), and the driver under bus load during a
-handshake (the XIAO has no bus).
+handshake (the test board has no bus).
 
 ## Testing without a bus
 

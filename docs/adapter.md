@@ -37,9 +37,10 @@ header badge shows whether the bus signal is present.
 | green | flashes on network activity (HTTP, WebSocket) |
 | red | blinks once per second while something is wrong: no WiFi connection, no bus signal, or a failed transmit check. Blue and green stay off meanwhile. |
 
-The button's feedback (see below) takes precedence: green blinks fast while
-a button login waits for the press, red is on while releasing the button
-would reset the WiFi.
+On boards whose button the firmware reads (not the Shield v5 for now, see
+below), the button's feedback takes precedence: green blinks fast while
+something waits for the press (a button login, an upload or a new signing
+key), red is on while releasing the button would reset the WiFi.
 
 ## Push button
 
@@ -171,8 +172,9 @@ check one (it derives the key on its SHA accelerator; the last right one is
 remembered, so following requests are fast). Switch
 them off once all your clients use the new login.
 
-A forgotten password: [log in with the button](#push-button) and set a new
-one, or remove it with `password clear` on the serial console.
+A forgotten password: remove it with `password clear` on the serial
+console, or [log in with the button](#push-button) and set a new one (not
+on the Shield v5, whose button the firmware does not read yet).
 
 ## Factory reset
 
@@ -257,11 +259,18 @@ check" and `NO_SIGNATURE_CHECK=1 tools/ota-update.sh <adapter>` does the same
 (add `SIGNING_KEY=none` to upload it unsigned). The board and chip of an
 openebus image are still checked, and the adapter then reports an unsigned, untrusted or
 invalid signature. Any other ESP32-C3 app image is accepted as well; such a
-foreign firmware has no way back over this path (recovery via USB).
+foreign firmware has no way back over this path (recovery via USB). Such an
+upload needs a press of the button on the adapter within 60 s after the
+upload (see [Push button](#push-button); not possible on the Shield v5 for
+now: use USB there, or sign your build with your own key, see
+[Owner keys](firmware-signing.md#owner-keys)).
 
 The image is written to the inactive app slot, its CRC-32 and signature are
-checked, and only then is it activated and the adapter restarted. A new firmware marks
-itself valid after it has run for 60 s with WiFi connected.
+checked, and only then is it activated and the adapter restarted. A new
+firmware is on trial: it confirms itself after 60 s with WiFi and an eBUS
+signal (each only if it was there before the update) and otherwise goes
+back to the previous firmware by itself ([updates.md](updates.md#rollback)).
+The status page shows a trial and the last rollback.
 
 ### Automatic updates from a server
 

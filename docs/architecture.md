@@ -283,21 +283,25 @@ check passed; until then a restart switches it off again.
   `openebus_device::api`. Each session subscribes to the `EVENTS` channel; a
   client that is too slow loses messages instead of blocking the bus.
 - **OTA**: `POST /update` streams the image into the inactive app slot,
-  checks its CRC-32 and its signature, and activates it. A new firmware marks
-  itself valid after running 60 s with WiFi. Images carry signed build
+  checks its CRC-32 and its signature, and activates it. A new firmware is on
+  trial: it confirms itself after 60 s with WiFi and an eBUS signal (each
+  only if it was there before the update), and rolls back by itself if that
+  has not happened 5 minutes after boot or it restarts before (see
+  [updates.md](updates.md#rollback)). Images carry signed build
   metadata and up to three RSA-3072 signatures (ESP32 Secure Boot V2 format): see
   [firmware-signing.md](firmware-signing.md). After boot the firmware
   verifies its own image in flash (`openebus_device::selfcheck`, task in
   `firmware/src/image.rs`) and reports the signers in the status.
-- **Settings**: eBUS settings and the password hash live in NVS, next to the
-  WiFi settings.
+- **Settings**: eBUS settings, the password key (PBKDF2), the owner's
+  signing keys, device bindings, MQTT and update settings live in NVS, next
+  to the WiFi settings.
 
 ### Flash layout (4 MB)
 
 | Partition | Offset | Size | Content |
 |---|---|---|---|
 | bootloader, partition table | 0x0 | | |
-| `nvs` | 0x9000 | 24 KB | WiFi network, eBUS settings, password hash |
+| `nvs` | 0x9000 | 24 KB | WiFi network and all other settings (see above) |
 | `ota_0` | 0x10000 | 1984 KB | app slot 1 |
 | `otadata` | 0x200000 | 8 KB | which slot boots |
 | `ota_1` | 0x210000 | 1984 KB | app slot 2 |

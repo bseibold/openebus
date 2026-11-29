@@ -302,9 +302,9 @@ Limits:
 | `openebus-cli` | `image publish` |
 
 Measured: +60 KB image size for HTTP (937984 to 999424 bytes signed), about
-30 KB/s download on the XIAO test device, RSA verification 145 ms.
+30 KB/s download on an ESP32-C3 development board without eBUS hardware, RSA verification 145 ms.
 
-HTTPS and redirects (XIAO test device): the signed image grows from 999424 to
+HTTPS and redirects (same board): the signed image grows from 999424 to
 1097728 bytes (+96 KB, the slot is 2031616 bytes); without `tls` the
 redirect code alone costs about 8 KB. The TLS 1.3 handshake takes about 145 ms
 (P-256 in software) and about 24 KB of heap; free heap is about 88 KB idle,

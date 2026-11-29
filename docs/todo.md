@@ -12,7 +12,7 @@ connection is encrypted but the broker is not verified; no date check.
 1. **Self-signed broker certificates.** Pasting the broker's own
    self-signed certificate as "CA" should already work (the chain check sees
    a certificate signed by itself; the handshake signature uses the same
-   key): pinning without extra code. To do: test it on the XIAO, and fix the
+   key): pinning without extra code. To do: test it on an adapter, and fix the
    UI hint (`mqtt.ca_hint`), which says "not the broker's own certificate".
 2. **Built-in Let's Encrypt roots** (ISRG Root X1 and X2, about 2 KB of
    flash), for the Home Assistant Mosquitto add-on with a Let's Encrypt
@@ -41,8 +41,8 @@ Untested so far:
 
 - The host name check (the test host's DNS name resolved to a stale address
   first).
-- The eBUS driver under bus traffic during a 5.5 s handshake (the XIAO has no
-  bus; the driver runs in the interrupt executor since the TLS work).
+- The eBUS driver under bus traffic during a 5.5 s handshake (the test board had
+  no bus; the driver runs in the interrupt executor since the TLS work).
 
 ## Size and memory
 

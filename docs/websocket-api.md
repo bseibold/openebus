@@ -82,7 +82,7 @@ plain passwords are allowed). Otherwise they are answered with
 Fields marked `?` are left out when empty or false.
 
 ```json
-{"type":"hello","protocol":1,"firmware":"0.1.0 (a1b2c3d4, committed 20261122-163212)","board":"eBUS Adapter Shield v5 (ESP32-C3)","config":{"address":"ff","tx_enabled":false,"lockout":3,"retries":3},"login_required":true}
+{"type":"hello","protocol":1,"firmware":"0.2.0 (a1b2c3d4, committed 20261122-163212)","board":"eBUS Adapter Shield v5 (ESP32-C3)","config":{"address":"ff","tx_enabled":false,"lockout":3,"retries":3},"login_required":true}
 {"type":"status","signal":true}
 {"type":"telegram","ts":81234,"src":"30","dst":"08","pb":"50","sb":"22","data":"cc0c00","response":"5300"}
 {"type":"telegram","ts":81530,"src":"10","dst":"76","pb":"07","sb":"04","data":"","unanswered":true}
@@ -211,7 +211,9 @@ are their ASCII bytes, `HMAC` is HMAC-SHA256.
   press always confirms the login its user started; the status shows
   `button_pending_s` to everyone. The client polls `GET /api/status` until
   `session.pending` is false. A button session may set a new password
-  without the old one (that is its purpose).
+  without the old one (that is its purpose). Not on a board without a
+  button the firmware reads (the Shield v5 for now): there the request is
+  refused (409).
 - **Password** (`POST /api/password`, one of):
 
   | Body | Allowed |
@@ -256,8 +258,8 @@ and (at debug level) bus telegrams.
 
 ```text
 --- boot 4, reset reason CpuSw, log kept ---
-   0.021 INFO  openebus-firmware 0.1.0 (5b6ef7fc-dirty, built 20261128-081200) on ...
-  12.340 INFO  WiFi connected, ip 10.0.2.136
+   0.021 INFO  openebus-firmware 0.2.0-5-g5b6ef7fc-dirty (built 20261128-081200) on ...
+  12.340 INFO  WiFi connected, ip 192.168.1.50
 ```
 
 ### Status JSON

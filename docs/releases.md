@@ -109,6 +109,20 @@ could sign firmware for every adapter.
 
 ## Making a release
 
+Once, before the first release:
+
+- generate the release keys on the offline signing machine (`openebus image
+  keygen release-1`, and `release-2` as the backup, see [Release
+  keys](#release-keys)) and commit only `firmware/keys/release-*.pub.pem`;
+- set the repository variable `OPENEBUS_RELEASE_KEYS` (Settings → Secrets
+  and variables → Actions → Variables), e.g. `release-1,release-2`: names
+  of public keys, not a secret. The workflow refuses to run without it, and
+  with the test key in it;
+- optionally, protect the GitHub environment `release` (created by the first
+  run) with a required reviewer, so a tag alone does not start a build.
+
+Then, for each release:
+
 1. Set the version in `firmware/Cargo.toml`, commit, tag `v<version>` and
    push the tag. The release workflow (`.github/workflows/release.yml`, in
    the GitHub environment `release`) builds all boards with
