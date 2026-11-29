@@ -10,8 +10,46 @@ flowchart LR
     ci --> cmp{"SHA256SUMS<br/>equal?"}
     local --> cmp
     cmp -->|yes| sign["signing machine (offline):<br/>tools/release-sign.sh"]
-    sign --> pub["upload signed images,<br/>publish release and update server"]
+    sign --> pub["upload signed images,<br/>publish the release"]
+    pub --> pages["update server workflow:<br/>signature check,<br/>GitHub Pages"]
 ```
+
+**Channels.** A stable tag (`v1.2.3`) builds every board twice, for the
+channels `release` and `beta`, so adapters on beta get stable releases too
+(an adapter accepts only images of its own channel). A pre-release tag
+(`v1.2.3-beta.1`, a semver version with `-`) builds only `beta`, and the
+GitHub release is marked as a pre-release. Images are named
+`openebus-<board>-<version>-<channel>.bin`.
+
+**The update server** is GitHub Pages:
+`https://bseibold.github.io/openebus/updates/<board>/<channel>/manifest.json`
+and the image next to it, the default server compiled into the firmware
+(`OPENEBUS_UPDATE_SERVER`, see [updates.md](updates.md)). The workflow
+`.github/workflows/pages.yml` rebuilds it whenever a release is published
+(and by hand): `release` gets the newest stable release, `beta` the newest
+release of all. It checks every image against the release keys
+(`OPENEBUS_RELEASE_KEYS`) and stops at the first that is not signed by one,
+so nothing unsigned or test-signed reaches an adapter. Automatic updates are
+off on the adapters by default; the server is only the preset.
+
+**The web flasher** is the start page of the same site
+(`https://bseibold.github.io/openebus/`, made by
+`tools/pages/build_flasher.py`): one install button per board and channel,
+using [ESP Web Tools](https://github.com/esphome/esp-web-tools) (pinned
+version, served from the site itself, no CDN). A USB install writes what
+`tools/flash.sh` writes: bootloader and partition table at `0x0` (the
+release's `boot-<board>-<version>.bin`, built with the images, unsigned like
+any bootloader without Secure Boot), the signed image at `0x10000` and an
+empty `otadata`, so the chip starts the new firmware; the settings stay
+unless the user chooses to erase. After the install, the flasher sets up
+the WiFi over Improv Wi-Fi ([adapter.md](adapter.md#serial-console)). The
+installer puts the chip into download mode over USB by itself; holding the
+button is only for a chip it cannot reach, and then the C3 stays in
+download mode across the installer's reset (the strapping pins are read
+only on power-on and RTC watchdog resets; esptool-js has no watchdog reset
+for the C3), so the page says to replug it.
+The development board `devkit-c3` appears on the page only if a build of it
+is published (the release builds do not include it).
 
 ## CI (`.github/workflows/ci.yml`)
 
@@ -57,7 +95,10 @@ tools/repro-build.sh HEAD ebus-v5           # one board
   script passes it as `OPENEBUS_DESCRIBE`): `1.2.3` for the tagged commit,
   `1.2.3-5-g34cad8f3` after it. So verifying needs the same tags: fetch
   them (`git fetch --tags`) before building a commit someone else built.
-- Output: unsigned `openebus-<board>-<version>.bin` and `SHA256SUMS`.
+- Output: unsigned `openebus-<board>-<version>-<channel>.bin`, per board
+  `boot-<board>-<version>.bin` (bootloader and partition table, for the web
+  flasher) and `SHA256SUMS` over all of them. The signing script signs only
+  the `openebus-*.bin`.
   `EXPECT=<SHA256SUMS>` compares with given checksums (exit code 1 if
   different).
 
@@ -119,22 +160,25 @@ Once, before the first release:
   of public keys, not a secret. The workflow refuses to run without it, and
   with the test key in it;
 - optionally, protect the GitHub environment `release` (created by the first
-  run) with a required reviewer, so a tag alone does not start a build.
+  run) with a required reviewer, so a tag alone does not start a build;
+- switch on GitHub Pages: Settings → Pages → Source "GitHub Actions" (the
+  update server).
 
 Then, for each release:
 
 1. Set the version in `firmware/Cargo.toml`, commit, tag `v<version>` and
    push the tag. The release workflow (`.github/workflows/release.yml`, in
    the GitHub environment `release`) builds all boards with
-   `tools/repro-build.sh` (channel `release`, the release keys), records
-   build provenance and creates a **draft** release with the unsigned images
-   and `SHA256SUMS`.
+   `tools/repro-build.sh` (channels `release` and `beta`, or only `beta` for
+   a pre-release; trusting the release keys), records build provenance and
+   creates a **draft** release with the unsigned images and `SHA256SUMS`.
 2. On your computer, build the same tag and compare:
 
    ```sh
    gh release download v1.2.3 -p SHA256SUMS -D /tmp/ci
-   OPENEBUS_CHANNEL=release OPENEBUS_TRUSTED_KEYS=release-1,release-2 \
+   OPENEBUS_CHANNEL=release,beta OPENEBUS_TRUSTED_KEYS=release-1,release-2 \
      EXPECT=/tmp/ci/SHA256SUMS OUT=release-v1.2.3 tools/repro-build.sh v1.2.3
+   # a pre-release: OPENEBUS_CHANNEL=beta
    ```
 
    "identical" means the images are exactly what this source gives; the
@@ -152,9 +196,10 @@ Then, for each release:
    (`cargo build --release -p openebus-cli`, `target/release/openebus`) and
    set `OPENEBUS_CLI=<path>`.
 4. Back online: replace the unsigned images of the draft with the signed
-   ones (`gh release upload v1.2.3 release-v1.2.3/signed/* --clobber`),
-   publish the release, and put the images on the update server
-   (`openebus image publish`, see [updates.md](updates.md)).
+   ones (`gh release upload v1.2.3 release-v1.2.3/signed/* --clobber`) and
+   publish the release. That starts the update server workflow, which puts
+   the signed images on GitHub Pages; adapters with automatic updates on
+   install them within their check interval.
 
 What a signature then says: the image is the reproducible build of that
 tag, checked by you on your own machine, and signed with a key that was

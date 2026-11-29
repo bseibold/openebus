@@ -22,7 +22,7 @@ the web interface's update page. They survive firmware updates.
 |---|---|---|
 | `auto` | `false` | check and install updates by itself |
 | `channel` | the running build's channel (`OPENEBUS_CHANNEL`, e.g. `release`) | which channel to follow: `release`, `beta`, `dev`, or any name of 1..15 characters `[a-z0-9-]` a server offers |
-| `server` | none, or the build's `OPENEBUS_UPDATE_SERVER` | base URL, `http://` or `https://host[:port]/path`; empty = the build's default |
+| `server` | the build's `OPENEBUS_UPDATE_SERVER`: the project's server `https://bseibold.github.io/openebus/updates` | base URL, `http://` or `https://host[:port]/path`; empty = the build's default |
 | `interval_h` | 24 | hours between checks (1..168) |
 
 Without a server (no default compiled in and none set) automatic updates
@@ -30,8 +30,11 @@ cannot be switched on; the API answers with an error and the web interface
 says why. `server` and `channel` are stored as typed; an empty value means
 "the build's default" (so a later firmware with another default is followed).
 `interval_h` counts real hours; a test build can shorten the hour with
-`OPENEBUS_UPDATE_HOUR_SECS` (see below). There is no official update server yet; `OPENEBUS_UPDATE_SERVER` is
-empty until there is one.
+`OPENEBUS_UPDATE_HOUR_SECS` (see below). The project's update server is
+GitHub Pages, filled by the release process ([releases.md](releases.md)):
+channels `release` and `beta`. A development build follows its own channel
+`dev` by default, which that server does not offer (a check reports "not
+found").
 
 A manual check (`POST /api/updates/check`) works with `auto` off too; it only
 reports what is available and answers with the `updates` object. `POST
@@ -47,7 +50,7 @@ or `400 {"error": ...}`. Changes need the password, reading does not (as
 `/api/status`).
 
 Build-time defaults (environment of `cargo build`): `OPENEBUS_UPDATE_SERVER`
-(default server URL, empty), `OPENEBUS_CHANNEL` (default channel, as in the
+(default server URL, the project's GitHub Pages; set it empty for none), `OPENEBUS_CHANNEL` (default channel, as in the
 image), and for tests `OPENEBUS_UPDATE_FIRST_CHECK_SECS` (first check after
 boot, default 300) and `OPENEBUS_UPDATE_HOUR_SECS` (seconds per "hour" of
 `interval_h`, default 3600, e.g. 60 to see an automatic update within

@@ -73,6 +73,15 @@ Connect USB and open the serial port with any terminal program (`picocom`,
 `screen`, PuTTY; any baud rate). The console works from boot on, also while
 the WiFi setup access point is open, and shows the log.
 
+The same port speaks [Improv Wi-Fi](https://www.improv-wifi.com/serial/),
+which the [web flasher](https://bseibold.github.io/openebus/) uses to set
+up the WiFi: device info, the networks seen by the setup scan, and the
+network to join. Without a saved network the adapter joins it at once and
+reports its address, without a restart (the WiFi manager's setup mode,
+`esp_hal_wifimanager::provision`); with a saved one it saves the new one and
+restarts. Improv packets (`IMPROV` at the start of a line) are not console
+input (`openebus_device::improv`).
+
 | Command | Does |
 |---|---|
 | `status` | firmware (including signature check), WiFi, password, bus counters |
@@ -281,10 +290,10 @@ check (1 to 168 hours), then switch it on. *Check now* only asks the server,
 *Install* installs what it offers. Server updates must be signed by a trusted
 key, must be newer than the running firmware (no downgrades) and belong to
 the selected channel and board; an install waits while a WebSocket client is
-sending on the eBUS. Over HTTP only for now (`https://` is refused until the
-TLS transport is added); there is no official server yet, so without your own
-(`OPENEBUS_UPDATE_SERVER` at build time, or the setting) it cannot be
-switched on. The status page and `/status` show the last check and result.
+sending on the eBUS. The server is preset to the project's update server
+(GitHub Pages, channels `release` and `beta`); `http://` and `https://`
+(TLS 1.3, the images are signed, so the certificate is not checked) both
+work. The status page and `/status` show the last check and result.
 
 To make an image by hand: `espflash save-image --chip esp32c3
 target/riscv32imc-unknown-none-elf/release/openebus-firmware openebus.bin` in

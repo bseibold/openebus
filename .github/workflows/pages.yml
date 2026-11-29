@@ -1,0 +1,106 @@
+# The project's GitHub Pages site: the update server
+# (https://<owner>.github.io/openebus/updates/<board>/<channel>/manifest.json
+# and the image, as the adapters fetch them, docs/updates.md) and the web
+# flasher (index.html, tools/pages/build_flasher.py). Runs when a release is published (after its unsigned
+# images were replaced by the signed ones, docs/releases.md) and by hand.
+#
+# Channel release: the newest stable release. Channel beta: the newest
+# release of all, stable or pre-release (a stable release has beta images
+# too). Only images signed by a release key (vars.OPENEBUS_RELEASE_KEYS) are
+# published; anything else stops the workflow, so an unsigned or test-key
+# image never reaches an adapter.
+name: Update server
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}updates/
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
+          rustup toolchain install "$version" --profile minimal
+          rustup default "$version"
+      - uses: Swatinem/rust-cache@v2
+      - name: openebus CLI
+        run: cargo build --release --locked -p openebus-cli
+      - name: Release keys
+        id: keys
+        env:
+          KEYS: ${{ vars.OPENEBUS_RELEASE_KEYS }}
+        run: |
+          if [[ -z "$KEYS" || ",$KEYS," == *",test,"* ]]; then
+            echo "OPENEBUS_RELEASE_KEYS must name the release keys (not test)" >&2
+            exit 1
+          fi
+          trust=""
+          IFS=, read -ra names <<<"$KEYS"
+          for name in "${names[@]}"; do
+            [[ -f firmware/keys/$name.pub.pem ]] || { echo "missing firmware/keys/$name.pub.pem" >&2; exit 1; }
+            trust="$trust --trust firmware/keys/$name.pub.pem"
+          done
+          echo "trust=$trust" >> "$GITHUB_OUTPUT"
+      - name: Images of the newest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # published releases (no drafts), newest first
+          gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '[.[] | select(.draft | not)] | sort_by(.published_at) | reverse' > releases.json
+          stable=$(jq -r '[.[] | select(.prerelease | not)][0].tag_name // empty' releases.json)
+          newest=$(jq -r '.[0].tag_name // empty' releases.json)
+          echo "release channel: ${stable:-none}, beta channel: ${newest:-none}"
+          mkdir -p images boot
+          if [[ -n $stable ]]; then
+            gh release download "$stable" -p 'openebus-*-release.bin' -D images
+            gh release download "$stable" -p 'boot-*.bin' -D boot --clobber
+          fi
+          if [[ -n $newest ]]; then
+            gh release download "$newest" -p 'openebus-*-beta.bin' -D images
+            gh release download "$newest" -p 'boot-*.bin' -D boot --clobber
+          fi
+          ls -l images boot
+      - name: Check the signatures and lay out the server
+        run: |
+          shopt -s nullglob
+          images=(images/*.bin)
+          [[ ${#images[@]} -gt 0 ]] || { echo "no images to publish" >&2; exit 1; }
+          for image in "${images[@]}"; do
+            # a valid signature by a release key, or the workflow stops
+            target/release/openebus image verify ${{ steps.keys.outputs.trust }} "$image"
+            target/release/openebus image publish --server-dir site/updates "$image"
+          done
+          find site -type f | sort
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.1
+      - name: Web flasher
+        run: |
+          # ESP Web Tools, pinned, served from this site (no CDN)
+          npm pack esp-web-tools@10.5.2 --silent
+          tar xzf esp-web-tools-10.5.2.tgz
+          cp package/LICENSE package/dist/web/LICENSE
+          python3 tools/pages/build_flasher.py site boot package/dist/web "$GITHUB_REPOSITORY"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4

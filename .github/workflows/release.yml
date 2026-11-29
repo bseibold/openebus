@@ -1,7 +1,10 @@
-# Release images for a version tag (v1.2.3): reproducible, unsigned builds of
-# every board in a draft GitHub release, with build provenance. Signing
-# happens offline afterwards (docs/releases.md); this workflow never sees a
-# release key.
+# Release images for a version tag: reproducible, unsigned builds of every
+# board in a draft GitHub release, with build provenance. A stable tag
+# (v1.2.3) builds the channels release and beta (beta users get stable
+# releases too), a pre-release tag (v1.2.3-beta.1) only beta and marks the
+# release as a pre-release. Signing happens offline afterwards
+# (docs/releases.md); this workflow never sees a release key. Publishing the
+# release puts the signed images on the update server (pages.yml).
 name: Release
 
 on:
@@ -30,6 +33,14 @@ jobs:
             exit 1
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # semver: a pre-release version has a "-" (1.2.3-beta.1)
+          if [[ $version == *-* ]]; then
+            echo "channels=beta" >> "$GITHUB_OUTPUT"
+            echo "prerelease=--prerelease" >> "$GITHUB_OUTPUT"
+          else
+            echo "channels=release,beta" >> "$GITHUB_OUTPUT"
+            echo "prerelease=" >> "$GITHUB_OUTPUT"
+          fi
       - name: Release keys
         env:
           KEYS: ${{ vars.OPENEBUS_RELEASE_KEYS }}
@@ -47,7 +58,7 @@ jobs:
         env:
           ENGINE: docker
           OUT: out
-          OPENEBUS_CHANNEL: release
+          OPENEBUS_CHANNEL: ${{ steps.version.outputs.channels }}
           OPENEBUS_TRUSTED_KEYS: ${{ vars.OPENEBUS_RELEASE_KEYS }}
         run: tools/repro-build.sh "$GITHUB_SHA"
       - uses: actions/attest-build-provenance@v2
@@ -58,13 +69,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
-            echo "Unsigned images of ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::8}), built with"
-            echo "\`tools/repro-build.sh\`. Not for installing until signed."
+            echo "Unsigned images of ${GITHUB_REF_NAME} (commit ${GITHUB_SHA::8}, channels"
+            echo "${{ steps.version.outputs.channels }}), built with \`tools/repro-build.sh\`."
+            echo "Not for installing until signed."
             echo
             echo '```'
             cat out/SHA256SUMS
             echo '```'
           } > notes.md
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag ${{ steps.version.outputs.prerelease }} \
             --title "openebus ${{ steps.version.outputs.version }}" --notes-file notes.md \
             out/*.bin out/SHA256SUMS

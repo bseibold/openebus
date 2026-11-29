@@ -9,7 +9,8 @@
 #   <key.pem>  private release key(s); one signature block each
 #   OPENEBUS_CLI=<binary>  use this `openebus` binary instead of `cargo run`
 #
-# Output: <dir>/signed/openebus-*.bin and <dir>/signed/SHA256SUMS.
+# Output: <dir>/signed/openebus-*.bin (signed), the boot-*.bin copied as they
+# are (bootloader and partition table, not signed) and <dir>/signed/SHA256SUMS.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,4 +47,8 @@ for image in "$dir"/openebus-*.bin; do
   openebus image verify "${trust[@]}" "$out" >/dev/null
   echo "signed $(basename "$out")"
 done
-(cd "$dir/signed" && sha256sum -- openebus-*.bin > SHA256SUMS)
+shopt -s nullglob
+for boot in "$dir"/boot-*.bin; do
+  cp "$boot" "$dir/signed/"
+done
+(cd "$dir/signed" && sha256sum -- *.bin > SHA256SUMS)

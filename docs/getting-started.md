@@ -16,8 +16,8 @@ flowchart LR
   ([development.md](development.md#boards)). Other ESP32 boards can be added
   with a board file, see
   [development.md](development.md#adding-a-board).
-- A computer with [Rust](https://rustup.rs/) (1.95 or newer) for building, and
-  a USB cable for the first flash.
+- A USB cable for the first flash, and Chrome or Edge for the web flasher;
+  or, to build it yourself, [Rust](https://rustup.rs/) (1.95 or newer).
 - [Node.js](https://nodejs.org/) 20 or newer, to build the web interfaces
   (optional: without it, the firmware and daemon still build, but without UI).
 - For the daemon: a Linux machine that is always on (a server, a Raspberry
@@ -25,13 +25,25 @@ flowchart LR
 
 ## 1. Flash the firmware
 
-Once per adapter, over USB:
+Once per adapter, over USB. The easiest way is the **web flasher**:
+<https://bseibold.github.io/openebus/> in Chrome or Edge (Web Serial).
+Choose the board and the channel (`release`, or `beta` for pre-releases),
+select the adapter's serial port, done: the installer switches the chip into
+download mode by itself. Only if it cannot reach the chip (a new or broken
+board), disconnect it from the eBUS and hold the button while plugging in
+the USB cable (the chip reads it only when it powers up). The C3 keeps that
+download mode across the installer's reset until it loses power, so replug
+it after such an install. It installs the signed release
+images; the adapter then fetches later updates from the same site if you
+switch on automatic updates.
+
+To build it yourself instead:
 
 ```sh
 rustup target add riscv32imc-unknown-none-elf
 cargo install espflash --locked
 
-git clone <repository-url> openebus
+git clone https://github.com/bseibold/openebus.git
 cd openebus/firmware
 cargo run --release
 ```
@@ -48,7 +60,13 @@ All later updates go over WiFi (see [adapter.md](adapter.md#firmware-updates)).
 
 ## 2. Join your WiFi
 
-Without a saved network, the adapter opens an open access point named
+**With the web flasher:** right after the install it offers *Connect to
+Wi-Fi* with the networks the adapter sees (Improv Wi-Fi over USB) and then
+shows the adapter's address. (If you had to hold the button to install,
+unplug and replug the adapter first and click the install button again:
+see below.)
+
+**Otherwise:** without a saved network, the adapter opens an open access point named
 **`openebus-XXXXXX`** (the last six hex digits of its MAC address).
 
 1. Connect a phone or laptop to it. The setup page opens by itself

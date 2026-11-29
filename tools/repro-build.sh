@@ -11,14 +11,16 @@
 #   <board>       ebus-v5, ebus-c6, ebus-c5 (default: all)
 # environment:
 #   OUT=<dir>              where the images go (default target/repro/<commit>)
-#   OPENEBUS_CHANNEL       release channel in the image (default dev)
+#   OPENEBUS_CHANNEL       release channel(s) in the images, comma-separated
+#                          (default dev); a release builds "release,beta" 
 #   OPENEBUS_TRUSTED_KEYS  keys the firmware trusts (default: all in
 #                          firmware/keys/ of that commit, i.e. the test key)
 #   ENGINE=podman|docker   container engine (default: podman if found)
 #   EXPECT=<SHA256SUMS>    compare the result with these checksums (e.g. the
 #                          ones of a GitHub release); exit code 1 if they differ
 #
-# Output: unsigned images openebus-<board>-<version>.bin and SHA256SUMS.
+# Output: unsigned images openebus-<board>-<version>-<channel>.bin and
+# SHA256SUMS.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,6 +33,11 @@ engine=${ENGINE:-}
 if [[ -z $engine ]]; then
   if command -v podman >/dev/null; then engine=podman; else engine=docker; fi
 fi
+
+IFS=, read -ra channel_list <<<"${OPENEBUS_CHANNEL:-dev}"
+for channel in "${channel_list[@]}"; do
+  [[ $channel =~ ^[a-z0-9-]{1,15}$ ]] || { echo "invalid channel \"$channel\"" >&2; exit 2; }
+done
 
 git=(git -C "$root")
 commit=$("${git[@]}" rev-parse --verify "$rev^{commit}")
@@ -51,7 +58,7 @@ if ! $engine image inspect "$tag" >/dev/null 2>&1; then
   printf '%s' "$containerfile" | $engine build --platform linux/amd64 -t "$tag" -f - "$root/tools/repro"
 fi
 
-echo "building ${boards[*]} of $short (${describe:-no tag}, channel ${OPENEBUS_CHANNEL:-dev}) into $out"
+echo "building ${boards[*]} of $short (${describe:-no tag}, channel(s) ${OPENEBUS_CHANNEL:-dev}) into $out"
 "${git[@]}" archive --format=tar "$commit" |
   $engine run --rm -i --platform linux/amd64 \
     -v "$out:/out" \
@@ -61,7 +68,7 @@ echo "building ${boards[*]} of $short (${describe:-no tag}, channel ${OPENEBUS_C
     -e OPENEBUS_COMMIT_TIME="$epoch" \
     -e SOURCE_DATE_EPOCH="$epoch" \
     -e OPENEBUS_DESCRIBE="$describe" \
-    -e OPENEBUS_CHANNEL="${OPENEBUS_CHANNEL:-dev}" \
+    -e CHANNELS="${OPENEBUS_CHANNEL:-dev}" \
     -e OPENEBUS_TRUSTED_KEYS="${OPENEBUS_TRUSTED_KEYS:-}" \
     -e BOARDS="${boards[*]}" \
     "$tag" bash -c 'tar -x -C /openebus && exec bash /openebus/tools/repro/build-inside.sh'

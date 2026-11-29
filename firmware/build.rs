@@ -473,13 +473,18 @@ fn trusted_keys() {
 }
 
 /// Compile-time defaults of the automatic updates (`docs/updates.md`):
-/// `OPENEBUS_UPDATE_SERVER` (default server URL, empty = none),
+/// `OPENEBUS_UPDATE_SERVER` (default server URL, the project's GitHub Pages;
+/// set it empty for none),
 /// `OPENEBUS_UPDATE_FIRST_CHECK_SECS` (first check after boot, default 300)
 /// and `OPENEBUS_UPDATE_HOUR_SECS` (length of the "hour" of `interval_h` in
 /// seconds, default 3600; smaller values only for testing).
 fn update_settings() {
     for (name, default) in [
-        ("OPENEBUS_UPDATE_SERVER", ""),
+        // the project's update server (GitHub Pages, .github/workflows/pages.yml)
+        (
+            "OPENEBUS_UPDATE_SERVER",
+            "https://bseibold.github.io/openebus/updates",
+        ),
         ("OPENEBUS_UPDATE_FIRST_CHECK_SECS", "300"),
         ("OPENEBUS_UPDATE_HOUR_SECS", "3600"),
     ] {
