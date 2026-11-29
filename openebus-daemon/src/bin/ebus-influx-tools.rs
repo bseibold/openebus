@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use ebus_decode::{Definitions, Frame};
+use openebus::{Adapter, Event};
 use openebus_daemon::clock;
 use openebus_daemon::config::Config;
 use openebus_daemon::plugins::influxdb::sink::{RAW_MEASUREMENT, Sink};
@@ -14,8 +16,6 @@ use openebus_daemon::plugins::influxdb::stored::RawHistory;
 use openebus_daemon::plugins::influxdb::write::{Endpoint, Full, Target, Writer};
 use openebus_daemon::plugins::influxdb::{InfluxConfig, correlate};
 use openebus_daemon::util::{millis, parse_utc};
-use ebus_decode::{Definitions, Frame};
-use openebus::{Adapter, Event};
 
 #[derive(Parser)]
 #[command(

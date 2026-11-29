@@ -173,7 +173,8 @@ mod tests {
 
     #[test]
     fn parses_example() {
-        let config: Config = toml::from_str(include_str!("../openebus-daemon.example.toml")).unwrap();
+        let config: Config =
+            toml::from_str(include_str!("../openebus-daemon.example.toml")).unwrap();
         assert!(matches!(config.adapter, AdapterConfig::Openebus { .. }));
         assert_eq!(config.api.port, 8090);
         assert_eq!(config.api.anonymous, [Permission::Read]);
