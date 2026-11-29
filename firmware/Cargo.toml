@@ -42,6 +42,9 @@ board-ebus-v5 = ["esp32c3"]
 # --target riscv32imac-unknown-none-elf.
 board-ebus-c6 = ["esp32c6"]
 board-ebus-c5 = ["esp32c5"]
+# ESP32-C3 development boards (Seeed XIAO ESP32-C3 ...): v5 eBUS pins, no
+# LEDs, BOOT button on GPIO9. For development without an adapter.
+board-devkit-c3 = ["esp32c3"]
 
 # Chips: enabled by the board feature, never directly.
 esp32c3 = [

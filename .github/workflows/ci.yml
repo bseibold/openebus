@@ -66,6 +66,7 @@ jobs:
           - { board: ebus-v5, target: riscv32imc-unknown-none-elf, chip: esp32c3 }
           - { board: ebus-c6, target: riscv32imac-unknown-none-elf, chip: esp32c6 }
           - { board: ebus-c5, target: riscv32imac-unknown-none-elf, chip: esp32c5 }
+          - { board: devkit-c3, target: riscv32imc-unknown-none-elf, chip: esp32c3 }
     steps:
       - uses: actions/checkout@v4
         with:

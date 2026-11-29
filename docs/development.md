@@ -216,6 +216,7 @@ npm test          # unit tests
 | `board-ebus-v5` (default) | eBUS Adapter Shield v5 | ESP32-C3 | tested: receiving, sending, arbitration; the button (GPIO9, shared with the blue LED) is not read: with bus traffic the pin read as pressed (`BUTTON_ON_BUS_LED = false` in `src/board/ebus_v5.rs`) |
 | `board-ebus-c6` | eBUS Adapter C6 Shield and C6 Stick | ESP32-C6 | **untested**: builds, never run on the hardware |
 | `board-ebus-c5` | eBUS Adapter C5 Shield | ESP32-C5 | **untested**: builds, never run on the hardware |
+| `board-devkit-c3` | ESP32-C3 development boards (Seeed XIAO ESP32-C3 ...) | ESP32-C3 | for development without an adapter: v5 eBUS pins, no LEDs, BOOT button (GPIO9) read directly; tested on a XIAO (button login, Improv). With `test-replay` it shows values without a bus |
 
 The C6 and C5 board files were written without the hardware. The pins come
 from adapter.ebusd.eu. Assumed, not measured: the polarity (RX and TX

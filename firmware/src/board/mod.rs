@@ -63,9 +63,16 @@ mod ebus_c5;
 #[cfg(feature = "board-ebus-c5")]
 pub use ebus_c5::*;
 
+// ESP32-C3 development boards (XIAO and the like), for development.
+#[cfg(feature = "board-devkit-c3")]
+mod devkit_c3;
+#[cfg(feature = "board-devkit-c3")]
+pub use devkit_c3::*;
+
 #[cfg(not(any(
     feature = "board-ebus-v5",
     feature = "board-ebus-c6",
-    feature = "board-ebus-c5"
+    feature = "board-ebus-c5",
+    feature = "board-devkit-c3"
 )))]
 compile_error!("No board selected: enable exactly one `board-*` feature.");
