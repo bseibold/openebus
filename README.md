@@ -86,12 +86,18 @@ The full walk-through, including the daemon, is in
 
 ## Documentation
 
+All of it is also on the web as one book, with search:
+**[bseibold.github.io/openebus/docs](https://bseibold.github.io/openebus/docs/)**.
+
 | Document | For |
 |---|---|
 | [Getting started](docs/getting-started.md) | from flashing to values in InfluxDB or Home Assistant |
 | [eBUS basics](docs/ebus-basics.md) | how the bus works, how to read a telegram |
 | [The adapter](docs/adapter.md) | web interface, console, LEDs, password, sending, updates, troubleshooting |
 | [Adapter API](docs/websocket-api.md) | WebSocket and HTTP API reference |
+| [Automatic updates](docs/updates.md) | update server, channels, checks before installing, rollback |
+| [Signed firmware](docs/firmware-signing.md) | signatures, own keys, Secure Boot |
+| [Standalone adapter](docs/standalone.md) | values, MQTT and polling on the adapter without a host |
 | [openebus-daemon](openebus-daemon/README.md) | configuration, plugins, HTTP API, InfluxDB, MQTT |
 | [Device definitions](docs/definitions.md) | how decoding works, writing and testing definitions |
 | [Architecture](docs/architecture.md) | components, data flow, firmware internals, design decisions |

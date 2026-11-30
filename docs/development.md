@@ -348,6 +348,23 @@ regenerates the project, runs KiCad's rule check, compares netlists and
 exports the PDF. Edits made in KiCad are lost on the next generation. These
 are untested sketches; see [hardware/README.md](../hardware/README.md).
 
+## Documentation
+
+`docs/*.md`, the `README` and the READMEs of the daemon, the device library,
+the keys and the hardware are also published as one book on the project's
+site ([releases.md](releases.md)). To see it locally:
+
+```sh
+cargo install --locked mdbook --version 0.5.4
+cargo install --locked mdbook-mermaid --version 0.17.1
+python3 tools/pages/build_docs.py target/docs bseibold/openebus
+python3 -m http.server -d target/docs     # http://localhost:8000/
+```
+
+Links between these files work on GitHub and in the book alike: write them
+as relative links between the files. A new file in `docs/` needs an entry in
+`CHAPTERS` of `tools/pages/build_docs.py`.
+
 ## Conventions
 
 - **Language:** English for all names, comments, log messages and

@@ -1,7 +1,8 @@
 # The project's GitHub Pages site: the update server
 # (https://<owner>.github.io/openebus/updates/<board>/<channel>/manifest.json
-# and the image, as the adapters fetch them, docs/updates.md) and the web
-# flasher (index.html, tools/pages/build_flasher.py). Rebuilt as a whole when
+# and the image, as the adapters fetch them, docs/updates.md), the web
+# flasher (index.html, tools/pages/build_flasher.py) and the documentation
+# (docs/, tools/pages/build_docs.py, mdBook). Rebuilt as a whole when
 # a release is published (after its unsigned images were replaced by the
 # signed ones, docs/releases.md), when CI passed on main (new dev images) and
 # by hand.
@@ -55,6 +56,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: openebus CLI
         run: cargo build --release --locked -p openebus-cli
+      # pinned versions from crates.io (checksums by Cargo.lock of the crate)
+      - name: mdBook
+        run: |
+          cargo install --locked mdbook --version 0.5.4
+          cargo install --locked mdbook-mermaid --version 0.17.1
       - name: Keys
         id: keys
         env:
@@ -152,6 +158,8 @@ jobs:
           tar xzf esp-web-tools-10.5.2.tgz
           cp package/LICENSE package/dist/web/LICENSE
           python3 tools/pages/build_flasher.py site boot package/dist/web "$GITHUB_REPOSITORY"
+      - name: Documentation
+        run: python3 tools/pages/build_docs.py site/docs "$GITHUB_REPOSITORY"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

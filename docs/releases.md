@@ -67,6 +67,16 @@ for the C3), so the page says to replug it.
 The development board `devkit-c3` appears on the page only if a build of it
 is published: the dev builds include it, the release builds do not.
 
+**The documentation** is on the same site
+(`https://bseibold.github.io/openebus/docs/`): the `README`, `docs/*.md` and
+the READMEs of the daemon, the device library, the keys and the hardware as
+one book (`tools/pages/build_docs.py`, [mdBook](https://rust-lang.github.io/mdBook/)
+with mdbook-mermaid for the diagrams, mermaid.js served from the site). It is
+rebuilt with the site, so it follows `main`: a documentation change is
+online once CI passed. Links between the files become links between the
+pages; links to other files of the repository go to GitHub. A new file in
+`docs/` needs an entry in `CHAPTERS` of the script.
+
 ## CI (`.github/workflows/ci.yml`)
 
 On every push to `main` and every pull request:
