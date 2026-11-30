@@ -286,7 +286,9 @@ and (at debug level) bus telegrams.
           "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360],
           "arbitration_histogram": {"start_us": 4290, "width_us": 2,
             "counts": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 230, 160, 13, 0, 0, …],
-            "below": 0, "above": 0}},
+            "below": 0, "above": 0},
+          "arbitration_write_histogram": {"start_us": 4290, "width_us": 2, "counts": […], "below": 0, "above": 0},
+          "arbitration_entry_histogram": {"start_us": 4160, "width_us": 5, "counts": […], "below": 0, "above": 0}},
   "password_set": true,
   "authorized": false,
   "session": {"via": "password", "pending": false, "expires_s": 1790},
@@ -306,7 +308,14 @@ delay (start edge of the own address echo after the `SYN` start edge, `null`
 before the first), `arbitration_target_us` the window it should lie in.
 `arbitration_histogram` is the distribution since boot: `counts[i]` delays in
 `start_us + i·width_us` … `start_us + (i+1)·width_us`, `below`/`above` those
-outside the bins.
+outside the bins. Two more histograms of the same form, all in µs after the
+`SYN`'s start edge: `arbitration_write_histogram`, when the adapter wrote its
+address (in the interrupt, right after the write: lateness of the adapter
+itself), and `arbitration_entry_histogram`, when the receive interrupt
+handled the `SYN` (its last bit ends about 4170 µs after the start edge;
+up to tZmin the interrupt waits, later the address goes out late or the
+`SYN` is missed). The echo time also contains the delay of the interrupt
+that timestamps the echo's start edge.
 
 `updates` is the state of the automatic updates, see
 [updates.md](updates.md#status): `last_result` is `"up-to-date"`, `"available"`

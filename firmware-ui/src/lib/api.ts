@@ -4,6 +4,9 @@ import type { DeviceSetting, LibraryType, ValuesResponse } from "./values";
 /** What a firmware time is: the commit time, or the time of a build with uncommitted changes. */
 export type TimeKind = "commit" | "build";
 
+/** Bin i: delays in start_us + i·width_us … start_us + (i+1)·width_us. */
+export type Histogram = { start_us: number; width_us: number; counts: number[]; below: number; above: number };
+
 export interface Config {
   /** Own master address, hex. */
   address: string;
@@ -152,7 +155,12 @@ export interface Status {
     arbitration_delay_us: [number, number] | null;
     arbitration_target_us: [number, number];
     /** Bin i: delays in start_us + i·width_us … start_us + (i+1)·width_us. */
-    arbitration_histogram: { start_us: number; width_us: number; counts: number[]; below: number; above: number };
+    /** When the own address's echo started (µs after the SYN's start edge). */
+    arbitration_histogram: Histogram;
+    /** When the address was written; absent on older firmware. */
+    arbitration_write_histogram?: Histogram;
+    /** When the receive interrupt handled the SYN; absent on older firmware. */
+    arbitration_entry_histogram?: Histogram;
   };
   password_set: boolean;
   /** This request may change settings (an active session, or no password set). */

@@ -1,13 +1,19 @@
 <script lang="ts">
   import { t } from "../lib/i18n.svelte";
 
-  /** Arbitration delay histogram from the status, with the target window. */
+  /** A delay histogram from the status; `target`: the window shown green
+   * (bars outside it red), `label`: what was measured, `window`: what the
+   * green range means. */
   let {
     histogram,
     target,
+    label,
+    window,
   }: {
     histogram: { start_us: number; width_us: number; counts: number[]; below: number; above: number };
     target: [number, number];
+    label: string;
+    window: string;
   } = $props();
 
   const W = 400;
@@ -27,7 +33,7 @@
 
 {#if total > 0}
   <figure class="hist">
-    <svg viewBox="0 0 {W} {H}" role="img" aria-label={t("status.histogram")}>
+    <svg viewBox="0 0 {W} {H}" role="img" aria-label={label}>
       <rect class="window" x={x(target[0])} y="0" width={x(target[1]) - x(target[0])} height={PLOT} />
       {#each histogram.counts as c, i (i)}
         {#if c > 0}
@@ -46,7 +52,7 @@
       {/each}
     </svg>
     <figcaption class="muted">
-      {t("status.histogram_caption", { width: histogram.width_us, max })}
+      <b>{label}</b>: {t("status.histogram_caption", { width: histogram.width_us, max, window })}
       {#if histogram.below || histogram.above}
         · <span class="warn-text"
           >{t("status.histogram_outside", { below: histogram.below, above: histogram.above })}</span

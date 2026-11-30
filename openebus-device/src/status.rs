@@ -12,9 +12,7 @@ use crate::driver::DriverStats;
 use crate::rollback::{LastRollback, RollbackStatus, TrialStatus};
 use crate::secureboot::{SecureBootState, hex};
 use crate::selfcheck::SignatureStatus;
-use crate::timing::{
-    ArbitrationStats, DelayHistogram, HISTOGRAM_START_US, HISTOGRAM_WIDTH_US, T_VMAX_US, T_ZMIN_US,
-};
+use crate::timing::{ArbitrationStats, DelayHistogram, T_VMAX_US, T_ZMIN_US};
 use crate::updates::UpdatesStatus;
 
 /// Everything shown on the status page.
@@ -383,6 +381,8 @@ struct JsonBus<'a> {
     arbitration_delay_us: Option<(u32, u32)>,
     arbitration_target_us: (u64, u64),
     arbitration_histogram: JsonHistogram<'a>,
+    arbitration_write_histogram: JsonHistogram<'a>,
+    arbitration_entry_histogram: JsonHistogram<'a>,
 }
 
 /// Arbitration delay histogram: bin `i` counts delays in
@@ -399,8 +399,8 @@ struct JsonHistogram<'a> {
 impl<'a> JsonHistogram<'a> {
     fn new(h: &'a DelayHistogram) -> Self {
         Self {
-            start_us: HISTOGRAM_START_US,
-            width_us: HISTOGRAM_WIDTH_US,
+            start_us: h.start_us,
+            width_us: h.width_us,
             counts: &h.counts,
             below: h.below,
             above: h.above,
@@ -489,6 +489,8 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             arbitration_delay_us: info.arbitration.delay_range_us(),
             arbitration_target_us: (T_ZMIN_US, T_ZMIN_US + T_VMAX_US),
             arbitration_histogram: JsonHistogram::new(&info.arbitration.histogram),
+            arbitration_write_histogram: JsonHistogram::new(&info.arbitration.written),
+            arbitration_entry_histogram: JsonHistogram::new(&info.arbitration.entry),
         },
         password_set: extra.password_set,
         authorized: extra.authorized,

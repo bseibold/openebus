@@ -195,7 +195,28 @@
           >
         </dd>
       </dl>
-      <DelayHistogram histogram={s.bus.arbitration_histogram} target={s.bus.arbitration_target_us} />
+      {#if s.bus.arbitration_entry_histogram}
+        <DelayHistogram
+          histogram={s.bus.arbitration_entry_histogram}
+          target={[s.bus.arbitration_entry_histogram.start_us, s.bus.arbitration_target_us[0]]}
+          label={t("status.histogram_entry")}
+          window={t("status.histogram_slack")}
+        />
+      {/if}
+      {#if s.bus.arbitration_write_histogram}
+        <DelayHistogram
+          histogram={s.bus.arbitration_write_histogram}
+          target={s.bus.arbitration_target_us}
+          label={t("status.histogram_written")}
+          window={t("status.histogram_window")}
+        />
+      {/if}
+      <DelayHistogram
+        histogram={s.bus.arbitration_histogram}
+        target={s.bus.arbitration_target_us}
+        label={t("status.histogram_echo")}
+        window={t("status.histogram_window")}
+      />
     </Card>
   </div>
 {/if}

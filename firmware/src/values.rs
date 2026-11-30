@@ -10,7 +10,6 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use critical_section::Mutex;
 use embassy_sync::pubsub::WaitResult;
 use embassy_time::Instant;
 use esp_hal_wifimanager::Key;
@@ -23,7 +22,21 @@ use crate::bus;
 
 const KEY_DEVICES: Key = Key::from_str("oe_devices");
 
-static STORE: Mutex<RefCell<Option<Values<'static>>>> = Mutex::new(RefCell::new(None));
+/// The store. Used only by tasks of the main executor (decoder, HTTP, MQTT,
+/// startup), never in an interrupt or by the bus executor, so it needs no
+/// critical section: one would switch off every interrupt while a telegram
+/// is decoded or a value turned into JSON, and hold off the bus interrupt
+/// that sends the arbitration address (its timing allows about 130 µs).
+static STORE: TaskCell<Option<Values<'static>>> = TaskCell(RefCell::new(None));
+
+/// A `RefCell` shared by the tasks of the main executor.
+struct TaskCell<T>(RefCell<T>);
+
+// SAFETY: the chip has one core; the cell is used only from tasks of the
+// main (thread-mode) executor, and `with` borrows it only for a synchronous
+// closure, so no two borrows overlap (a task cannot be suspended inside it,
+// and nothing else touches it).
+unsafe impl<T> Sync for TaskCell<T> {}
 
 fn now_s() -> u32 {
     Instant::now().as_secs() as u32
@@ -31,10 +44,8 @@ fn now_s() -> u32 {
 
 /// Runs `f` with the store (created empty if not loaded).
 pub fn with<R>(f: impl FnOnce(&mut Values<'static>) -> R) -> R {
-    critical_section::with(|cs| {
-        let mut store = STORE.borrow_ref_mut(cs);
-        f(store.get_or_insert_with(|| Values::new(&LIBRARY, Vec::new())))
-    })
+    let mut store = STORE.0.borrow_mut();
+    f(store.get_or_insert_with(|| Values::new(&LIBRARY, Vec::new())))
 }
 
 /// Loads the device bindings from NVS.

@@ -80,24 +80,23 @@ static DRIVER_STATS: Mutex<Cell<DriverStats>> = Mutex::new(Cell::new(DriverStats
     sent_failed: 0,
     signal: false,
 }));
-static ARBITRATION_STATS: Mutex<Cell<ArbitrationStats>> =
-    Mutex::new(Cell::new(ArbitrationStats::new()));
+/// Updated in place in the interrupt (a `RefCell`: the histograms are too
+/// large to copy on every update).
+static ARBITRATION_STATS: Mutex<RefCell<ArbitrationStats>> =
+    Mutex::new(RefCell::new(ArbitrationStats::new()));
 
 /// Counters for the status page.
 pub fn stats() -> (DriverStats, ArbitrationStats) {
     critical_section::with(|cs| {
         (
             DRIVER_STATS.borrow(cs).get(),
-            ARBITRATION_STATS.borrow(cs).get(),
+            *ARBITRATION_STATS.borrow_ref(cs),
         )
     })
 }
 
 fn update_arbitration_stats(cs: CriticalSection<'_>, f: impl FnOnce(&mut ArbitrationStats)) {
-    let cell = ARBITRATION_STATS.borrow(cs);
-    let mut stats = cell.get();
-    f(&mut stats);
-    cell.set(stats);
+    f(&mut ARBITRATION_STATS.borrow_ref_mut(cs));
 }
 
 // --- interrupt side ---
@@ -171,7 +170,7 @@ fn on_uart() {
                 if byte == SYN
                     && let Some(address) = ARMED.borrow(cs).get()
                 {
-                    arbitrate(cs, hw, address, start);
+                    arbitrate(cs, hw, address, start, at);
                 }
             }
         }
@@ -179,9 +178,19 @@ fn on_uart() {
     });
 }
 
-/// Sends `address` after the `SYN` that started at `syn_start`, if still in time.
+/// Sends `address` after the `SYN` that started at `syn_start`, if still in
+/// time; `handled`: when this interrupt took the `SYN` from the FIFO.
 #[ram]
-fn arbitrate(cs: CriticalSection<'_>, hw: &mut Hw, address: u8, syn_start: Option<u64>) {
+fn arbitrate(
+    cs: CriticalSection<'_>,
+    hw: &mut Hw,
+    address: u8,
+    syn_start: Option<u64>,
+    handled: u64,
+) {
+    if let Some(syn_start) = syn_start {
+        update_arbitration_stats(cs, |s| s.entry.record(syn_start, handled));
+    }
     match timing::plan(syn_start, now_us(), board::ARBITRATION_ADVANCE_US) {
         ArbitrationPlan::Missed => update_arbitration_stats(cs, |s| s.missed += 1),
         ArbitrationPlan::SendAt(target) => {
@@ -190,7 +199,12 @@ fn arbitrate(cs: CriticalSection<'_>, hw: &mut Hw, address: u8, syn_start: Optio
             let at = now_us();
             ARMED.borrow(cs).set(None);
             ARBITRATION_SYN.borrow(cs).set(syn_start);
-            update_arbitration_stats(cs, |s| s.attempts += 1);
+            update_arbitration_stats(cs, |s| {
+                s.attempts += 1;
+                if let Some(syn_start) = syn_start {
+                    s.written.record(syn_start, at);
+                }
+            });
             let _ = RX.try_send(Input::ArbitrationSent { at });
         }
     }

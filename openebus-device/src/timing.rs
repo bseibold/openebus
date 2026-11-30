@@ -28,16 +28,23 @@ pub fn plan(syn_start: Option<u64>, now: u64, advance_us: u64) -> ArbitrationPla
     }
 }
 
-/// First bin of the delay histogram (µs after the `SYN` start edge).
-pub const HISTOGRAM_START_US: u32 = (T_ZMIN_US - 10) as u32;
-/// Width of one bin.
-pub const HISTOGRAM_WIDTH_US: u32 = 2;
-/// Bins: 4290 … 4370 µs, the window tZmin … tZmin + tVmax with 10 µs margin.
+/// Bins of a delay histogram.
 pub const HISTOGRAM_BINS: usize = 40;
+/// Echo and write times: 4290 … 4370 µs in 2 µs, the window tZmin … tZmin +
+/// tVmax with 10 µs margin.
+pub const WINDOW_HISTOGRAM: (u32, u32) = ((T_ZMIN_US - 10) as u32, 2);
+/// When the receive interrupt handles the `SYN` (its last bit ends about
+/// 4170 µs after the start edge): 4160 … 4360 µs in 5 µs. Up to tZmin it
+/// waits; later, the address goes out late or not at all.
+pub const ENTRY_HISTOGRAM: (u32, u32) = (4160, 5);
 
-/// How the measured delays are distributed.
+/// How measured delays (µs after the `SYN` start edge) are distributed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DelayHistogram {
+    /// First bin.
+    pub start_us: u32,
+    /// Width of a bin.
+    pub width_us: u32,
     /// `counts[i]`: delays in `start + i·width … start + (i+1)·width`.
     pub counts: [u32; HISTOGRAM_BINS],
     /// Delays before the first bin.
@@ -47,30 +54,31 @@ pub struct DelayHistogram {
 }
 
 impl DelayHistogram {
-    pub const fn new() -> Self {
+    pub const fn new((start_us, width_us): (u32, u32)) -> Self {
         Self {
+            start_us,
+            width_us,
             counts: [0; HISTOGRAM_BINS],
             below: 0,
             above: 0,
         }
     }
 
+    /// Adds the delay from `syn_start` to `at`.
+    pub fn record(&mut self, syn_start: u64, at: u64) {
+        self.add(at.saturating_sub(syn_start).min(u32::MAX as u64) as u32);
+    }
+
     fn add(&mut self, delay_us: u32) {
-        if delay_us < HISTOGRAM_START_US {
+        if delay_us < self.start_us {
             self.below = self.below.saturating_add(1);
             return;
         }
-        let bin = ((delay_us - HISTOGRAM_START_US) / HISTOGRAM_WIDTH_US) as usize;
+        let bin = ((delay_us - self.start_us) / self.width_us) as usize;
         match self.counts.get_mut(bin) {
             Some(c) => *c = c.saturating_add(1),
             None => self.above = self.above.saturating_add(1),
         }
-    }
-}
-
-impl Default for DelayHistogram {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -85,8 +93,13 @@ pub struct ArbitrationStats {
     /// the `SYN` start edge.
     delay_min_us: u32,
     delay_max_us: u32,
-    /// Distribution of the measured delays.
+    /// When the own address's echo started (from its start edge; includes
+    /// the latency of that edge's interrupt).
     pub histogram: DelayHistogram,
+    /// When the address was written (taken right after the write).
+    pub written: DelayHistogram,
+    /// When the receive interrupt handled the `SYN`.
+    pub entry: DelayHistogram,
 }
 
 impl Default for ArbitrationStats {
@@ -102,7 +115,9 @@ impl ArbitrationStats {
             missed: 0,
             delay_min_us: u32::MAX,
             delay_max_us: 0,
-            histogram: DelayHistogram::new(),
+            histogram: DelayHistogram::new(WINDOW_HISTOGRAM),
+            written: DelayHistogram::new(WINDOW_HISTOGRAM),
+            entry: DelayHistogram::new(ENTRY_HISTOGRAM),
         }
     }
 
@@ -175,11 +190,18 @@ mod tests {
             stats.record_delay(syn, echo);
         }
         let h = stats.histogram;
+        assert_eq!((h.start_us, h.width_us), WINDOW_HISTOGRAM);
         assert_eq!(h.below, 2); // 4289 and the underflow (0)
         assert_eq!(h.counts[0], 2); // 4290, 4291
         assert_eq!(h.counts[1], 1); // 4292
         assert_eq!(h.counts[HISTOGRAM_BINS - 1], 1); // 4369
         assert_eq!(h.above, 1); // 4370
         assert_eq!(h.counts.iter().sum::<u32>() + h.below + h.above, 7);
+        // the others have their own range
+        let mut entry = DelayHistogram::new(ENTRY_HISTOGRAM);
+        entry.record(1000, 1000 + 4170);
+        entry.record(1000, 1000 + 4400);
+        assert_eq!(entry.counts[2], 1); // 4170..4175
+        assert_eq!(entry.above, 1);
     }
 }
