@@ -62,8 +62,9 @@ flowchart LR
 ## Quick start
 
 You need an ESP32-C3 eBUS adapter (currently the **eBUS Adapter Shield v5**)
-and a USB cable for the first flash. Flash it from the browser (Chrome or
-Edge) with the **[web flasher](https://bseibold.github.io/openebus/)**, or
+and a USB cable for the first flash. Flash it from a desktop browser with
+Web Serial (Chrome, Edge or another Chromium browser, Firefox 151 or newer)
+with the **[web flasher](https://bseibold.github.io/openebus/)**, or
 build it yourself with Rust:
 
 ```sh

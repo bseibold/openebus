@@ -16,7 +16,9 @@ flowchart LR
   ([development.md](development.md#boards)). Other ESP32 boards can be added
   with a board file, see
   [development.md](development.md#adding-a-board).
-- A USB cable for the first flash, and Chrome or Edge for the web flasher;
+- A USB cable for the first flash, and for the web flasher a desktop browser
+  with Web Serial (Chrome, Edge or another Chromium browser, Firefox 151 or
+  newer);
   or, to build it yourself, [Rust](https://rustup.rs/) (1.95 or newer).
 - [Node.js](https://nodejs.org/) 20 or newer, to build the web interfaces
   (optional: without it, the firmware and daemon still build, but without UI).
@@ -26,8 +28,9 @@ flowchart LR
 ## 1. Flash the firmware
 
 Once per adapter, over USB. The easiest way is the **web flasher**:
-<https://bseibold.github.io/openebus/> in Chrome or Edge (Web Serial).
-Choose the board and the channel (`release`, or `beta` for pre-releases),
+<https://bseibold.github.io/openebus/> in a desktop browser with Web Serial
+(see above). Choose the board and the channel (`release`, `beta` for
+pre-releases, or `dev` for the newest untested changes),
 select the adapter's serial port, done: the installer switches the chip into
 download mode by itself. Only if it cannot reach the chip (a new or broken
 board), disconnect it from the eBUS and hold the button while plugging in

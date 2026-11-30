@@ -232,7 +232,7 @@ TEMPLATE = """<!doctype html>
     <span class="brand">openebus-<strong>flasher</strong></span>
     <nav aria-label="Links">
       <ul>
-        <li><a href="https://github.com/{{repo}}/blob/main/docs/getting-started.md">{{docs}}</a></li>
+        <li><a href="docs/">{{docs}}</a></li>
         <li><a href="https://github.com/{{repo}}/releases">Releases</a></li>
         <li><a href="https://github.com/{{repo}}">GitHub</a></li>
       </ul>
@@ -301,8 +301,8 @@ TEXTS = {
     "board": t("Board", "Board"),
     "install_title": t("Install the firmware over USB", "Firmware per USB installieren"),
     "unsupported": t(
-        "This browser cannot install: use Chrome or Edge on a computer (Web Serial, over HTTPS).",
-        "Dieser Browser kann nicht installieren: Chrome oder Edge auf einem Computer verwenden (Web Serial, über HTTPS).",
+        "This browser cannot install: it needs Web Serial, which desktop browsers based on Chromium (Chrome, Edge, …) and Firefox from version 151 have; not on phones, and only over HTTPS.",
+        "Dieser Browser kann nicht installieren: dafür braucht es Web Serial, das Desktop-Browser auf Chromium-Basis (Chrome, Edge, …) und Firefox ab Version 151 haben; nicht auf Smartphones, und nur über HTTPS.",
     ),
     "how_title": t("How it works", "So geht's"),
     "how_boot": t(
