@@ -187,7 +187,7 @@
                   <tr><th>{t("values.name")}</th><th>{t("values.value")}</th><th>{t("values.seen")}</th></tr>
                 </thead>
                 <tbody>
-                  {#each cat.values as v (v.name)}
+                  {#each cat.values as v, i (i)}
                     <tr>
                       <td title={v.name}>{v.text ?? v.name}</td>
                       <td class="num">{valueText(v, i18n.lang)}</td>

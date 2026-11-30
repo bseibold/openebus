@@ -19,6 +19,10 @@ const TELEGRAMS: &[&str] = &[
     "30 08 50 22 cc6f01 / 3200", // power_percent 50 %
     "30 08 50 22 cc1a27 / 9600", // water_pressure 1.5 bar
     "30 08 50 22 cc6730 / 0000", // operating_mode 0 (label)
+    "30 08 50 22 cc9a01 / a000", // sw_version 1.60 (register 410, HCM-4 firmware)
+    // standard: identification of the CHA; also a sw_version, so the device
+    // has two values of that name (the values page must show both)
+    "30 08 07 04 / 19012900400401600000",
     // standard: date/time broadcast of the controller
     "10 fe 07 00 0008301512281106 26",
 ];
