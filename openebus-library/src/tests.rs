@@ -1,6 +1,6 @@
 extern crate std;
 
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use std::path::Path;
 
@@ -111,5 +111,69 @@ fn decodes_with_bound_type() {
         LIBRARY
             .decode(&[], &frame(&command, Some(&response)))
             .is_none()
+    );
+}
+
+/// No device type has two different values under one name: they would share
+/// a topic and an id in MQTT (Home Assistant), and a row on the values page.
+/// The values of a device: its own file's messages and registers, and the
+/// general ones (standard eBUS); fields the library merged as equal share an
+/// id and count once.
+#[test]
+fn value_names_are_unique_per_device_type() {
+    use ebus_decode::table::Scope;
+    use std::collections::BTreeMap;
+    let mut clashes = Vec::new();
+    for (t, kind) in LIBRARY.types.iter().enumerate() {
+        let t = t as u16;
+        // name -> (field id -> where)
+        let mut names: BTreeMap<String, BTreeMap<u16, String>> = BTreeMap::new();
+        for m in LIBRARY.messages.iter() {
+            if m.device.is_some() || m.device_type.is_some_and(|d| d != t) {
+                continue;
+            }
+            for f in m.fields.iter() {
+                names
+                    .entry(f.name.to_string())
+                    .or_default()
+                    .entry(f.id)
+                    .or_insert_with(|| {
+                        alloc::format!("message {} ({:02x} {:02x})", m.name, m.pb, m.sb)
+                    });
+            }
+        }
+        for r in LIBRARY.registers.iter() {
+            for g in r.groups.iter() {
+                let ours = match g.scope {
+                    Scope::Any => g.device.is_none(),
+                    Scope::Type(d) => d == t,
+                    Scope::Address(_) => false,
+                };
+                if !ours {
+                    continue;
+                }
+                for e in g.entries.iter() {
+                    for f in e.fields.iter() {
+                        names
+                            .entry(f.name.to_string())
+                            .or_default()
+                            .entry(f.id)
+                            .or_insert_with(|| alloc::format!("register {} key {}", r.name, e.key));
+                    }
+                }
+            }
+        }
+        for (name, ids) in names {
+            if ids.len() > 1 {
+                let places: Vec<&String> = ids.values().collect();
+                clashes.push(alloc::format!("{}: {name}: {places:?}", kind.name));
+            }
+        }
+    }
+    assert!(
+        clashes.is_empty(),
+        "{} clashes:\n{}",
+        clashes.len(),
+        clashes.join("\n")
     );
 }

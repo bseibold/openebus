@@ -47,7 +47,7 @@ entries = [
   { key = 365, name = "pwm_pump", type = "u16", unit = "%", category = "power", text = { en = "PWM, pump", de = "PWM Pumpe" } },
   { key = 367, name = "fan_speed", type = "u16", factor = 0.016666666667, unit = "rpm", category = "power", text = { en = "Fan speed", de = "Gebläsedrehzahl" } },
   { key = 368, name = "actual_io_value", type = "u16", category = "operation", text = { en = "Actual IO value", de = "Io-Istwert" } },
-  { key = 370, name = "flame", type = "bit", bit = 3, category = "burner", text = { en = "Flame", de = "Flamme" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },
+  { key = 370, name = "flame_5022", type = "bit", bit = 3, category = "duplicates", text = { en = "Flame (register 370)", de = "Flamme (Register 370)" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },
   { key = 370, name = "input_e1", type = "bit", bit = 4, category = "operation", text = { en = "Input E1", de = "Eingang E1" }, values = { "0" = { en = "Open", de = "Geöffnet" }, "1" = { en = "Closed", de = "Geschlossen" } } },
   { key = 370, name = "temp_limiter_flow", type = "bit", bit = 5, category = "operation", text = { en = "Temp. limiter, flow", de = "TW-Vorlauf" }, values = { "0" = { en = "Triggered", de = "Ausgelöst" }, "1" = { en = "OK", de = "i. O." } } },
   { key = 370, name = "temp_limiter_flue_gas", type = "bit", bit = 6, category = "operation", text = { en = "Temp. limiter, flue gas", de = "TW-Abgas" }, values = { "0" = { en = "Triggered", de = "Ausgelöst" }, "1" = { en = "OK", de = "i. O." } } },

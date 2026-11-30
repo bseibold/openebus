@@ -67,5 +67,5 @@ sb = 0x14
 fields = [
   { name = "target_flow_temp", at = 2, type = "u8", unit = "°C", category = "heating_circuit", text = { en = "Target flow temperature", de = "Vorlauf-Solltemperatur" } },
   { name = "flow_temp_5014", part = "response", at = 2, type = "data2b", unit = "°C", category = "heating_circuit", text = { en = "Flow temperature (50 14)", de = "Vorlauftemperatur (50 14)" } },
-  { name = "pump", part = "response", at = 1, type = "bit", bit = 0, category = "heating_circuit", text = { en = "Mixer circuit pump", de = "Mischerkreispumpe" } },  # guess: mixer pump; other bits of this byte unknown
+  { name = "mixer_pump", part = "response", at = 1, type = "bit", bit = 0, category = "heating_circuit", text = { en = "Mixer circuit pump", de = "Mischerkreispumpe" } },  # guess: mixer pump; other bits of this byte unknown
 ]

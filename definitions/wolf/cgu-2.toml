@@ -49,7 +49,7 @@ entries = [
   { key = 367, name = "current_burner_output", type = "u16", unit = "%", category = "burner", text = { en = "Current burner output", de = "Aktuelle Brennerleistung" } },
   { key = 368, name = "actual_io_value", type = "u16", category = "operation", text = { en = "Actual IO value", de = "Io-Istwert" } },
   { key = 370, name = "flue_gas_flow_switch", type = "bit", bit = 2, category = "operation", text = { en = "Flue gas flow switch", de = "Abgasströmungswächter" }, values = { "0" = { en = "Triggered", de = "Ausgelöst" }, "1" = { en = "OK", de = "i.O." } } },
-  { key = 370, name = "flame", type = "bit", bit = 3, category = "burner", text = { en = "Flame", de = "Flamme" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },
+  { key = 370, name = "flame_5022", type = "bit", bit = 3, category = "duplicates", text = { en = "Flame (register 370)", de = "Flamme (Register 370)" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },
   { key = 370, name = "input_1_digital", type = "bit", bit = 4, category = "operation", text = { en = "Input 1 digital", de = "Eingang 1 digital" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },
   { key = 370, name = "high_limit_safety_cut_out", type = "bit", bit = 5, category = "operation", text = { en = "High limit safety cut-out", de = "Sicherheitstemperaturbegrenzer" }, values = { "0" = { en = "OK", de = "i. O." }, "1" = { en = "Triggered", de = "Ausgelöst" } } },
   { key = 370, name = "demand", type = "bit", bit = 7, category = "operation", text = { en = "Demand", de = "Anforderung" }, values = { "0" = { en = "OFF", de = "Aus" }, "1" = { en = "ON", de = "Ein" } } },

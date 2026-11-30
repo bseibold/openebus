@@ -30,7 +30,7 @@ entries = [
   { key = 14, name = "water_temp", factor = 0.1, unit = "°C", category = "hot_water", text = { en = "DHW temperature", de = "Warmwassertemperatur" } },         # display
   { key = 22, name = "return_temp", factor = 0.1, unit = "°C", category = "water_side", text = { en = "Return temperature", de = "Rücklauftemperatur" } },        # display
   { key = 367, name = "power_percent", unit = "%", category = "power", text = { en = "Current capacity specification Compressor", de = "Aktuelle Leistungsvorgabe Verdichter" } },                    # display
-  { key = 410, name = "sw_version", factor = 0.01, category = "device", text = { en = "HCM-4 firmware", de = "HCM-4 Firmware" } },                    # display
+  { key = 410, name = "hcm4_sw_version", factor = 0.01, category = "device", text = { en = "HCM-4 firmware", de = "HCM-4 Firmware" } },                    # display
   { key = 550, name = "compressor_starts", type = "u16", category = "energy", text = { en = "compressor starts (low word)", de = "Verdichterstarts (Low-Word)" } },              # display
   { key = 554, name = "compressor_hours", type = "u16", unit = "h", category = "energy", text = { en = "Compressor operating hours", de = "Betriebsstunden Verdichter" } },   # display
   { key = 6105, name = "flow_rate", factor = 0.1, unit = "l/min", category = "water_side", text = { en = "HC flow rate", de = "Heizkreisdurchfluss" } },     # display
