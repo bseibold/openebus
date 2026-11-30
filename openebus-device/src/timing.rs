@@ -33,10 +33,14 @@ pub const HISTOGRAM_BINS: usize = 40;
 /// Echo and write times: 4290 … 4370 µs in 2 µs, the window tZmin … tZmin +
 /// tVmax with 10 µs margin.
 pub const WINDOW_HISTOGRAM: (u32, u32) = ((T_ZMIN_US - 10) as u32, 2);
-/// When the receive interrupt handles the `SYN` (its last bit ends about
-/// 4170 µs after the start edge): 4160 … 4360 µs in 5 µs. Up to tZmin it
-/// waits; later, the address goes out late or not at all.
-pub const ENTRY_HISTOGRAM: (u32, u32) = (4160, 5);
+/// When the receive interrupt handles the `SYN` (the UART has the byte once
+/// it sampled the middle of the stop bit, about 3960 µs after the start
+/// edge): 3900 … 4300 µs in 10 µs. Up to tZmin it waits; later, the address
+/// goes out late or not at all.
+pub const ENTRY_HISTOGRAM: (u32, u32) = (3900, 10);
+/// When other masters start their telegram after a `SYN`: 4250 … 4410 µs in
+/// 4 µs, the window with margin, to see where real devices start.
+pub const OTHERS_HISTOGRAM: (u32, u32) = (4250, 4);
 
 /// How measured delays (µs after the `SYN` start edge) are distributed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +104,9 @@ pub struct ArbitrationStats {
     pub written: DelayHistogram,
     /// When the receive interrupt handled the `SYN`.
     pub entry: DelayHistogram,
+    /// When other masters started their telegram after a `SYN` (start edge
+    /// of its first byte).
+    pub others: DelayHistogram,
 }
 
 impl Default for ArbitrationStats {
@@ -118,6 +125,7 @@ impl ArbitrationStats {
             histogram: DelayHistogram::new(WINDOW_HISTOGRAM),
             written: DelayHistogram::new(WINDOW_HISTOGRAM),
             entry: DelayHistogram::new(ENTRY_HISTOGRAM),
+            others: DelayHistogram::new(OTHERS_HISTOGRAM),
         }
     }
 
@@ -199,9 +207,13 @@ mod tests {
         assert_eq!(h.counts.iter().sum::<u32>() + h.below + h.above, 7);
         // the others have their own range
         let mut entry = DelayHistogram::new(ENTRY_HISTOGRAM);
-        entry.record(1000, 1000 + 4170);
-        entry.record(1000, 1000 + 4400);
-        assert_eq!(entry.counts[2], 1); // 4170..4175
+        entry.record(1000, 1000 + 3965);
+        entry.record(1000, 1000 + 4300);
+        assert_eq!(entry.counts[6], 1); // 3960..3970
         assert_eq!(entry.above, 1);
+        let mut others = DelayHistogram::new(OTHERS_HISTOGRAM);
+        others.record(0, 4251);
+        others.record(0, 4200);
+        assert_eq!((others.counts[0], others.below), (1, 1));
     }
 }

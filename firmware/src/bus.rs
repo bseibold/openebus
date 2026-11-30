@@ -21,8 +21,9 @@ use esp_hal::gpio::{
     AnyPin, Event as PinEvent, Flex, Input as GpioInput, InputConfig, Io, Level, Pull,
 };
 use esp_hal::interrupt::Priority;
-use esp_hal::peripherals::IO_MUX;
+use esp_hal::peripherals::{IO_MUX, SYSTIMER, UART1};
 use esp_hal::time::Instant;
+use esp_hal::timer::systimer::SystemTimer;
 use esp_hal::uart::{AnyUart, Config as UartConfig, RxConfig, Uart, UartInterrupt};
 use esp_hal::{handler, ram};
 use log::{error, info, warn};
@@ -115,9 +116,41 @@ static ARMED: Mutex<Cell<Option<u8>>> = Mutex::new(Cell::new(None));
 static BYTE_START: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
 /// Start edge of the `SYN` after which the address was sent (for measuring its echo).
 static ARBITRATION_SYN: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
+/// Start edge of the last byte if it was a `SYN` (for measuring when other
+/// masters start).
+static LAST_SYN: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
 
+/// The time in µs, the same as `Instant::now()`, read straight from the
+/// system timer by code in RAM: the arbitration path (busy-wait, write,
+/// timestamps) must not wait for code from flash, which costs about 13 µs
+/// when it has dropped out of the cache. Unit 0 of the system timer at
+/// 16 MHz (checked in [`init`]), as esp-hal's time base.
+#[ram]
 fn now_us() -> u64 {
-    Instant::now().duration_since_epoch().as_micros()
+    let systimer = SYSTIMER::regs();
+    systimer.unit_op(0).write(|w| w.update().set_bit());
+    while !systimer.unit_op(0).read().value_valid().bit_is_set() {}
+    // low, high, low again: the same low word means no carry in between
+    let value = systimer.unit_value(0);
+    let mut lo_prev = value.lo().read().bits();
+    loop {
+        let lo = lo_prev;
+        let hi = value.hi().read().bits();
+        lo_prev = value.lo().read().bits();
+        if lo == lo_prev {
+            return ((u64::from(hi) << 32) | u64::from(lo)) >> 4;
+        }
+    }
+}
+
+/// Puts `byte` into the transmit FIFO of the eBUS UART (UART1 on every
+/// board), straight into the register: no esp-hal code from flash on the
+/// arbitration path. The FIFO is empty when the address is sent.
+#[ram]
+fn write_now(byte: u8) {
+    UART1::regs()
+        .fifo()
+        .write(|w| unsafe { w.rxfifo_rd_byte().bits(byte) });
 }
 
 /// First edge of a byte: its start bit (§3).
@@ -159,18 +192,26 @@ fn on_uart() {
             for &byte in &buf[..len] {
                 let at = now_us();
                 let start = BYTE_START.borrow(cs).take();
-                if let Some(syn_start) = ARBITRATION_SYN.borrow(cs).take()
-                    && let Some(echo_start) = start
-                {
+                let after_syn = LAST_SYN
+                    .borrow(cs)
+                    .replace(if byte == SYN { start } else { None });
+                if let Some(syn_start) = ARBITRATION_SYN.borrow(cs).take() {
                     // this is the echo of our address
-                    update_arbitration_stats(cs, |s| s.record_delay(syn_start, echo_start));
+                    if let Some(echo_start) = start {
+                        update_arbitration_stats(cs, |s| s.record_delay(syn_start, echo_start));
+                    }
+                } else if byte != SYN
+                    && let (Some(syn_start), Some(start)) = (after_syn, start)
+                {
+                    // another master starts a telegram
+                    update_arbitration_stats(cs, |s| s.others.record(syn_start, start));
                 }
                 let _ = RX.try_send(Input::Byte { byte, at });
 
                 if byte == SYN
                     && let Some(address) = ARMED.borrow(cs).get()
                 {
-                    arbitrate(cs, hw, address, start, at);
+                    arbitrate(cs, address, start, at);
                 }
             }
         }
@@ -181,13 +222,7 @@ fn on_uart() {
 /// Sends `address` after the `SYN` that started at `syn_start`, if still in
 /// time; `handled`: when this interrupt took the `SYN` from the FIFO.
 #[ram]
-fn arbitrate(
-    cs: CriticalSection<'_>,
-    hw: &mut Hw,
-    address: u8,
-    syn_start: Option<u64>,
-    handled: u64,
-) {
+fn arbitrate(cs: CriticalSection<'_>, address: u8, syn_start: Option<u64>, handled: u64) {
     if let Some(syn_start) = syn_start {
         update_arbitration_stats(cs, |s| s.entry.record(syn_start, handled));
     }
@@ -195,7 +230,7 @@ fn arbitrate(
         ArbitrationPlan::Missed => update_arbitration_stats(cs, |s| s.missed += 1),
         ArbitrationPlan::SendAt(target) => {
             while now_us() < target {}
-            let _ = hw.uart.write(&[address]);
+            write_now(address);
             let at = now_us();
             ARMED.borrow(cs).set(None);
             ARBITRATION_SYN.borrow(cs).set(syn_start);
@@ -280,6 +315,18 @@ fn attach_tx(pin: AnyPin<'static>) {
 /// Sets up UART and interrupts. The TX pin stays unconfigured until sending
 /// is enabled (see [`run`]).
 pub fn init(uart: AnyUart<'static>, rx: AnyPin<'static>, io_mux: IO_MUX<'static>) {
+    // now_us() reads the system timer itself and assumes 16 MHz
+    assert_eq!(
+        SystemTimer::ticks_per_second(),
+        16_000_000,
+        "system timer not at 16 MHz: now_us() would be wrong"
+    );
+    let probe = Instant::now().duration_since_epoch().as_micros();
+    let own = now_us();
+    assert!(
+        own.abs_diff(probe) < 100,
+        "now_us() {own} differs from Instant::now() {probe}"
+    );
     let mut rx_pin = Flex::new(rx);
     rx_pin.set_input_enable(true);
     let rx_signal = rx_pin

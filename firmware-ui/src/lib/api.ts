@@ -161,6 +161,8 @@ export interface Status {
     arbitration_write_histogram?: Histogram;
     /** When the receive interrupt handled the SYN; absent on older firmware. */
     arbitration_entry_histogram?: Histogram;
+    /** When other masters started a telegram after a SYN; absent on older firmware. */
+    arbitration_others_histogram?: Histogram;
   };
   password_set: boolean;
   /** This request may change settings (an active session, or no password set). */

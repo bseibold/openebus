@@ -288,7 +288,8 @@ and (at debug level) bus telegrams.
             "counts": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 12, 230, 160, 13, 0, 0, …],
             "below": 0, "above": 0},
           "arbitration_write_histogram": {"start_us": 4290, "width_us": 2, "counts": […], "below": 0, "above": 0},
-          "arbitration_entry_histogram": {"start_us": 4160, "width_us": 5, "counts": […], "below": 0, "above": 0}},
+          "arbitration_entry_histogram": {"start_us": 3900, "width_us": 10, "counts": […], "below": 0, "above": 0},
+          "arbitration_others_histogram": {"start_us": 4250, "width_us": 4, "counts": […], "below": 0, "above": 0}},
   "password_set": true,
   "authorized": false,
   "session": {"via": "password", "pending": false, "expires_s": 1790},
@@ -312,10 +313,13 @@ outside the bins. Two more histograms of the same form, all in µs after the
 `SYN`'s start edge: `arbitration_write_histogram`, when the adapter wrote its
 address (in the interrupt, right after the write: lateness of the adapter
 itself), and `arbitration_entry_histogram`, when the receive interrupt
-handled the `SYN` (its last bit ends about 4170 µs after the start edge;
-up to tZmin the interrupt waits, later the address goes out late or the
-`SYN` is missed). The echo time also contains the delay of the interrupt
-that timestamps the echo's start edge.
+handled the `SYN` (the UART has the byte once it sampled the middle of the
+stop bit, about 3960 µs after the start edge; up to tZmin the interrupt
+waits, later the address goes out late or the `SYN` is missed), and
+`arbitration_others_histogram`, when other masters started a telegram after
+a `SYN` (the start edge of its first byte): where real devices start within
+the window. The echo time also contains the delay of the interrupt that
+timestamps the echo's start edge.
 
 `updates` is the state of the automatic updates, see
 [updates.md](updates.md#status): `last_result` is `"up-to-date"`, `"available"`

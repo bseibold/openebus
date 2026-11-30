@@ -383,6 +383,7 @@ struct JsonBus<'a> {
     arbitration_histogram: JsonHistogram<'a>,
     arbitration_write_histogram: JsonHistogram<'a>,
     arbitration_entry_histogram: JsonHistogram<'a>,
+    arbitration_others_histogram: JsonHistogram<'a>,
 }
 
 /// Arbitration delay histogram: bin `i` counts delays in
@@ -491,6 +492,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             arbitration_histogram: JsonHistogram::new(&info.arbitration.histogram),
             arbitration_write_histogram: JsonHistogram::new(&info.arbitration.written),
             arbitration_entry_histogram: JsonHistogram::new(&info.arbitration.entry),
+            arbitration_others_histogram: JsonHistogram::new(&info.arbitration.others),
         },
         password_set: extra.password_set,
         authorized: extra.authorized,

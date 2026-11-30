@@ -217,6 +217,14 @@
         label={t("status.histogram_echo")}
         window={t("status.histogram_window")}
       />
+      {#if s.bus.arbitration_others_histogram}
+        <DelayHistogram
+          histogram={s.bus.arbitration_others_histogram}
+          target={s.bus.arbitration_target_us}
+          label={t("status.histogram_others")}
+          window={t("status.histogram_window")}
+        />
+      {/if}
     </Card>
   </div>
 {/if}
