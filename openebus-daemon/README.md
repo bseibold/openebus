@@ -92,6 +92,15 @@ are marked diagnostic. After a reconnect everything is published again.
 The broker needs an account, e.g. for Mosquitto:
 `sudo mosquitto_passwd /etc/mosquitto/pwfile ebus` and a reload.
 
+The adapter can publish to MQTT by itself too, with the same topics and
+discovery messages ([standalone.md](../docs/standalone.md#mqtt)). Do not let
+both publish to one broker under the same base topic: they would write the
+same topics and Home Assistant ids, and when one of them goes offline its
+last will (`ebus/status` = `offline`) makes the entities of the other
+unavailable too. Use one of them, or a different `base_topic` for each
+(the topic is `base_topic` in `[plugin.config]` here, and in the adapter's
+MQTT settings).
+
 ### poll
 
 Reads values that are not on the bus often enough, e.g. settings the

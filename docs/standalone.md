@@ -117,7 +117,11 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
   (`openebus_mqtt::ha`, used by both): `<base>/<device>/<name>` (number or
   text), `<base>/<device>/<name>/label` (English label), `<base>/status`
   (`online`; `offline` as last will and before a clean disconnect),
-  `<prefix>/sensor/ebus_<device>/<name>/config`. All retained.
+  `<prefix>/sensor/ebus_<device>/<name>/config`. All retained. With a
+  daemon publishing to the same broker, give the adapter another
+  `base_topic`, or switch one of them off: under the same base topic they
+  write the same topics and Home Assistant ids, and one's last will on
+  `<base>/status` makes the other's entities unavailable.
 - The client (`firmware/src/mqtt.rs`, packets: `openebus_mqtt::packet`) is
   MQTT 3.1.1 over TCP, or over TLS 1.3 with `tls`, publish only, QoS 0: over a working TCP
   connection the messages arrive, and after every (re)connect all values

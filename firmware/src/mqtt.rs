@@ -33,6 +33,7 @@ use openebus_device::mqtt::{
     self as settings, MqttSettings, MqttSettingsError, MqttSettingsUpdate, MqttState, MqttStatus,
 };
 use openebus_mqtt::ha::{self, Entity, Layout};
+use openebus_mqtt::keepalive::{self, KeepAlive};
 use openebus_mqtt::packet::{self, Connect, ConnectReturnCode, Incoming, QoS, Will};
 
 const KEY: Key = Key::from_str("oe_mqtt");
@@ -40,7 +41,8 @@ const KEY: Key = Key::from_str("oe_mqtt");
 const KEY_CA: Key = Key::from_str("oe_mqtt_ca");
 
 /// Keep-alive announced to the broker; a ping goes out after half of it
-/// without sending, and a broker silent for 1.5 times it counts as gone.
+/// without hearing from the broker, and a broker silent for 1.5 times it
+/// counts as gone (`openebus_mqtt::keepalive`).
 const KEEP_ALIVE_S: u16 = 60;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often pending values are looked for.
@@ -475,8 +477,8 @@ async fn connected<R: Read, W: Write>(
     set_state(MqttState::Connected, None);
     crate::values::with(|v| v.mark_unpublished());
 
-    let last_heard = Cell::new(Instant::now());
-    let keep_alive = Duration::from_secs(u64::from(KEEP_ALIVE_S));
+    let now_ms = || Instant::now().as_millis();
+    let keep_alive = Cell::new(KeepAlive::new(KEEP_ALIVE_S, now_ms()));
 
     // the broker's packets (PINGRESP, PUBACK of the will, ...): nothing to
     // do but notice it is alive
@@ -487,7 +489,9 @@ async fn connected<R: Read, W: Write>(
                 Ok(0) | Err(_) => return Failure::Io,
                 Ok(n) => {
                     have += n;
-                    last_heard.set(Instant::now());
+                    let mut k = keep_alive.get();
+                    k.heard(now_ms());
+                    keep_alive.set(k);
                 }
             }
             loop {
@@ -516,7 +520,12 @@ async fn connected<R: Read, W: Write>(
         if let Err(f) = send(writer, &out).await {
             return f;
         }
-        let mut last_sent = Instant::now();
+        let sent = |at| {
+            let mut k = keep_alive.get();
+            k.sent(at);
+            keep_alive.set(k);
+        };
+        sent(now_ms());
         loop {
             // everything pending, one value at a time
             let mut from = 0;
@@ -528,21 +537,26 @@ async fn connected<R: Read, W: Write>(
                     if let Err(f) = send(writer, &out).await {
                         return f;
                     }
-                    last_sent = Instant::now();
+                    sent(now_ms());
                     with(|rt| rt.published = rt.published.saturating_add(count));
                 }
             }
 
-            if last_sent.elapsed() >= keep_alive / 2 {
-                out.clear();
-                packet::pingreq(&mut out);
-                if let Err(f) = send(writer, &out).await {
-                    return f;
+            // ping by what was heard, not sent: a busy QoS 0 publisher
+            // hears nothing but PINGRESP (openebus_mqtt::keepalive)
+            match keep_alive.get().poll(now_ms()) {
+                keepalive::Action::Nothing => {}
+                keepalive::Action::Ping => {
+                    out.clear();
+                    packet::pingreq(&mut out);
+                    if let Err(f) = send(writer, &out).await {
+                        return f;
+                    }
+                    let mut k = keep_alive.get();
+                    k.pinged(now_ms());
+                    keep_alive.set(k);
                 }
-                last_sent = Instant::now();
-            }
-            if last_heard.get().elapsed() >= keep_alive + keep_alive / 2 {
-                return Failure::Timeout;
+                keepalive::Action::Timeout => return Failure::Timeout,
             }
 
             if let Either::Second(()) = select(Timer::after(PUBLISH_INTERVAL), CHANGED.wait()).await
