@@ -1,16 +1,16 @@
 # CI, reproducible builds and releases
 
 How the code is checked on GitHub, how a firmware release is built and how
-it gets signed, without a release key ever being online; and how every
+it gets signed, without a release key ever reaching GitHub; and how every
 change on `main` becomes a dev image, signed by CI with a key of its own.
 
 ```mermaid
 flowchart LR
     tag["tag v1.2.3"] --> ci["release workflow:<br/>reproducible build,<br/>provenance, draft release"]
-    tag --> local["your computer:<br/>tools/repro-build.sh v1.2.3"]
+    tag --> local["your computer, tools/release.sh:<br/>reproducible build"]
     ci --> cmp{"SHA256SUMS<br/>equal?"}
     local --> cmp
-    cmp -->|yes| sign["signing machine (offline):<br/>tools/release-sign.sh"]
+    cmp -->|yes| sign["sign with the release key<br/>(gpg, decrypted on demand)"]
     sign --> pub["upload signed images,<br/>publish the release"]
     pub --> pages["update server workflow:<br/>signature check,<br/>GitHub Pages"]
 ```
@@ -148,8 +148,9 @@ When updating Rust: change `firmware/rust-toolchain.toml` and the image in
 ## Release keys
 
 Release images are signed with RSA-3072 keys whose private half never
-leaves an offline machine. A release build trusts only the release keys,
-never the test key (the workflow refuses that).
+reaches GitHub: it is kept encrypted with gpg and decrypted only for
+signing, on your computer. A release build trusts only the release keys,
+never the test key or a dev key (the workflows refuse that).
 
 - **Two keys from the start**: `release-1` signs; `release-2` is a backup,
   stored elsewhere and never used. Release builds trust both. If
@@ -158,18 +159,32 @@ never the test key (the workflow refuses that).
   it. An image carries at most three signatures, and an adapter with Secure
   Boot has only three eFuse key slots, so release keys are long-lived (a
   build itself may trust up to eight keys).
-- **Storage**: the private keys on an encrypted medium, a second copy in
-  another place (a safe). The machine that signs needs no network.
-- **Making them** (on the offline machine):
+- **Storage**: `release-1` encrypted with gpg on the computer you release
+  from (`~/.config/openebus/release-1.pem.gpg`, the default of
+  `tools/release.sh`); `tools/release.sh` decrypts it into a pipe for the
+  signing and never writes it decrypted to a file. `release-2`, the backup,
+  is not on that computer: encrypted on a USB stick in another place (a
+  safe), with a second copy of `release-1`. Weaker than an offline signing
+  machine: while it signs, the key is in the memory of an online computer;
+  a strong gpg passphrase and an up-to-date computer matter.
+- **Making them**, in a directory in memory (`$XDG_RUNTIME_DIR`, not on
+  disk):
 
   ```sh
+  cd "$XDG_RUNTIME_DIR"
   openebus image keygen release-1      # release-1.pem (secret), release-1.pub.pem
   openebus image keygen release-2
+  gpg --symmetric --cipher-algo AES256 release-1.pem    # release-1.pem.gpg; or --encrypt -r <you>
+  gpg --symmetric --cipher-algo AES256 release-2.pem
+  mkdir -p ~/.config/openebus && mv release-1.pem.gpg ~/.config/openebus/
+  # release-2.pem.gpg and a copy of release-1.pem.gpg to the USB stick
+  shred -u release-1.pem release-2.pem
   ```
 
   Commit only `release-1.pub.pem` and `release-2.pub.pem` to
   `firmware/keys/`, and set the GitHub repository variable
-  `OPENEBUS_RELEASE_KEYS` to `release-1,release-2`.
+  `OPENEBUS_RELEASE_KEYS` to `release-1,release-2`. A key that exists
+  unencrypted already: encrypt it the same way and `shred` the plain file.
 
 ### Dev key
 
@@ -201,7 +216,7 @@ could sign firmware for every adapter.
 
 Once, before the first release:
 
-- generate the release keys on the offline signing machine (`openebus image
+- generate the release keys and store them encrypted (`openebus image
   keygen release-1`, and `release-2` as the backup, see [Release
   keys](#release-keys)) and commit only `firmware/keys/release-*.pub.pem`;
 - set the repository variable `OPENEBUS_RELEASE_KEYS` (Settings → Secrets
@@ -218,41 +233,47 @@ Once, before the first release:
 
 Then, for each release:
 
-1. Set the version in `firmware/Cargo.toml`, commit, tag `v<version>` and
-   push the tag. The release workflow (`.github/workflows/release.yml`, in
-   the GitHub environment `release`) builds all boards with
+1. Set the version in `firmware/Cargo.toml` (exactly the tag without `v`,
+   e.g. `0.2.0` or `0.2.0-beta.1`), commit, push `main`, tag `v<version>`
+   and push the tag. The release workflow (`.github/workflows/release.yml`,
+   in the GitHub environment `release`) builds all boards with
    `tools/repro-build.sh` (channels `release` and `beta`, or only `beta` for
    a pre-release; trusting the release keys), records build provenance and
    creates a **draft** release with the unsigned images and `SHA256SUMS`.
-2. On your computer, build the same tag and compare:
+2. When the draft is there, on your computer:
 
    ```sh
-   gh release download v1.2.3 -p SHA256SUMS -D /tmp/ci
-   OPENEBUS_CHANNEL=release,beta OPENEBUS_TRUSTED_KEYS=release-1,release-2 \
-     EXPECT=/tmp/ci/SHA256SUMS OUT=release-v1.2.3 tools/repro-build.sh v1.2.3
-   # a pre-release: OPENEBUS_CHANNEL=beta
+   tools/release.sh v0.2.0              # or --dry-run first: stops before uploading
    ```
 
-   "identical" means the images are exactly what this source gives; the
-   provenance (`gh attestation verify <image> --repo <owner>/openebus`)
-   additionally shows that the release ones come from the workflow.
-3. Copy the directory (your own build) to the signing machine and sign:
+   It does the rest and stops at the first problem:
+   - checks the tag against `firmware/Cargo.toml` and that the release is
+     still a draft;
+   - builds the same tag reproducibly (`tools/repro-build.sh`, the same
+     channels and keys as the workflow) and compares with the draft's
+     `SHA256SUMS`: "identical" means the images are exactly what this source
+     gives;
+   - checks the build provenance of each image (`gh attestation verify`: it
+     comes from the release workflow of this repository);
+   - signs the images with `release-1` (gpg asks for the passphrase once)
+     and checks each signed image: signed by a release key, exactly the
+     built image with the signature after it, version and commit of the tag,
+     not dirty, the channel of its name;
+   - writes a draft of the release notes (`target/release-<tag>/notes.md`,
+     `tools/pages/release_notes.py`: install, boards, verifying, the commits
+     since the previous tag as a starting point) and opens it in `$EDITOR`;
+     `--notes <file>` gives your own;
+   - asks, then replaces the draft's images with the signed ones, sets the
+     notes and publishes; this starts the update server workflow;
+   - waits for that workflow and checks that the update server offers the
+     new version for every board and channel.
 
-   ```sh
-   tools/release-sign.sh release-v1.2.3 /media/keys/release-1.pem
-   ```
-
-   It checks the images against `SHA256SUMS`, signs each one and verifies
-   the signature (`release-v1.2.3/signed/`). The signing machine has no
-   network for `cargo run`: bring the `openebus` binary
-   (`cargo build --release -p openebus-cli`, `target/release/openebus`) and
-   set `OPENEBUS_CLI=<path>`.
-4. Back online: replace the unsigned images of the draft with the signed
-   ones (`gh release upload v1.2.3 release-v1.2.3/signed/* --clobber`) and
-   publish the release. That starts the update server workflow, which puts
-   the signed images on GitHub Pages; adapters with automatic updates on
-   install them within their check interval.
+   Needs `gh` (logged in), `gpg`, `jq`, podman or docker. Signing on an
+   offline machine instead: `tools/release-sign.sh` signs a directory of
+   images there; build and compare with `tools/repro-build.sh` (`EXPECT=`),
+   upload with `gh release upload <tag> signed/* --clobber` and publish by
+   hand.
 
 What a signature then says: the image is the reproducible build of that
-tag, checked by you on your own machine, and signed with a key that was
-never online.
+tag, checked by you on your own computer, and signed with a key that never
+reached GitHub.

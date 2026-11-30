@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use openebus_image::esp::{self, EspError, EspImage};
-use openebus_image::keys::{self, RsaPublicKey};
+use openebus_image::keys::{self, RsaPrivateKey, RsaPublicKey};
 use openebus_image::sign::{self, SignError};
 use openebus_image::{
     APP_DESC_MAGIC, APP_DESC_OFFSET, BLOCK_COUNT, BlockStatus, Digest, Error as ImageError,
@@ -28,16 +28,21 @@ pub enum ImageCommand {
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },
-    /// Sign an application image: adds a signature block (co-signs if already signed)
+    /// Sign application images: adds a signature block (co-signs if already signed)
     Sign {
-        /// Private key file (<name>.pem)
+        /// Private key file (<name>.pem); read once, so it may be a pipe
+        /// (e.g. `--key <(gpg --decrypt release-1.pem.gpg)`)
         #[arg(long)]
         key: PathBuf,
-        /// Image to sign
-        input: PathBuf,
-        /// Output file (default: sign in place)
-        #[arg(short, long)]
+        /// Images to sign
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output file, for one image (default: sign in place)
+        #[arg(short, long, conflicts_with = "out_dir")]
         output: Option<PathBuf>,
+        /// Write the signed images into this directory, under their names
+        #[arg(long)]
+        out_dir: Option<PathBuf>,
     },
     /// Check structure and signatures of an image; exit code 1 unless a trusted key signed it
     Verify {
@@ -81,11 +86,36 @@ pub fn run(command: ImageCommand) -> Result<i32> {
             println!("public: {}", dir.join(format!("{name}.pub.pem")).display());
             Ok(0)
         }
-        ImageCommand::Sign { key, input, output } => {
-            let out = output.unwrap_or_else(|| input.clone());
-            let report = sign_file(&key, &input, &out)?;
-            print!("{report}");
-            println!("written: {}", out.display());
+        ImageCommand::Sign {
+            key,
+            inputs,
+            output,
+            out_dir,
+        } => {
+            if output.is_some() && inputs.len() > 1 {
+                bail!("--output takes one image; for several use --out-dir");
+            }
+            let text =
+                fs::read_to_string(&key).with_context(|| format!("reading {}", key.display()))?;
+            let private =
+                keys::parse_private_pem(&text).with_context(|| format!("{}", key.display()))?;
+            if let Some(dir) = &out_dir {
+                fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+            }
+            for input in &inputs {
+                let out = match (&output, &out_dir) {
+                    (Some(o), _) => o.clone(),
+                    (None, Some(dir)) => dir.join(
+                        input
+                            .file_name()
+                            .with_context(|| format!("{}: no file name", input.display()))?,
+                    ),
+                    (None, None) => input.clone(),
+                };
+                let report = sign_with(&private, input, &out)?;
+                print!("{report}");
+                println!("written: {}", out.display());
+            }
             Ok(0)
         }
         ImageCommand::Verify {
@@ -281,12 +311,18 @@ fn check_not_merged(data: &[u8]) -> Result<()> {
 
 /// Signs `input` with the private key file and writes `output` atomically.
 /// Returns the report to print.
+#[cfg(test)]
 pub fn sign_file(key: &Path, input: &Path, output: &Path) -> Result<String> {
     let text = fs::read_to_string(key).with_context(|| format!("reading {}", key.display()))?;
     let private = keys::parse_private_pem(&text).with_context(|| format!("{}", key.display()))?;
+    sign_with(&private, input, output)
+}
+
+/// Signs `input` with `private` into `output`; the report for humans.
+pub fn sign_with(private: &RsaPrivateKey, input: &Path, output: &Path) -> Result<String> {
     let data = read(input)?;
     check_not_merged(&data).with_context(|| format!("{}", input.display()))?;
-    let (signed_file, signed) = sign::sign(&data, &private).map_err(|e| match e {
+    let (signed_file, signed) = sign::sign(&data, private).map_err(|e| match e {
         SignError::Image(ImageError::AppDescMagic | ImageError::BlockMagic) => anyhow::anyhow!(
             "{}: no openebus firmware block (image built by older firmware?), cannot sign",
             input.display()

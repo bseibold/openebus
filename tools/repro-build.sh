@@ -14,7 +14,7 @@
 #   OPENEBUS_CHANNEL       release channel(s) in the images, comma-separated
 #                          (default dev); a release builds "release,beta" 
 #   OPENEBUS_TRUSTED_KEYS  keys the firmware trusts (default: all in
-#                          firmware/keys/ of that commit, i.e. the test key)
+#                          firmware/keys/ of that commit)
 #   ENGINE=podman|docker   container engine (default: podman if found)
 #   EXPECT=<SHA256SUMS>    compare the result with these checksums (e.g. the
 #                          ones of a GitHub release); exit code 1 if they differ
