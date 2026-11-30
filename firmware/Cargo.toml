@@ -3,7 +3,7 @@ edition      = "2024"
 name         = "openebus-firmware"
 license      = "GPL-3.0-only"
 rust-version = "1.95"
-version      = "0.1.0"
+version      = "0.1.0-beta.1"
 
 [[bin]]
 name = "openebus-firmware"

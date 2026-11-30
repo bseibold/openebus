@@ -2032,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "openebus-firmware"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 dependencies = [
  "critical-section",
  "ebus-decode",
