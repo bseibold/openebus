@@ -209,7 +209,7 @@ for the definitions.
 ## Definitions
 
 The installation's `definitions.toml` uses the `ebus-decode` format
-(guide: [../docs/definitions.md](../docs/definitions.md); reference:
+(guide: [../definitions/FORMAT.md](../definitions/FORMAT.md); reference:
 `../ebus-decode/src/lib.rs`; example:
 `definitions.example.toml`). It only binds device types of the library
 `../definitions` (one file per device, a folder per manufacturer) to the bus

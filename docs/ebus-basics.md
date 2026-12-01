@@ -128,4 +128,4 @@ example:
 
 Most of the useful data, however, is in manufacturer-specific commands (for
 Wolf devices mostly `50 22` register reads and `50 23` writes). What they mean
-is described in the device definitions: see [definitions.md](definitions.md).
+is described in the device definitions: see [FORMAT.md](../definitions/FORMAT.md).

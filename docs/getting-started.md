@@ -46,7 +46,7 @@ To build it yourself instead:
 rustup target add riscv32imc-unknown-none-elf
 cargo install espflash --locked
 
-git clone https://github.com/bseibold/openebus.git
+git clone --recurse-submodules https://github.com/bseibold/openebus.git
 cd openebus/firmware
 cargo run --release
 ```

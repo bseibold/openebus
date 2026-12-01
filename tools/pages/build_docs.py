@@ -37,7 +37,7 @@ CHAPTERS = [
             ("docs/firmware-signing.md", "firmware-signing.md"),
             ("docs/standalone.md", "standalone.md"),
             ("openebus-daemon/README.md", "daemon.md"),
-            ("docs/definitions.md", "definitions.md"),
+            ("definitions/FORMAT.md", "definitions.md"),
             ("definitions/README.md", "device-library.md"),
             ("docs/selling-devices.md", "selling-devices.md"),
         ],

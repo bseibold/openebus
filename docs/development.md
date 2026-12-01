@@ -27,7 +27,7 @@ openebus/
 ├── openebus/             host library (tokio)
 ├── openebus-cli/         command line tool `openebus`
 ├── ebus-decode/          decoding with TOML definitions
-├── definitions/          device definition library
+├── definitions/          device definition library (git submodule)
 ├── openebus-daemon/      daemon: API, web UI (frontend/), plugins
 ├── hardware/             KiCad schematic sketches
 ├── tools/ota-update.sh   build, sign and upload firmware over WiFi

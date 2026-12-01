@@ -398,7 +398,7 @@ flowchart LR
 The installation file binds device types from the library to bus addresses.
 Messages are matched by command (and optionally addresses and leading data
 bytes); register sets handle the common pattern where one command reads many
-values selected by a register number. See [definitions.md](definitions.md).
+values selected by a register number. See [FORMAT.md](../definitions/FORMAT.md).
 
 ## Data model of the API
 

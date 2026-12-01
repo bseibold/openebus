@@ -48,6 +48,8 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - name: Rust toolchain
         run: |
           version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)

@@ -99,7 +99,7 @@ All of it is also on the web as one book, with search:
 | [Signed firmware](docs/firmware-signing.md) | signatures, own keys, Secure Boot |
 | [Standalone adapter](docs/standalone.md) | values, MQTT and polling on the adapter without a host |
 | [openebus-daemon](openebus-daemon/README.md) | configuration, plugins, HTTP API, InfluxDB, MQTT |
-| [Device definitions](docs/definitions.md) | how decoding works, writing and testing definitions |
+| [Device definitions](definitions/FORMAT.md) | how decoding works, writing and testing definitions (in the `definitions` submodule) |
 | [Architecture](docs/architecture.md) | components, data flow, firmware internals, design decisions |
 | [Development](docs/development.md) | building, testing, adding a board, open points |
 | [Releases](docs/releases.md) | CI, reproducible builds, release keys and signing |
@@ -119,12 +119,14 @@ All of it is also on the web as one book, with search:
 | `openebus/` | Host library: `Adapter` trait, WebSocket client. | host |
 | `openebus-cli/` | Command line tool `openebus`; `openebus image ...` signs and checks firmware images offline ([docs](docs/firmware-signing.md#the-command-line-tool)). | host |
 | `ebus-decode/` | Decoding of telegram data into named values with TOML definitions. | host |
-| `definitions/` | Device definition library. | data |
+| `definitions/` | Device definition library, a git submodule ([openebus-definitions](https://github.com/bseibold/openebus-definitions)). | data |
 | `openebus-daemon/` | Daemon: decoding, REST API, web UI, plugins (InfluxDB, MQTT, polling). | host |
 | `hardware/` | KiCad sketches for own adapter hardware (not built yet). | – |
 | `tools/` | `ota-update.sh`: build, sign and upload firmware over WiFi. | host |
 
-`cargo test` in the repository root runs all host-side tests, including the
+`definitions/` is a git submodule: clone with `git clone --recurse-submodules`,
+or run `git submodule update --init` in an existing clone. `cargo test` in the
+repository root runs all host-side tests, including the
 firmware logic. The firmware itself builds in `firmware/` for the ESP32
 target.
 

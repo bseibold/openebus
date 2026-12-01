@@ -26,6 +26,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       # the same Rust as the firmware (firmware/rust-toolchain.toml), so the
       # host crates are checked with the lints of the version in use
       - name: Rust toolchain
@@ -49,6 +51,8 @@ jobs:
         working-directory: firmware-ui
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: actions/setup-node@v7
         with:
           node-version: 22.22.1
@@ -74,6 +78,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # tags, for the version (git describe)
+          submodules: true
       - uses: actions/setup-node@v7
         with:
           node-version: 22.22.1
@@ -155,6 +160,8 @@ jobs:
     environment: dev
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - name: Rust toolchain
         run: |
           version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
@@ -213,6 +220,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          submodules: true
       - name: Build in the container
         env:
           ENGINE: docker
