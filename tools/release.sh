@@ -3,8 +3,8 @@
 # made the draft (push the tag first): rebuilds the images reproducibly and
 # compares them with the draft's, checks the build provenance, signs them
 # with the release key (decrypted with gpg only into a pipe, never into a
-# file), checks the signed images, writes release notes, uploads, publishes
-# and waits until the update server offers the new version. Asks before
+# file), checks the signed images, writes release notes, uploads, publishes,
+# rebuilds the update server and waits until it offers the new version. Asks before
 # anything changes on GitHub. See docs/releases.md.
 #
 # usage: tools/release.sh [--dry-run] [--notes <file>] <tag>
@@ -147,9 +147,17 @@ gh release edit "$tag" --notes-file "$notes" --draft=false
 echo "published: $(gh release view "$tag" --json url --jq .url)"
 
 step "update server"
-# the Pages workflow started by the publication
-sleep 10
-run=$(gh run list --workflow pages.yml --event release --limit 1 --json databaseId --jq '.[0].databaseId')
+# on main: GitHub Pages does not serve a deployment made from a tag
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+gh workflow run pages.yml --ref main
+run=""
+for _ in $(seq 12); do
+  sleep 5
+  run=$(gh run list --workflow pages.yml --event workflow_dispatch --branch main --limit 5 \
+    --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$started\")][-1].databaseId // empty")
+  [[ -z $run ]] || break
+done
+[[ -n $run ]] || fail "the update server workflow did not start: gh workflow run pages.yml --ref main"
 gh run watch "$run" --exit-status >/dev/null || fail "update server workflow failed: gh run view $run --log-failed"
 site="https://${repo%%/*}.github.io/${repo#*/}"
 IFS=, read -ra channel_list <<<"$channels"

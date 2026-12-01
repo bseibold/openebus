@@ -35,8 +35,11 @@ reproducible builds (CI's normal build), and their version is the commit's
 `https://bseibold.github.io/openebus/updates/<board>/<channel>/manifest.json`
 and the image next to it, the default server compiled into the firmware
 (`OPENEBUS_UPDATE_SERVER`, see [updates.md](updates.md)). The workflow
-`.github/workflows/pages.yml` rebuilds it whenever a release is published,
-after CI passed on `main`, and by hand: `release` gets the newest stable
+`.github/workflows/pages.yml` rebuilds it after CI passed on `main` and by
+hand on `main` (`gh workflow run pages.yml --ref main`, which
+`tools/release.sh` does after publishing a release; always from `main`:
+GitHub Pages marks a deployment made from a tag as active but keeps serving
+the previous one): `release` gets the newest stable
 release, `beta` the newest release of all, `dev` the dev images of the
 newest passed CI run on `main` (artifacts, kept 90 days: without a push for
 that long the dev channel disappears at the next rebuild). It checks
@@ -227,8 +230,7 @@ Once, before the first release:
   run) with a required reviewer, so a tag alone does not start a build;
 - switch on GitHub Pages: Settings → Pages → Source "GitHub Actions" (the
   update server); in Settings → Environments → `github-pages`, deployment
-  branches and tags: "Selected", the branch `main` (CI, manual runs) and the
-  tag pattern `v*` (a published release runs on its tag);
+  branches and tags: "Selected", only the branch `main`;
 - the dev key and the environment `dev` ([Dev key](#dev-key)).
 
 Then, for each release:
@@ -264,15 +266,16 @@ Then, for each release:
      since the previous tag as a starting point) and opens it in `$EDITOR`;
      `--notes <file>` gives your own;
    - asks, then replaces the draft's images with the signed ones, sets the
-     notes and publishes; this starts the update server workflow;
-   - waits for that workflow and checks that the update server offers the
+     notes and publishes;
+   - starts the update server workflow on `main`, waits for it and checks that the update server offers the
      new version for every board and channel.
 
    Needs `gh` (logged in), `gpg`, `jq`, podman or docker. Signing on an
    offline machine instead: `tools/release-sign.sh` signs a directory of
    images there; build and compare with `tools/repro-build.sh` (`EXPECT=`),
-   upload with `gh release upload <tag> signed/* --clobber` and publish by
-   hand.
+   upload with `gh release upload <tag> signed/* --clobber`, publish by
+   hand and start the update server: `gh workflow run pages.yml --ref
+   main`.
 
 What a signature then says: the image is the reproducible build of that
 tag, checked by you on your own computer, and signed with a key that never

@@ -4,7 +4,8 @@
 # releases too), a pre-release tag (v1.2.3-beta.1) only beta and marks the
 # release as a pre-release. Signing happens offline afterwards
 # (docs/releases.md); this workflow never sees a release key. Publishing the
-# release puts the signed images on the update server (pages.yml).
+# release and rebuilding the update server on main (pages.yml) puts the
+# signed images there; tools/release.sh does both.
 name: Release
 
 on:

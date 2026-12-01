@@ -2,10 +2,11 @@
 # (https://<owner>.github.io/openebus/updates/<board>/<channel>/manifest.json
 # and the image, as the adapters fetch them, docs/updates.md), the web
 # flasher (index.html, tools/pages/build_flasher.py) and the documentation
-# (docs/, tools/pages/build_docs.py, mdBook). Rebuilt as a whole when
-# a release is published (after its unsigned images were replaced by the
-# signed ones, docs/releases.md), when CI passed on main (new dev images) and
-# by hand.
+# (docs/, tools/pages/build_docs.py, mdBook). Rebuilt as a whole when CI
+# passed on main (new dev images) and by hand on main: tools/release.sh starts
+# it after publishing a release (docs/releases.md). Always from main: GitHub
+# Pages marks a deployment made from a tag (the ref of a release event) as
+# active but keeps serving the previous one from main.
 #
 # Channel release: the newest stable release. Channel beta: the newest
 # release of all, stable or pre-release (a stable release has beta images
@@ -18,8 +19,6 @@
 name: Update server
 
 on:
-  release:
-    types: [published]
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -38,10 +37,11 @@ concurrency:
 
 jobs:
   publish:
-    # after CI: only a passed run of a push to main
+    # after CI: only a passed run of a push to main; by hand: only on main
     if: >
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
