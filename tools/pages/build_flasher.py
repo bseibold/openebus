@@ -38,6 +38,7 @@ BOARDS = {
     "ebus-c5": ("eBUS Adapter C5 Shield", "ESP32-C5", False),
     # development boards: shown only if a build of them is published
     "devkit-c3": ("ESP32-C3 development board (no eBUS hardware)", "ESP32-C3", True),
+    "devkit-c6": ("ESP32-C6 development board (no eBUS hardware)", "ESP32-C6", True),
 }
 CHANNELS = ("release", "beta", "dev")
 

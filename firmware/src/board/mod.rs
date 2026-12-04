@@ -69,10 +69,17 @@ mod devkit_c3;
 #[cfg(feature = "board-devkit-c3")]
 pub use devkit_c3::*;
 
+// ESP32-C6 development boards (DevKitC-1 and the like), for development.
+#[cfg(feature = "board-devkit-c6")]
+mod devkit_c6;
+#[cfg(feature = "board-devkit-c6")]
+pub use devkit_c6::*;
+
 #[cfg(not(any(
     feature = "board-ebus-v5",
     feature = "board-ebus-c6",
     feature = "board-ebus-c5",
-    feature = "board-devkit-c3"
+    feature = "board-devkit-c3",
+    feature = "board-devkit-c6"
 )))]
 compile_error!("No board selected: enable exactly one `board-*` feature.");

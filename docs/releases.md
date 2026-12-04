@@ -23,7 +23,7 @@ GitHub release is marked as a pre-release. Images are named
 `openebus-<board>-<version>-<channel>.bin`.
 
 **Channel dev.** Every push to `main` that passes CI becomes a dev image of
-every board (including `devkit-c3`), signed by CI with the **dev key**
+every board (including `devkit-c3` and `devkit-c6`), signed by CI with the **dev key**
 ([below](#dev-key)). Dev builds trust the dev key and the release keys, so an
 adapter on dev also takes release images (switching back works); release and
 beta builds never trust the dev key, so a dev image (or a leaked dev key)
@@ -67,7 +67,7 @@ button is only for a chip it cannot reach, and then the C3 stays in
 download mode across the installer's reset (the strapping pins are read
 only on power-on and RTC watchdog resets; esptool-js has no watchdog reset
 for the C3), so the page says to replug it.
-The development board `devkit-c3` appears on the page only if a build of it
+The development boards `devkit-c3` and `devkit-c6` appear on the page only if a build of it
 is published: the dev builds include it, the release builds do not.
 
 **The documentation** is on the same site
@@ -88,7 +88,7 @@ On every push to `main` and every pull request:
 |---|---|
 | Host crates | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` of the workspace |
 | Web interface | `npm run check`, `npm test`, `npm run build` |
-| Firmware (one per board) | clippy and release build of `ebus-v5`, `ebus-c6`, `ebus-c5`, `devkit-c3` as dev builds (channel `dev`, trusting the dev and release keys); the unsigned image and the boot file (artifact); fails above 95% of the app slot |
+| Firmware (one per board) | clippy and release build of `ebus-v5`, `ebus-c6`, `ebus-c5`, `devkit-c3`, `devkit-c6` as dev builds (channel `dev`, trusting the dev and release keys); the unsigned image and the boot file (artifact); fails above 95% of the app slot |
 | Sign dev images | pushes to `main` only, after all other jobs passed, in the environment `dev`: signs the images with the dev key, checks them (artifact `dev-images`, 90 days); then the update server workflow publishes them |
 | Reproducible build | `tools/repro-build.sh` of the v5 (pushes only): keeps the container build working |
 

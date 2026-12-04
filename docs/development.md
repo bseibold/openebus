@@ -217,6 +217,7 @@ npm test          # unit tests
 | `board-ebus-c6` | eBUS Adapter C6 Shield and C6 Stick | ESP32-C6 | **untested**: builds, never run on the hardware |
 | `board-ebus-c5` | eBUS Adapter C5 Shield | ESP32-C5 | **untested**: builds, never run on the hardware |
 | `board-devkit-c3` | ESP32-C3 development boards (Seeed XIAO ESP32-C3 ...) | ESP32-C3 | for development without an adapter: v5 eBUS pins, no LEDs, BOOT button (GPIO9) read directly; tested on a XIAO (button login, Improv). With `test-replay` it shows values without a bus |
+| `board-devkit-c6` | ESP32-C6 development boards (ESP32-C6-DevKitC-1 ...) | ESP32-C6 | for development without an adapter: v5 eBUS pins (GPIO7 RX, GPIO10 TX), no LEDs, BOOT button (GPIO9) read directly; tested on a DevKitC-1 (boot, console, WiFi). With `test-replay` it shows values without a bus |
 
 The C6 and C5 board files were written without the hardware. The pins come
 from adapter.ebusd.eu. Assumed, not measured: the polarity (RX and TX
