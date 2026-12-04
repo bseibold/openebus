@@ -67,8 +67,8 @@ button is only for a chip it cannot reach, and then the C3 stays in
 download mode across the installer's reset (the strapping pins are read
 only on power-on and RTC watchdog resets; esptool-js has no watchdog reset
 for the C3), so the page says to replug it.
-The development boards `devkit-c3` and `devkit-c6` appear on the page only if a build of it
-is published: the dev builds include it, the release builds do not.
+The development boards `devkit-c3` and `devkit-c6` appear on the page only if a build of them
+is published: the dev builds include them, the release builds do not.
 
 **The documentation** is on the same site
 (`https://bseibold.github.io/openebus/docs/`): the `README`, `docs/*.md` and
