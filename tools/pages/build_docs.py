@@ -32,6 +32,7 @@ CHAPTERS = [
         "Using openebus",
         [
             ("docs/getting-started.md", "getting-started.md"),
+            ("docs/manual-flashing.md", "manual-flashing.md"),
             ("docs/adapter.md", "adapter.md"),
             ("docs/updates.md", "updates.md"),
             ("docs/firmware-signing.md", "firmware-signing.md"),

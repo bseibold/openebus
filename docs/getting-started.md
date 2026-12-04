@@ -40,7 +40,8 @@ it after such an install. It installs the signed release
 images; the adapter then fetches later updates from the same site if you
 switch on automatic updates.
 
-To build it yourself instead:
+To flash the published files yourself (no Web Serial, scripts), see
+[manual-flashing.md](manual-flashing.md). To build it yourself instead:
 
 ```sh
 rustup target add riscv32imc-unknown-none-elf

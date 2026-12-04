@@ -93,6 +93,7 @@ All of it is also on the web as one book, with search:
 |---|---|
 | [Getting started](docs/getting-started.md) | from flashing to values in InfluxDB or Home Assistant |
 | [eBUS basics](docs/ebus-basics.md) | how the bus works, how to read a telegram |
+| [Flashing by hand](docs/manual-flashing.md) | esptool and the [download page](https://bseibold.github.io/openebus/downloads/): files, offsets, download mode |
 | [The adapter](docs/adapter.md) | web interface, console, LEDs, password, sending, updates, troubleshooting |
 | [Adapter API](docs/websocket-api.md) | WebSocket and HTTP API reference |
 | [Automatic updates](docs/updates.md) | update server, channels, checks before installing, rollback |
