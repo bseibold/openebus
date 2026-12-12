@@ -10,7 +10,8 @@
 #                 working tree; submodules (definitions/) at the commit
 #                 that commit records, so they must be checked out
 #                 (git submodule update --init)
-#   <board>       ebus-v5, ebus-c6, ebus-c5 (default: all)
+#   <board>       ebus-v5, ebus-c6, ebus-c5 (default: these), devkit-c3,
+#                 devkit-c6; built one after the other in one container
 # environment:
 #   OUT=<dir>              where the images go (default target/repro/<commit>)
 #   OPENEBUS_CHANNEL       release channel(s) in the images, comma-separated

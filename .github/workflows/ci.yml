@@ -62,29 +62,39 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      # built once here; the firmware jobs embed it (OPENEBUS_SKIP_UI)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-ui-dist
+          path: firmware-ui/dist/
+          retention-days: 1
 
+  # one job per chip, its boards one after the other: they share the
+  # compiled dependencies (one cache per chip)
   firmware:
-    name: Firmware ${{ matrix.board }}
+    name: Firmware ${{ matrix.chip }}
+    needs: web-ui
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { board: ebus-v5, target: riscv32imc-unknown-none-elf, chip: esp32c3 }
-          - { board: ebus-c6, target: riscv32imac-unknown-none-elf, chip: esp32c6 }
-          - { board: ebus-c5, target: riscv32imac-unknown-none-elf, chip: esp32c5 }
-          - { board: devkit-c3, target: riscv32imc-unknown-none-elf, chip: esp32c3 }
-          - { board: devkit-c6, target: riscv32imac-unknown-none-elf, chip: esp32c6 }
+          - { chip: esp32c3, target: riscv32imc-unknown-none-elf, boards: ebus-v5 devkit-c3 }
+          - { chip: esp32c6, target: riscv32imac-unknown-none-elf, boards: ebus-c6 devkit-c6 }
+          - { chip: esp32c5, target: riscv32imac-unknown-none-elf, boards: ebus-c5 }
+    env:
+      OPENEBUS_SKIP_UI: 1   # firmware/build.rs: embed the web interface of the job web-ui
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # tags, for the version (git describe)
           submodules: true
-      - uses: actions/setup-node@v7
+      - uses: actions/download-artifact@v8
         with:
-          node-version: 22.22.1
-          cache: npm
-          cache-dependency-path: firmware-ui/package-lock.json
+          name: web-ui-dist
+          path: firmware-ui/dist
+      - name: Web interface present
+        run: test -s firmware-ui/dist/index.html
       - name: Rust toolchain (firmware/rust-toolchain.toml)
         working-directory: firmware
         run: >
@@ -96,7 +106,7 @@ jobs:
           workspaces: |
             firmware -> target
             . -> target
-          key: ${{ matrix.board }}
+          key: ${{ matrix.chip }}
       # dev images trust the dev keys and the release keys (a dev adapter
       # takes release images too, an adapter on release or beta never trusts
       # a dev key); without the repository variables: every key in
@@ -116,39 +126,44 @@ jobs:
           command -v espflash || cargo install espflash --version 4.7.0 --locked
       - name: Clippy
         working-directory: firmware
-        run: >
-          cargo clippy --release --locked --no-default-features
-          --features board-${{ matrix.board }},tls --target ${{ matrix.target }} -- -D warnings
-      - name: Build
-        working-directory: firmware
-        run: >
-          cargo build --release --locked --no-default-features
-          --features board-${{ matrix.board }},tls --target ${{ matrix.target }}
-      # as tools/repro/build-inside.sh: the image and, for the web flasher,
-      # bootloader and partition table (0x0..0x9000)
-      - name: Image (unsigned) and boot file
+        run: |
+          for board in ${{ matrix.boards }}; do
+            echo "::group::clippy $board"
+            cargo clippy --release --locked --no-default-features \
+              --features "board-$board,tls" --target ${{ matrix.target }} -- -D warnings
+            echo "::endgroup::"
+          done
+      # per board: build, then as tools/repro/build-inside.sh the image and,
+      # for the web flasher, bootloader and partition table (0x0..0x9000),
+      # and the size check (app slot of firmware/partitions.csv, keeping 5%
+      # for growth before a release breaks)
+      - name: Build, images and size check
         run: |
           mkdir -p out
           elf=firmware/target/${{ matrix.target }}/release/openebus-firmware
-          espflash save-image --chip ${{ matrix.chip }} "$elf" out/app.bin
-          version=$(cargo run -q -p openebus-cli -- image show out/app.bin | sed -n 's/^version: *//p')
-          [[ -n $version ]] || { echo "no version in the image" >&2; exit 1; }
-          mv out/app.bin "out/openebus-${{ matrix.board }}-$version-dev.bin"
-          espflash save-image --chip ${{ matrix.chip }} --merge --skip-padding \
-            --partition-table firmware/partitions.csv "$elf" out/merged.bin
-          head -c $((0x9000)) out/merged.bin > "out/boot-${{ matrix.board }}-$version.bin"
-          rm out/merged.bin
-          ls -l out
-      - name: Size check (app slot of firmware/partitions.csv)
-        run: |
           slot=$(( $(awk -F, '$1 ~ /^ota_0/ {gsub(/ /, "", $5); print $5}' firmware/partitions.csv) ))
-          size=$(stat -c %s out/openebus-*.bin)
-          echo "image $size bytes of $slot ($(( size * 100 / slot ))%)"
-          # keep 5% for growth before a release breaks
-          test $(( size * 100 )) -le $(( slot * 95 ))
+          for board in ${{ matrix.boards }}; do
+            echo "::group::build $board"
+            (cd firmware && cargo build --release --locked --no-default-features \
+              --features "board-$board,tls" --target ${{ matrix.target }})
+            espflash save-image --chip ${{ matrix.chip }} "$elf" out/app.bin
+            version=$(cargo run -q -p openebus-cli -- image show out/app.bin | sed -n 's/^version: *//p')
+            [[ -n $version ]] || { echo "no version in the image" >&2; exit 1; }
+            image="out/openebus-$board-$version-dev.bin"
+            mv out/app.bin "$image"
+            espflash save-image --chip ${{ matrix.chip }} --merge --skip-padding \
+              --partition-table firmware/partitions.csv "$elf" out/merged.bin
+            head -c $((0x9000)) out/merged.bin > "out/boot-$board-$version.bin"
+            rm out/merged.bin
+            size=$(stat -c %s "$image")
+            echo "$board: image $size bytes of $slot ($(( size * 100 / slot ))%)"
+            test $(( size * 100 )) -le $(( slot * 95 ))
+            echo "::endgroup::"
+          done
+          ls -l out
       - uses: actions/upload-artifact@v7
         with:
-          name: firmware-${{ matrix.board }}
+          name: firmware-${{ matrix.chip }}
           path: out/*.bin
 
   dev-images:
@@ -213,8 +228,9 @@ jobs:
           path: signed/
           retention-days: 90
 
+  # all ESP32-C3 boards, one after the other in one container
   reproducible:
-    name: Reproducible build (v5)
+    name: Reproducible build (ESP32-C3)
     runs-on: ubuntu-24.04
     if: github.event_name == 'push'
     steps:
@@ -226,8 +242,8 @@ jobs:
         env:
           ENGINE: docker
           OUT: out
-        run: tools/repro-build.sh HEAD ebus-v5
+        run: tools/repro-build.sh HEAD ebus-v5 devkit-c3
       - uses: actions/upload-artifact@v7
         with:
-          name: repro-ebus-v5
+          name: repro-esp32c3
           path: out/

@@ -101,10 +101,10 @@ On every push to `main` and every pull request:
 | Job | Checks |
 |---|---|
 | Host crates | `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` of the workspace |
-| Web interface | `npm run check`, `npm test`, `npm run build` |
-| Firmware (one per board) | clippy and release build of `ebus-v5`, `ebus-c6`, `ebus-c5`, `devkit-c3`, `devkit-c6` as dev builds (channel `dev`, trusting the dev and release keys); the unsigned image and the boot file (artifact); fails above 95% of the app slot |
+| Web interface | `npm run check`, `npm test`, `npm run build`; the build is the artifact the firmware jobs embed |
+| Firmware (one per chip) | after the web interface: clippy and release build of the chip's boards one after the other, sharing the compiled dependencies (ESP32-C3: `ebus-v5`, `devkit-c3`; C6: `ebus-c6`, `devkit-c6`; C5: `ebus-c5`) as dev builds (channel `dev`, trusting the dev and release keys), with the web interface of the job above (`OPENEBUS_SKIP_UI`); the unsigned images and boot files (artifact per chip); fails above 95% of the app slot |
 | Sign dev images | pushes to `main` only, after all other jobs passed, in the environment `dev`: signs the images with the dev key, checks them (artifact `dev-images`, 90 days); then the update server workflow publishes them |
-| Reproducible build | `tools/repro-build.sh` of the v5 (pushes only): keeps the container build working |
+| Reproducible build | `tools/repro-build.sh` of the ESP32-C3 boards (`ebus-v5`, `devkit-c3`, one after the other; pushes only): keeps the container build working |
 
 The firmware jobs build like a developer does (no container), so they are
 quick with the cache; their images are not reproducible. Without the

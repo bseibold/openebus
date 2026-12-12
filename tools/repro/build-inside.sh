@@ -8,10 +8,13 @@
 set -euo pipefail
 
 # board id, cargo feature, target, chip
-declare -A feature=([ebus-v5]=board-ebus-v5 [ebus-c6]=board-ebus-c6 [ebus-c5]=board-ebus-c5)
+declare -A feature=([ebus-v5]=board-ebus-v5 [ebus-c6]=board-ebus-c6 [ebus-c5]=board-ebus-c5
+  [devkit-c3]=board-devkit-c3 [devkit-c6]=board-devkit-c6)
 declare -A target=([ebus-v5]=riscv32imc-unknown-none-elf [ebus-c6]=riscv32imac-unknown-none-elf
-  [ebus-c5]=riscv32imac-unknown-none-elf)
-declare -A chip=([ebus-v5]=esp32c3 [ebus-c6]=esp32c6 [ebus-c5]=esp32c5)
+  [ebus-c5]=riscv32imac-unknown-none-elf [devkit-c3]=riscv32imc-unknown-none-elf
+  [devkit-c6]=riscv32imac-unknown-none-elf)
+declare -A chip=([ebus-v5]=esp32c3 [ebus-c6]=esp32c6 [ebus-c5]=esp32c5 [devkit-c3]=esp32c3
+  [devkit-c6]=esp32c6)
 
 [[ -n ${OPENEBUS_TRUSTED_KEYS:-} ]] || unset OPENEBUS_TRUSTED_KEYS
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' firmware/Cargo.toml | head -1)
