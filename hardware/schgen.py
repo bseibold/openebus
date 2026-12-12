@@ -381,14 +381,20 @@ def write_bom(path, refs_in=None):
             continue
         groups.setdefault((entry[1], entry[0], value if not entry[1] else ""), []).append((ref, value, footprint, entry))
     lines = ["Comment,Designator,Footprint,LCSC,MPN,Package,Tier,Qty"]
+    # the same parts for ordering from LCSC (lcsc.com/bom: columns named as
+    # its BOM tool maps them; quantities per board)
+    shop = ["Quantity,LCSC Part Number,Manufacturer Part Number,Description,Designator"]
     tiers = {}
+    csv_line = lambda cells: ",".join('"%s"' % c.replace('"', '""') if "," in c or '"' in c else c for c in cells)
     for group in sorted(groups.values(), key=lambda g: ref_key(min((ref for ref, *_ in g), key=ref_key))):
         designators = sorted((ref for ref, *_ in group), key=ref_key)
         _, value, footprint, (mpn, lcsc, tier, package, _) = group[0]
         cells = [value, ",".join(designators), footprint.split(":")[-1], lcsc, mpn, package, tier, str(len(group))]
-        lines.append(",".join('"%s"' % c if "," in c else c for c in cells))
+        lines.append(csv_line(cells))
+        shop.append(csv_line([str(len(group)), lcsc, mpn, f"{value} {package}".strip(), " ".join(designators)]))
         tiers[tier] = tiers.get(tier, 0) + 1
     path.write_text("\n".join(lines) + "\n")
+    path.with_name(path.name.removesuffix(".bom.csv") + ".lcsc.csv").write_text("\n".join(shop) + "\n")
     print(f"{path.name}: {len(groups)} part types:", ", ".join(f"{n} {t}" for t, n in sorted(tiers.items())))
 
 

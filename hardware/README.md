@@ -38,8 +38,10 @@ its datasheet before ordering.
 
 Each directory holds a KiCad 10 project (`*.kicad_sch`, `*.kicad_pro`;
 `basic/` also `*.kicad_pcb`), the schematic as PDF, the netlist as text (`*.nets.txt`), the
-bill of materials (`*.bom.csv`, and `*.<variant>.bom.csv` per assembly variant), `gen.py`, which defines the circuit and
-generates the schematic, netlist and BOM. Board files (`*.kicad_pcb`) are
+bill of materials (`*.bom.csv`, and `*.<variant>.bom.csv` per assembly variant, in JLCPCB's
+layout), the same parts for ordering from LCSC (`*.lcsc.csv`, `*.<variant>.lcsc.csv`:
+upload at lcsc.com/bom; quantities for one board), `gen.py`, which defines the circuit and
+generates the schematic, netlist and BOMs. Board files (`*.kicad_pcb`) are
 edited in KiCad only (see [Board](#board-basic)).
 
 - `jlcparts.py` – the parts catalogue: which JLCPCB part each value stands for,
