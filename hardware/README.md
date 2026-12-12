@@ -516,11 +516,12 @@ longer match.
   LEDs (print the lid translucent): plus a row of three light cells at the
   right edge, basic a cell around D9; the top is thinned to 0.6 mm over them.
 - `openebus-rpi0-base` – standalone. The board rests on a ledge (none under
-  the antenna notch) and on bosses under the four holes; 9 mm below it for
-  the socket J3 (8.5 mm). Screwing the board down is optional: M2.5 × 8
-  self-tapping into the bosses (2.2 mm holes), or heat-set inserts with
-  `BOSS_HOLE = 3.6`; without screws the lid holds it.
-  69.6 × 34.6 × 17.6 mm with the lid.
+  the antenna notch) and on bosses under the four holes. For a board without
+  the 40-pin socket J3 (leave it off when ordering for this enclosure): 3 mm
+  below the board for the through-hole solder tails. Screwing the board down
+  is optional: M2.5 × 5 self-tapping into the bosses (2.2 mm holes), or
+  heat-set inserts with `BOSS_HOLE = 3.6` and M2.5 × 4; without screws the
+  lid holds it. 69.6 × 34.6 × 11.6 mm with the lid.
 - `openebus-rpi0-base-pi` – with a Raspberry Pi Zero (any model with the
   65 × 30 mm outline) below the board. The Pi sits on four bosses, the board
   on the Pi's header (its 2.5 mm plus the 8.5 mm socket) and on a ledge along

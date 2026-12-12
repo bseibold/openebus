@@ -14,16 +14,30 @@ const slider = document.getElementById("explode");
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// Neutral tone mapping keeps light colours light without washing them out
+// (ACES pushes near-white to white).
+renderer.toneMapping = THREE.NeutralToneMapping;
 
 const scene = new THREE.Scene();
+// Lit like a CAD viewer: a key light from the upper left of the view, which
+// turns with the camera, so faces at different angles (engraved text, edges)
+// differ in brightness from any side; little ambient light. The room only
+// gives metals something to reflect.
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.add(new THREE.HemisphereLight(0xffffff, 0x8090a0, 0.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-sun.position.set(0.3, 1, 0.5);
-scene.add(sun);
+scene.environmentIntensity = 0.3;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8090a0, 0.45));
 
 const camera = new THREE.PerspectiveCamera(35, 1, 0.002, 5);
+scene.add(camera);
+const ahead = new THREE.Object3D();
+ahead.position.set(0, 0, -1);
+camera.add(ahead);
+for (const [x, y, z, i] of [[-0.6, 0.8, 0.4, 2.2], [0.8, -0.2, 0.5, 0.5]]) {   // key, fill
+  const light = new THREE.DirectionalLight(0xffffff, i);
+  light.position.set(x, y, z);
+  light.target = ahead;
+  camera.add(light);
+}
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.minDistance = 0.04;
@@ -109,7 +123,9 @@ async function show() {
   for (const b of document.querySelectorAll("[data-kind]")) {
     b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
   }
-  const want = { ...manifest.kinds[kind].parts, ...manifest.variants[variant] };
+  // the board's files, some per enclosure (the standalone one: no socket J3)
+  const { kinds: byKind = {}, ...board } = manifest.variants[variant];
+  const want = { ...manifest.kinds[kind].parts, ...board, ...(byKind[kind] ?? {}) };
   for (const c of document.querySelectorAll("#parts input")) {
     c.parentElement.hidden = !(c.dataset.group in want);
   }

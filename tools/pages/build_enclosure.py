@@ -31,7 +31,8 @@ WEB = ENCLOSURE / "web"
 # what they are; the lids' STL lies upside down, ready to print
 PARTS = [
     ("rpi0-base-pi", t("Base for the Pi Zero", "Unterteil für den Pi Zero")),
-    ("rpi0-base", t("Base, standalone (without Pi)", "Unterteil, eigenständig (ohne Pi)")),
+    ("rpi0-base", t("Base, standalone (without Pi; board without the 40-pin socket)",
+                    "Unterteil, eigenständig (ohne Pi; Platine ohne die 40-polige Buchse)")),
     ("plus-rpi0-lid", t("Lid for the plus board", "Deckel für die plus-Platine")),
     ("basic-rpi0-lid", t("Lid for the basic board", "Deckel für die basic-Platine")),
     ("rpi0-plate", t("Mounting plate (optional, fits both bases)", "Montageplatte (optional, passt zu beiden Unterteilen)")),

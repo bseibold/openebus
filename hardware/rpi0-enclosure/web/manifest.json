@@ -32,11 +32,21 @@
  "variants": {
   "plus-rpi0": {
    "pcb": "pcb-plus-rpi0.glb",
-   "lid": "lid-plus-rpi0.glb"
+   "lid": "lid-plus-rpi0.glb",
+   "kinds": {
+    "standalone": {
+     "pcb": "pcb-plus-rpi0-nosocket.glb"
+    }
+   }
   },
   "basic-rpi0": {
    "pcb": "pcb-basic-rpi0.glb",
-   "lid": "lid-basic-rpi0.glb"
+   "lid": "lid-basic-rpi0.glb",
+   "kinds": {
+    "standalone": {
+     "pcb": "pcb-basic-rpi0-nosocket.glb"
+    }
+   }
   }
  },
  "shift": {

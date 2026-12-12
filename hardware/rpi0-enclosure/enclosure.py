@@ -39,8 +39,9 @@ Both bases: ribs on the inner walls (opposite pairs, two on each long side,
 one on each end) centre the board; they press 0.05 mm against its edge.
 The Pi base has a second set at the Pi, clear of its port openings.
 Standalone base: the board rests on a ledge along its edges and on bosses
-under the four holes; below it room for the 40-pin socket J3 (8.5 mm). The
-board can be screwed down onto the bosses (M2.5 x 8 self-tapping, or heat-set
+under the four holes; below it room for the solder tails of the through-hole
+parts only: a board for it is built without the 40-pin socket J3. The board
+can be screwed down onto the bosses (M2.5 x 5 self-tapping, or heat-set
 inserts with BOSS_HOLE = 3.6); without screws the lid holds it.
 Pi base: the Pi Zero (any model with the 65 x 30 mm outline) sits on four
 bosses, the board above it on the Pi's header (2.5 mm plus the 8.5 mm socket
@@ -113,11 +114,12 @@ RIDGE_IN = 0.8     # lid ridges: how far they reach onto the board
 RIDGE_OUT = 0.4    # ... and past its edge
 SCREW_HEAD = 6.0   # room around the holes for M2.5 pan heads (and standoffs)
 
-# standalone: room below the board for the socket J3 (8.5 mm under the board)
-UNDER_S = 9.0
+# standalone: room below the board for the through-hole solder tails (2.5 mm;
+# the board has no socket J3 then)
+UNDER_S = 3.0
 BOSS_D = 5.5       # standalone: bosses under the holes
 BOSS_HOLE = 2.2    # M2.5 self-tapping into the plastic; 3.6 for heat-set inserts
-BOSS_DEPTH = 7.0   # hole depth below the board (the floor stays closed)
+BOSS_DEPTH = UNDER_S + FLOOR - 0.6   # hole depth below the board (the floor stays closed)
 # centring ribs (both bases): vertical half-cylinders on the inner wall in
 # opposite pairs, two on each long side, one on each end (the left end has
 # USB-C in its middle, the front the antenna notch), at the board's edge only
@@ -195,11 +197,13 @@ class Board:
         c, s = math.cos(math.radians(rot)), math.sin(math.radians(rot))
         return fx + dx * c + dy * s, fy - dx * s + dy * c
 
-    def tht_pins(self):
+    def tht_pins(self, socket=True):
+        """The through-hole pads (their pins' solder tails); without the
+        socket J3's if not socket."""
         out = []
         for ref, (_, _, _, fp) in self.fp.items():
             for p in items(fp, "pad"):
-                if p[2] in ("thru_hole", "np_thru_hole") and not ref.startswith("H"):
+                if p[2] in ("thru_hole", "np_thru_hole") and not ref.startswith("H") and (socket or ref != "J3"):
                     out.append(self.at(ref, *xy(item(p, "at"))))
         return out
 
@@ -260,6 +264,9 @@ for _b in BOARDS.values():   # the bases are shared: same outline and holes
 BOARD = _b0.outline
 bx0, by0, bx1, by1 = BOARD.bounds
 HOLES = [_b0.at(r) for r in ("H1", "H2", "H3", "H4")]
+# the Pi Zero's own outline: the eBUS board's bounds (65 x 30 mm) with 3 mm
+# corners, without the eBUS board's antenna notch
+PI_OUTLINE = sbox(bx0, by0, bx1, by1).buffer(-3.0).buffer(3.0, quad_segs=16)
 THT_PINS = sorted({(round(x, 3), round(y, 3)) for b in BOARDS.values() for x, y in b.tht_pins()})
 
 # Parts that set the enclosure's shape, as KiCad boxes (x0, y0, x1, y1, z top
@@ -409,7 +416,7 @@ def shell(z_floor):
 
 # ------------------------------------------------------------------- bases
 def make_base():
-    """Standalone: the board rests on a ledge; the socket J3 hangs below."""
+    """Standalone: the board (without the socket J3) rests on a ledge."""
     z_floor = -PCB_T - UNDER_S
     base = shell(z_floor)
     keep_clear = unary_union([sbox(x - 1.2, y - 1.2, x + 1.2, y + 1.2) for x, y in THT_PINS])
@@ -422,7 +429,7 @@ def make_base():
     locate = inner.difference(BOARD.buffer(CLR - 0.05)).difference(NOTCH.buffer(0.5))
     base += prism(locate, -PCB_T - 0.01, -0.9)
     # bosses under the four holes: the board can be screwed down from above
-    # (M2.5 x 8 self-tapping, or M2.5 x 5 into heat-set inserts); without
+    # (M2.5 x 5 self-tapping, or M2.5 x 4 into heat-set inserts); without
     # screws they only support it
     for x, y in HOLES:
         base += kcyl(x, y, BOSS_D, z_floor - 0.01, -PCB_T)
@@ -667,7 +674,7 @@ def pi_bodies():
     t, b = Z_PI_TOP, Z_PI_BOT
     x = lambda d: bx0 + d  # noqa: E731
     holes = unary_union([Point(p).buffer(2.75 / 2) for p in HOLES])
-    out = [("Pi board", prism(BOARD.buffer(-RIB_PRESS - 0.01, join_style=2).difference(holes), b, t))]
+    out = [("Pi board", prism(PI_OUTLINE.buffer(-RIB_PRESS - 0.01, join_style=2).difference(holes), b, t))]
     # (less the ribs' press)
     out.append(("Pi mini HDMI", kbox(x(PI_HDMI_X) - 5.6, by1 - 7.5, x(PI_HDMI_X) + 5.6, by1 + 0.2, t, t + 3.2)))
     for n, d in (("USB", PI_USB_X), ("PWR", PI_PWR_X)):
@@ -689,6 +696,8 @@ def check(b, parts, pi):
         if not any(want in n for n in names):
             print(f"  {b.name}: no 3D model with '{want}' found: not checked")
     for name, x0, y0, x1, y1, z0, z1 in b.model_boxes():
+        if name.startswith("PinSocket") and not pi:
+            continue                  # standalone: not mounted
         # model boxes are cut off 0.9 mm below the top surface (below it a box
         # would cover the whole footprint), except the socket J3 under the
         # board; through-hole pins are checked on their own
@@ -697,7 +706,7 @@ def check(b, parts, pi):
             bodies.append((name, kbox(x0 + 0.02, y0 + 0.02, bx0 + 0.5, y1 - 0.02, USB_SHELL_Z0, z1 - 0.02)))
             x0 = bx0 + 0.5
         bodies.append((name, kbox(x0 + 0.02, y0 + 0.02, x1 - 0.02, y1 - 0.02, zlo + 0.02, z1 - 0.02)))
-    bodies += [("pin", kcyl(x, y, 1.2, -PCB_T - 2.5, -PCB_T)) for x, y in b.tht_pins()]
+    bodies += [("pin", kcyl(x, y, 1.2, -PCB_T - 2.5, -PCB_T)) for x, y in b.tht_pins(pi)]
     if pi:
         bodies += pi_bodies()
     for name, body in bodies:
@@ -735,6 +744,23 @@ def pi_model(connectors_only=True):
     return Compound(children=parts, label="Raspberry Pi Zero 2 W")
 
 
+def pi_header():
+    """The Pi's 2 x 20 pin header (the model has none): the plastic base
+    (2.5 mm) and 40 square pins (0.64 mm) at 2.54 mm pitch, from below the
+    board up into the socket of the eBUS board (8.5 mm above the base's
+    bottom). Centred 32.5 mm from the Pi's left edge, 3.5 mm from its back."""
+    from build123d import Compound
+    t, b = Z_PI_TOP, Z_PI_BOT
+    cx, cy = bx0 + 32.5, by0 + 3.5
+    base = kbox(cx - 25.4, cy - 2.54, cx + 25.4, cy + 2.54, t, t + 2.5)
+    pins = [kbox(cx + (i - 9.5) * 2.54 - 0.32, cy + r * 1.27 - 0.32, cx + (i - 9.5) * 2.54 + 0.32,
+                 cy + r * 1.27 + 0.32, b - 3.0, t + 8.5) for i in range(20) for r in (-1, 1)]
+    base.label, base.color = "Pi header", Color(0.06, 0.06, 0.07)
+    pins = Compound(children=pins, label="Pi header pins")
+    pins.color = Color(0.85, 0.68, 0.25)
+    return [base, pins]
+
+
 def pi_parts(standoffs, connectors_only=True):
     """The Pi Zero, named and coloured, for the assemblies: the detailed model
     if PI_STEP exists, else the boxes of pi_bodies."""
@@ -744,6 +770,9 @@ def pi_parts(standoffs, connectors_only=True):
     for name, body in pi_bodies():
         if detailed and name not in ("Pi board", "Pi header", "standoff"):
             continue                  # the connectors: in the model
+        if detailed and name == "Pi header":
+            out += pi_header()        # in place of check()'s box
+            continue
         if name == "standoff":
             if not standoffs:
                 continue
@@ -845,9 +874,44 @@ def leaves(shape):
     for ch in shape.children:
         for leaf in leaves(ch):
             moved = shape.location * leaf
-            moved.label, moved.color = leaf.label, leaf.color
+            moved.label, moved.color = leaf.label or shape.label, leaf.color or shape.color
             out.append(moved)
     return out
+
+
+def pbr(path, metal):
+    """Sets metalness and roughness in a GLB where a material has none
+    (build123d writes none, KiCad none for the parts; glTF then means: all
+    metal, which mirrors the viewer's white environment and looks white):
+    plastic, or metal where metal(rgb) says so (0..1, linear)."""
+    import json
+    import struct
+    data = path.read_bytes()
+    n = struct.unpack("<I", data[12:16])[0]
+    doc = json.loads(data[20:20 + n])
+    for m in doc.get("materials", []):
+        p = m.setdefault("pbrMetallicRoughness", {})
+        if "metallicFactor" in p:
+            continue
+        is_metal = metal(p.get("baseColorFactor", [1, 1, 1, 1])[:3])
+        p["metallicFactor"], p["roughnessFactor"] = (1.0, 0.45) if is_metal else (0.0, 0.6)
+        c = p.get("baseColorFactor", [1, 1, 1, 1])
+        if is_metal and max(c[:3]) - min(c[:3]) < 0.15 * max(c[:3]):
+            # the models' silver is nearly white: a darker metal (gold stays)
+            p["baseColorFactor"] = [x * 0.45 for x in c[:3]] + c[3:]
+    js = json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    rest = data[20 + n:]
+    path.write_bytes(data[:8] + struct.pack("<I", 20 + len(js) + len(rest)) + struct.pack("<I", len(js))
+                     + data[16:20] + js + rest)
+
+
+def metallic(rgb):
+    """Silver (light grey, not white) and gold or brass (yellow, light,
+    not pure yellow)."""
+    import colorsys
+    h, s, v = colorsys.rgb_to_hsv(*(c ** (1 / 2.2) for c in rgb))   # as seen (sRGB)
+    return (s < 0.12 and 0.55 < v < 0.97) or (0.08 < h < 0.17 and 0.3 < s < 0.9 and v > 0.6)
 
 
 def web(base, base_pi, lids, plate_s, plate):
@@ -857,26 +921,34 @@ def web(base, base_pi, lids, plate_s, plate):
     raw = Path(tempfile.mkdtemp())
     grey = Color(0.75, 0.75, 0.78)
 
-    def gltf(name, shapes):
-        parts = [baked(p, p.label or name, p.color or grey) for s in shapes for p in leaves(s)]
+    def gltf(name, shapes, metal=lambda rgb: False, colour=None):
+        parts = [baked(p, p.label or name, colour or p.color or grey) for s in shapes for p in leaves(s)]
         export_gltf(Compound(children=parts, label=name), str(raw / f"{name}.glb"), binary=True,
                     linear_deflection=0.02, angular_deflection=0.2)
+        pbr(raw / f"{name}.glb", metal)
 
     gltf("plate", [plate_s])
     gltf("base", [base])
     gltf("plate-pi", [plate])
     gltf("base-pi", [base_pi])
     pi = pi_parts(True, connectors_only=False)
-    gltf("pi", [p for p in pi if not p.label.startswith("standoff")])
-    gltf("standoffs", [p for p in pi if p.label.startswith("standoff")])
+    gltf("pi", [p for p in pi if not p.label.startswith("standoff")], metallic)
+    gltf("standoffs", [p for p in pi if p.label.startswith("standoff")], lambda rgb: True)
     variants = {}
     for b in BOARDS.values():
-        gltf(f"lid-{b.name}", [lids[b.name]])
-        subprocess.run(["kicad-cli", "pcb", "export", "glb", "--user-origin", "0x0mm", "--subst-models",
-                        "--include-tracks", "--include-pads", "--include-zones", "--include-silkscreen",
-                        "--include-soldermask", "-f", "-o", str(raw / f"pcb-{b.name}.glb"), str(b.pcb)],
-                       check=True, capture_output=True)
-        variants[b.name] = {"pcb": f"pcb-{b.name}.glb", "lid": f"lid-{b.name}.glb"}
+        # light grey: the lid's near-white shows as white on the page
+        gltf(f"lid-{b.name}", [lids[b.name]], colour=Color(0.62, 0.63, 0.65))
+        # the board, and for the standalone enclosure without the socket J3
+        for glb, only in ((f"pcb-{b.name}.glb", []),
+                          (f"pcb-{b.name}-nosocket.glb", ["--component-filter", ",".join(r for r in b.fp if r != "J3")])):
+            subprocess.run(["kicad-cli", "pcb", "export", "glb", "--user-origin", "0x0mm", "--subst-models",
+                            "--include-tracks", "--include-pads", "--include-zones", "--include-silkscreen",
+                            "--include-soldermask", *only, "-f", "-o", str(raw / glb), str(b.pcb)],
+                           check=True, capture_output=True)
+            # KiCad's ESP module: its shield can pure white
+            pbr(raw / glb, lambda rgb: metallic(rgb) or min(rgb) > 0.97)
+        variants[b.name] = {"pcb": f"pcb-{b.name}.glb", "lid": f"lid-{b.name}.glb",
+                            "kinds": {"standalone": {"pcb": f"pcb-{b.name}-nosocket.glb"}}}
     for f in sorted(raw.glob("*.glb")):
         subprocess.run(GLTF_TRANSFORM + ["optimize", str(f), str(WEB / f.name), "--compress", "draco",
                                          "--simplify", "false", "--texture-compress", "false"],
