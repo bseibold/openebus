@@ -7,7 +7,7 @@
 //!
 //! 1. the client asks for a [`Challenge`]: scheme, iterations and salt of the
 //!    stored key, and a one-time `nonce`;
-//! 2. it derives `K` from the password ([`derive`]) and sends
+//! 2. it derives `K` from the password ([`derive()`]) and sends
 //!    [`login_proof`]`(K, nonce)`;
 //! 3. the adapter compares that with its own computation.
 //!

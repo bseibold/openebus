@@ -8,7 +8,7 @@ use crate::config::ApiConfig;
 /// Options for reaching the daemon.
 #[derive(Debug, Clone, clap::Args)]
 pub struct ApiArgs {
-    /// Base URL of the daemon's API; default from the [api] configuration
+    /// Base URL of the daemon's API; default from the configuration's api section
     #[arg(long)]
     pub api: Option<String>,
     /// User name for sending; the password comes from OPENEBUS_DAEMON_PASSWORD or

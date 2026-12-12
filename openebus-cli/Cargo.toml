@@ -9,6 +9,9 @@ license.workspace      = true
 [[bin]]
 name = "openebus"
 path = "src/main.rs"
+# no API docs: they would overwrite those of the library crate `openebus`
+# (same name, cargo#6313); the doc comments are the command line help
+doc = false
 
 [dependencies]
 anyhow = "1.0.104"

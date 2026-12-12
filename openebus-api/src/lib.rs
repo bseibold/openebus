@@ -141,9 +141,9 @@ pub enum ToDevice {
     /// plain passwords; prefer [`ToDevice::LoginChallenge`].
     Login { password: String },
     /// Ask for a [`FromDevice::Challenge`], to log in without sending the
-    /// password ([`auth`](crate::auth)).
+    /// password ([`auth`]).
     LoginChallenge,
-    /// Log in with `proof` = [`auth::login_proof`](crate::auth::login_proof)
+    /// Log in with `proof` = [`auth::login_proof`]
     /// for the challenge's `nonce` (both hex); answered like
     /// [`ToDevice::Login`].
     LoginProof { nonce: String, proof: String },
