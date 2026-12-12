@@ -75,11 +75,25 @@ mod devkit_c6;
 #[cfg(feature = "board-devkit-c6")]
 pub use devkit_c6::*;
 
+// openebus adapters (hardware/), untested: written from the schematics,
+// for use on USB. -r<n>: the board revision (r0: not released yet).
+#[cfg(feature = "board-basic-rpi0-r0")]
+mod basic_rpi0_r0;
+#[cfg(feature = "board-basic-rpi0-r0")]
+pub use basic_rpi0_r0::*;
+
+#[cfg(feature = "board-plus-rpi0-r0")]
+mod plus_rpi0_r0;
+#[cfg(feature = "board-plus-rpi0-r0")]
+pub use plus_rpi0_r0::*;
+
 #[cfg(not(any(
     feature = "board-ebus-v5",
     feature = "board-ebus-c6",
     feature = "board-ebus-c5",
     feature = "board-devkit-c3",
-    feature = "board-devkit-c6"
+    feature = "board-devkit-c6",
+    feature = "board-basic-rpi0-r0",
+    feature = "board-plus-rpi0-r0"
 )))]
 compile_error!("No board selected: enable exactly one `board-*` feature.");
