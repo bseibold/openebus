@@ -149,13 +149,18 @@ decouple("C15", "100n", "+3V3", "GND", 186, 211, ("U5", 3))
 part("U5", "RF_Module:ESP32-C6-MINI-1", "ESP32-C6-MINI-1", 160, 245, {
     3: "+3V3", **{n: "GND" for n in (1, 2, 11, 14, *range(36, 54))},
     8: "ESP_EN",
-    9: "EBUS_RX",           # IO4, LP_UART_RXD; strapping (SDIO edge only), floats at reset
-    10: "EBUS_TX",          # IO5, LP_UART_TXD; floats at reset, R41 holds it low
+    # eBUS: plus IO4/IO5 (LP UART pins; strapping, SDIO edge only); HAT IO2/IO3
+    # (pads 5, 6; no strapping pins). All float at reset, R41 holds TX low.
+    **({5: "EBUS_RX", 6: "EBUS_TX"} if HAT else {9: "EBUS_RX", 10: "EBUS_TX"}),
     22: "+3V3" if HAT else "IO8",  # strapping, must be high for download boot
     23: "BOOT",             # IO9: button, strapping
     17: "USB_DM", 18: "USB_DP",  # IO12, IO13
-    13: "LED_BUS", 15: "LED_NET", 16: "LED_ERR",  # IO1, IO6, IO7 (bottom, next to the LEDs)
     30: "UART0_RX", 31: "UART0_TX",  # IO17, IO16
+    # HAT: LEDs on IO6, IO7, IO14; the SPI flash U11 (DNP) on IO1 CS, IO0 DO,
+    # IO5 CLK, IO4 DI (GP-SPI2 through the GPIO matrix)
+    **({15: "LED_BUS", 16: "LED_NET", 19: "LED_ERR",
+        13: "FLASH_CS", 12: "FLASH_DO", 10: "FLASH_CLK", 9: "FLASH_DI"} if HAT else
+       {13: "LED_BUS", 15: "LED_NET", 16: "LED_ERR"}),  # IO1, IO6, IO7 (bottom, next to the LEDs)
 })
 stack(60, 213, [
     # HAT: weak enough for the Pi's GPIO17 pull-down to hold EN low (ESP32 off
@@ -185,9 +190,14 @@ TP_LABEL = {"GND": "GND", UART_TP[0]: "TX", UART_TP[1]: "RX", "+3V3": "3V3", "VB
 for i, net in enumerate(["GND", *UART_TP, "+3V3", "VBUS"]):
     part(f"TP{i + 1}", "Connector:TestPoint", TP_LABEL[net], 315 + 18 * i, 222, {1: net},
          key="test pad 1.5 mm")
-text(305, 240, "IO4: eBUS RX, IO5: eBUS TX (inverted; LP UART pins); LEDs active high:\n"
-     "IO1 bus, IO6 network, IO7 error. Strapping: IO4, IO5 (SDIO edge only), IO15\n"
-     f"floating, IO8 {'tied to 3V3' if HAT else 'pulled up'}, IO9 BOOT. Free: IO0, IO2, IO3, IO14, IO15, IO18-23")
+if HAT:
+    text(305, 240, "IO2: eBUS RX, IO3: eBUS TX (inverted); LEDs active high: IO6 bus,\n"
+         "IO7 network, IO14 error. SPI flash (DNP): IO1 CS, IO0 DO, IO5 CLK, IO4 DI.\n"
+         "Strapping: IO4, IO5, IO15 floating, IO8 tied to 3V3, IO9 BOOT. Free: IO15, IO18-23")
+else:
+    text(305, 240, "IO4: eBUS RX, IO5: eBUS TX (inverted; LP UART pins); LEDs active high:\n"
+         "IO1 bus, IO6 network, IO7 error. Strapping: IO4, IO5 (SDIO edge only), IO15\n"
+         "floating, IO8 pulled up, IO9 BOOT. Free: IO0, IO2, IO3, IO14, IO15, IO18-23")
 
 if not HAT:
     write(Path(__file__).parent, "openebus adapter plus, USB powered, isolated (sketch, untested)",

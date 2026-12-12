@@ -5783,6 +5783,248 @@
 			)
 			(embedded_fonts no)
 		)
+		(symbol "Memory_Flash:W25Q32JVSS"
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "U"
+				(at -6.35 11.43 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "W25Q32JVSS"
+				(at 7.62 11.43 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" "Package_SO:SOIC-8_5.3x5.3mm_P1.27mm"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" "http://www.winbond.com/resource-files/w25q32jv%20revg%2003272018%20plus.pdf"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "32Mbit / 4MiB Serial Flash Memory, Standard/Dual/Quad SPI, 2.7-3.6V, SOIC-8 (208 mil)"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "flash memory SPI"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "*SOIC*5.3x5.3mm*P1.27mm*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "W25Q32JVSS_0_1"
+				(rectangle
+					(start -7.62 10.16)
+					(end 10.16 -10.16)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+			)
+			(symbol "W25Q32JVSS_1_1"
+				(pin input line
+					(at -10.16 7.62 0)
+					(length 2.54)
+					(name "~{CS}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -10.16 0 0)
+					(length 2.54)
+					(name "DO/IO_{1}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -10.16 -2.54 0)
+					(length 2.54)
+					(name "~{WP}/IO_{2}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_in line
+					(at 0 -12.7 90)
+					(length 2.54)
+					(name "GND"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "4"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -10.16 2.54 0)
+					(length 2.54)
+					(name "DI/IO_{0}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "5"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -10.16 5.08 0)
+					(length 2.54)
+					(name "CLK"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "6"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin bidirectional line
+					(at -10.16 -5.08 0)
+					(length 2.54)
+					(name "~{HOLD}/~{RESET}/IO_{3}"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "7"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_in line
+					(at 0 12.7 270)
+					(length 2.54)
+					(name "VCC"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "8"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
 		(symbol "Connector_Generic:Conn_02x20_Odd_Even"
 			(pin_names
 				(offset 1.016)
@@ -13764,17 +14006,51 @@
 		(at 172.72 260.35)
 		(uuid "704ae511-2ba3-523e-9529-06c01a7b05a0")
 	)
-	(no_connect
-		(at 144.78 234.95)
+	(wire
+		(pts
+			(xy 144.78 234.95)
+			(xy 142.24 234.95)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
 		(uuid "a001ae9e-fe60-5dc1-a951-f2b26270e2bb")
 	)
-	(no_connect
-		(at 144.78 237.49)
+	(label "EBUS_RX"
+		(at 142.24 234.95 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
 		(uuid "28c37b94-6c81-50fa-9a71-bd88139cbdbb")
+	)
+	(wire
+		(pts
+			(xy 144.78 237.49)
+			(xy 142.24 237.49)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "1f643b65-8fec-50e8-b572-61cc95ae985d")
+	)
+	(label "EBUS_TX"
+		(at 142.24 237.49 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "9a535eab-7844-5a15-a0ca-ff25399037d7")
 	)
 	(no_connect
 		(at 172.72 262.89)
-		(uuid "1f643b65-8fec-50e8-b572-61cc95ae985d")
+		(uuid "233b1e01-4c7d-5756-b914-1d826c92b75c")
 	)
 	(wire
 		(pts
@@ -13785,31 +14061,10 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "9a535eab-7844-5a15-a0ca-ff25399037d7")
+		(uuid "c7c3ceae-4963-5bfb-9d02-8797b6c7e90e")
 	)
 	(label "ESP_EN"
 		(at 142.24 224.79 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "233b1e01-4c7d-5756-b914-1d826c92b75c")
-	)
-	(wire
-		(pts
-			(xy 144.78 240.03)
-			(xy 142.24 240.03)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "c7c3ceae-4963-5bfb-9d02-8797b6c7e90e")
-	)
-	(label "EBUS_RX"
-		(at 142.24 240.03 180)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -13820,8 +14075,8 @@
 	)
 	(wire
 		(pts
-			(xy 144.78 242.57)
-			(xy 142.24 242.57)
+			(xy 144.78 240.03)
+			(xy 142.24 240.03)
 		)
 		(stroke
 			(width 0)
@@ -13829,8 +14084,8 @@
 		)
 		(uuid "a159c39a-59e6-55ff-8724-b3cdac889bab")
 	)
-	(label "EBUS_TX"
-		(at 142.24 242.57 180)
+	(label "FLASH_DI"
+		(at 142.24 240.03 180)
 		(effects
 			(font
 				(size 1.27 1.27)
@@ -13839,9 +14094,47 @@
 		)
 		(uuid "78828749-9fd3-52e3-99e2-ad4a18eff1dc")
 	)
-	(no_connect
-		(at 144.78 229.87)
+	(wire
+		(pts
+			(xy 144.78 242.57)
+			(xy 142.24 242.57)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
 		(uuid "463a076a-6cca-56a5-8130-c5d72a82918b")
+	)
+	(label "FLASH_CLK"
+		(at 142.24 242.57 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "cbff3f25-bf23-57c0-b1b3-f133f373d6ff")
+	)
+	(wire
+		(pts
+			(xy 144.78 229.87)
+			(xy 142.24 229.87)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b926b865-de31-51e2-9af5-3f32026fb6ad")
+	)
+	(label "FLASH_DO"
+		(at 142.24 229.87 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "b933d18a-a9e8-55be-af99-2ae2a16597a3")
 	)
 	(wire
 		(pts
@@ -13852,9 +14145,9 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "cbff3f25-bf23-57c0-b1b3-f133f373d6ff")
+		(uuid "adbb89d3-7eda-5da0-b9ea-48226c0d41cb")
 	)
-	(label "LED_BUS"
+	(label "FLASH_CS"
 		(at 142.24 232.41 180)
 		(effects
 			(font
@@ -13862,7 +14155,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "b926b865-de31-51e2-9af5-3f32026fb6ad")
+		(uuid "1085c727-3109-5f87-91d0-c385ac7f39a5")
 	)
 	(wire
 		(pts
@@ -13873,9 +14166,9 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "b933d18a-a9e8-55be-af99-2ae2a16597a3")
+		(uuid "7dc1e956-cefd-5d31-acc8-aa2ca3f1f662")
 	)
-	(label "LED_NET"
+	(label "LED_BUS"
 		(at 142.24 245.11 180)
 		(effects
 			(font
@@ -13883,7 +14176,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "adbb89d3-7eda-5da0-b9ea-48226c0d41cb")
+		(uuid "e830c1fa-cf73-5b60-9931-b94a29d94144")
 	)
 	(wire
 		(pts
@@ -13894,9 +14187,9 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "1085c727-3109-5f87-91d0-c385ac7f39a5")
+		(uuid "a272d11f-19bc-5a6b-8515-2c968536a2c4")
 	)
-	(label "LED_ERR"
+	(label "LED_NET"
 		(at 142.24 247.65 180)
 		(effects
 			(font
@@ -13904,7 +14197,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "7dc1e956-cefd-5d31-acc8-aa2ca3f1f662")
+		(uuid "63348292-9a35-5bc0-9bbb-789fa4573c99")
 	)
 	(wire
 		(pts
@@ -13915,7 +14208,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "e830c1fa-cf73-5b60-9931-b94a29d94144")
+		(uuid "0747f36d-2011-5a07-b7c8-b632215a3bc6")
 	)
 	(label "USB_DM"
 		(at 177.8 232.41 0)
@@ -13925,7 +14218,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "a272d11f-19bc-5a6b-8515-2c968536a2c4")
+		(uuid "59eb562f-0c0c-5095-92c2-4af1f5920f47")
 	)
 	(wire
 		(pts
@@ -13936,7 +14229,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "63348292-9a35-5bc0-9bbb-789fa4573c99")
+		(uuid "290f339b-a67f-557b-9fc4-2756d9ae7c18")
 	)
 	(label "USB_DP"
 		(at 177.8 234.95 0)
@@ -13946,19 +14239,36 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "0747f36d-2011-5a07-b7c8-b632215a3bc6")
+		(uuid "e1332a2a-9a66-5ae0-9673-c3a3bcf8938c")
 	)
-	(no_connect
-		(at 175.26 237.49)
-		(uuid "59eb562f-0c0c-5095-92c2-4af1f5920f47")
+	(wire
+		(pts
+			(xy 175.26 237.49)
+			(xy 177.8 237.49)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "fd361f4b-8ecf-5bfb-b9f4-2708792aef04")
+	)
+	(label "LED_ERR"
+		(at 177.8 237.49 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "cd25486f-61d0-5e68-b7a6-fb492c8f138c")
 	)
 	(no_connect
 		(at 175.26 240.03)
-		(uuid "290f339b-a67f-557b-9fc4-2756d9ae7c18")
+		(uuid "ac8f6a61-9ef8-5ede-8fef-0f43ed45b9da")
 	)
 	(no_connect
 		(at 172.72 265.43)
-		(uuid "e1332a2a-9a66-5ae0-9673-c3a3bcf8938c")
+		(uuid "f8055c1b-4493-54c0-a7d6-fcec0c153e73")
 	)
 	(wire
 		(pts
@@ -13969,7 +14279,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "fd361f4b-8ecf-5bfb-b9f4-2708792aef04")
+		(uuid "902ef927-9da1-5a64-9bbd-dc53a4c8f781")
 	)
 	(label "+3V3"
 		(at 142.24 250.19 180)
@@ -13979,7 +14289,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "cd25486f-61d0-5e68-b7a6-fb492c8f138c")
+		(uuid "196a5793-ce78-50b3-a9ec-ebc7301d8033")
 	)
 	(wire
 		(pts
@@ -13990,7 +14300,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ac8f6a61-9ef8-5ede-8fef-0f43ed45b9da")
+		(uuid "6f46e999-5b5a-5043-84a9-35621541d111")
 	)
 	(label "BOOT"
 		(at 142.24 252.73 180)
@@ -14000,31 +14310,31 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "f8055c1b-4493-54c0-a7d6-fcec0c153e73")
-	)
-	(no_connect
-		(at 175.26 245.11)
-		(uuid "902ef927-9da1-5a64-9bbd-dc53a4c8f781")
-	)
-	(no_connect
-		(at 175.26 247.65)
-		(uuid "196a5793-ce78-50b3-a9ec-ebc7301d8033")
-	)
-	(no_connect
-		(at 175.26 250.19)
-		(uuid "6f46e999-5b5a-5043-84a9-35621541d111")
-	)
-	(no_connect
-		(at 175.26 252.73)
 		(uuid "ff815fa8-4b14-51fc-92ba-86e94bd3d8b4")
 	)
 	(no_connect
-		(at 175.26 255.27)
+		(at 175.26 245.11)
 		(uuid "88d97650-d4a1-503a-91e2-8d1357019eda")
 	)
 	(no_connect
-		(at 175.26 257.81)
+		(at 175.26 247.65)
 		(uuid "919ba557-c11a-5680-bba5-fd88bf3fbfc5")
+	)
+	(no_connect
+		(at 175.26 250.19)
+		(uuid "f74e590c-621c-5b44-90d7-d457663b8fea")
+	)
+	(no_connect
+		(at 175.26 252.73)
+		(uuid "a74fd839-34b3-5a28-bf58-55061f8dccad")
+	)
+	(no_connect
+		(at 175.26 255.27)
+		(uuid "ecd647be-e6bf-5a33-91ec-2d77671d7524")
+	)
+	(no_connect
+		(at 175.26 257.81)
+		(uuid "cb8380d2-81ea-5806-961c-fc3bd291128a")
 	)
 	(wire
 		(pts
@@ -14035,7 +14345,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "f74e590c-621c-5b44-90d7-d457663b8fea")
+		(uuid "18d9709a-5d46-58a9-bf4d-fb042e6c3a78")
 	)
 	(label "UART0_RX"
 		(at 177.8 227.33 0)
@@ -14045,7 +14355,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "a74fd839-34b3-5a28-bf58-55061f8dccad")
+		(uuid "9057599c-40eb-5da8-af5c-e70543a883c6")
 	)
 	(wire
 		(pts
@@ -14056,7 +14366,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ecd647be-e6bf-5a33-91ec-2d77671d7524")
+		(uuid "c8eb0e66-e277-5c15-b072-5249e516f16e")
 	)
 	(label "UART0_TX"
 		(at 177.8 224.79 0)
@@ -14066,23 +14376,23 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "cb8380d2-81ea-5806-961c-fc3bd291128a")
+		(uuid "a38c7a66-5b43-5ada-af94-01a382bc780d")
 	)
 	(no_connect
 		(at 147.32 257.81)
-		(uuid "18d9709a-5d46-58a9-bf4d-fb042e6c3a78")
+		(uuid "bb40dc4f-51df-5a16-b4e5-cbc6647f8702")
 	)
 	(no_connect
 		(at 147.32 260.35)
-		(uuid "9057599c-40eb-5da8-af5c-e70543a883c6")
+		(uuid "fce27303-a37a-504b-8e18-e3f028cda3b3")
 	)
 	(no_connect
 		(at 147.32 262.89)
-		(uuid "c8eb0e66-e277-5c15-b072-5249e516f16e")
+		(uuid "85983e87-f103-5831-94ad-0c4da4ff637e")
 	)
 	(no_connect
 		(at 147.32 265.43)
-		(uuid "a38c7a66-5b43-5ada-af94-01a382bc780d")
+		(uuid "c05ea724-0209-5814-a82a-dac919c25768")
 	)
 	(symbol
 		(lib_id "RF_Module:ESP32-C6-MINI-1")
@@ -14148,163 +14458,163 @@
 			)
 		)
 		(pin "1"
-			(uuid "bb40dc4f-51df-5a16-b4e5-cbc6647f8702")
-		)
-		(pin "10"
-			(uuid "fce27303-a37a-504b-8e18-e3f028cda3b3")
-		)
-		(pin "11"
-			(uuid "85983e87-f103-5831-94ad-0c4da4ff637e")
-		)
-		(pin "12"
-			(uuid "c05ea724-0209-5814-a82a-dac919c25768")
-		)
-		(pin "13"
 			(uuid "c25aee94-bc97-5446-a2d6-37d466a311db")
 		)
-		(pin "14"
+		(pin "10"
 			(uuid "1629bca6-4dda-516a-a01d-c490bf53a14e")
 		)
-		(pin "15"
+		(pin "11"
 			(uuid "575a7a12-b63b-5902-a62c-02d0269f86f3")
 		)
-		(pin "16"
+		(pin "12"
 			(uuid "1dcf5584-a53d-590c-a3a5-a8b0c156e47e")
 		)
-		(pin "17"
+		(pin "13"
 			(uuid "085e9dfa-19c1-5a2b-8ba1-505a114e13d1")
 		)
-		(pin "18"
+		(pin "14"
 			(uuid "08bb2176-6cc0-5c0e-be91-dc63cd0e284c")
 		)
-		(pin "19"
+		(pin "15"
 			(uuid "967e64df-82b0-5145-9fe4-fe820d3bddaf")
 		)
-		(pin "2"
+		(pin "16"
 			(uuid "65ffa96f-ce73-5bea-a5fa-a279b83b85dd")
 		)
-		(pin "20"
+		(pin "17"
 			(uuid "24d0a811-08c2-5293-ac8f-8c4bda43bc21")
 		)
-		(pin "21"
+		(pin "18"
 			(uuid "5b92dbdf-3d59-50d6-b85f-998cdc2f944b")
 		)
-		(pin "22"
+		(pin "19"
 			(uuid "2a1fe02f-f0a6-53f2-96c2-053ee98cca03")
 		)
-		(pin "23"
+		(pin "2"
 			(uuid "9935f86c-44c8-555a-9f99-e8167040f6ff")
 		)
-		(pin "24"
+		(pin "20"
 			(uuid "db9655cc-8fe1-53ce-aaf1-30bce73034e2")
 		)
-		(pin "25"
+		(pin "21"
 			(uuid "1ec4db12-043c-5a89-9ddd-41aa18cdd742")
 		)
-		(pin "26"
+		(pin "22"
 			(uuid "892f94f8-adac-5bf7-8364-03fc71170d47")
 		)
-		(pin "27"
+		(pin "23"
 			(uuid "267775a5-ba7e-5be2-8343-fd9131851664")
 		)
-		(pin "28"
+		(pin "24"
 			(uuid "62b4733b-eadc-5fc9-add0-90a0305a5761")
 		)
-		(pin "29"
+		(pin "25"
 			(uuid "d54bf1d9-8296-525a-a63a-b6031e8fe096")
 		)
-		(pin "3"
+		(pin "26"
 			(uuid "3fbfacaa-0717-5eb1-a73f-49fcd9e34964")
 		)
-		(pin "30"
+		(pin "27"
 			(uuid "c7d18dc7-5570-5f8a-a718-84aa3a5587fd")
 		)
-		(pin "31"
+		(pin "28"
 			(uuid "df9879a9-35fa-5a8e-a33a-33031b8e9252")
 		)
-		(pin "32"
+		(pin "29"
 			(uuid "5b262d3f-be76-5b9d-85fc-522dd3d76b50")
 		)
-		(pin "33"
+		(pin "3"
 			(uuid "9f840460-7e3f-5082-99b6-202d1d61aa30")
 		)
-		(pin "34"
+		(pin "30"
 			(uuid "42fcad1d-09cf-5067-a3af-fad361b12e43")
 		)
-		(pin "35"
+		(pin "31"
 			(uuid "113da8d9-ed61-51d9-9580-e51c4561a414")
 		)
-		(pin "36"
+		(pin "32"
 			(uuid "d7c32d83-7623-519c-99b3-a75efbae0ea8")
 		)
-		(pin "37"
+		(pin "33"
 			(uuid "d8f60856-dce6-5bec-93b7-ffb302833534")
 		)
-		(pin "38"
+		(pin "34"
 			(uuid "726e2c0f-2bae-569e-a560-4c803c342785")
 		)
-		(pin "39"
+		(pin "35"
 			(uuid "7329c5fc-9850-5008-a400-73cd1a13eb94")
 		)
-		(pin "4"
+		(pin "36"
 			(uuid "2e03468d-9b44-5e0b-8e94-a6a82a846eb2")
 		)
-		(pin "40"
+		(pin "37"
 			(uuid "8a35302a-4eb7-5ded-a05b-71d804466e93")
 		)
-		(pin "41"
+		(pin "38"
 			(uuid "686c4bbe-6875-56f7-a416-40b70a9d04f5")
 		)
-		(pin "42"
+		(pin "39"
 			(uuid "8110ccbd-3127-5694-bf6a-44b5e6a7f899")
 		)
-		(pin "43"
+		(pin "4"
 			(uuid "b9281733-8abb-5cb4-9b0d-4b6190bebe01")
 		)
-		(pin "44"
+		(pin "40"
 			(uuid "805856f8-4f9a-553b-b16e-6813caeef633")
 		)
-		(pin "45"
+		(pin "41"
 			(uuid "510a2dbc-a005-50b2-85ce-46eb2fa79056")
 		)
-		(pin "46"
+		(pin "42"
 			(uuid "cc61a34c-7490-5905-8d2e-f9605947f541")
 		)
-		(pin "47"
+		(pin "43"
 			(uuid "45dd010c-1c8f-5e9b-8a13-ba20f592feeb")
 		)
-		(pin "48"
+		(pin "44"
 			(uuid "93e6fd88-4bbc-5410-b913-9aaf5221bc0f")
 		)
-		(pin "49"
+		(pin "45"
 			(uuid "bcbc0d1f-3d05-501e-9b91-c4b269bf0848")
 		)
-		(pin "5"
+		(pin "46"
 			(uuid "e0e320bd-8baa-51e7-9063-b38f6c3d9566")
 		)
-		(pin "50"
+		(pin "47"
 			(uuid "821ea601-429d-504d-b440-c0ab188d29f1")
 		)
-		(pin "51"
+		(pin "48"
 			(uuid "e6328245-202a-5144-a33d-272b6154f49d")
 		)
-		(pin "52"
+		(pin "49"
 			(uuid "5f086721-1870-5cf0-be72-e491c2267b2e")
 		)
-		(pin "53"
+		(pin "5"
 			(uuid "4178d174-6f8f-5f71-a3c1-25bc82318f4a")
 		)
-		(pin "6"
+		(pin "50"
 			(uuid "87146351-4f3e-5894-ab67-0bccd4fe7669")
 		)
-		(pin "7"
+		(pin "51"
 			(uuid "07a5326b-ab44-5cd0-928f-246ce5f57228")
 		)
-		(pin "8"
+		(pin "52"
 			(uuid "693ed7cc-e531-5b18-9efd-7e83ae27c58b")
 		)
-		(pin "9"
+		(pin "53"
 			(uuid "3716767a-07b6-5f09-b718-f56fe4af1a49")
+		)
+		(pin "6"
+			(uuid "4a6bed73-1e78-56f5-b580-28e44cbfbb5d")
+		)
+		(pin "7"
+			(uuid "719ae767-def6-5d18-b8b5-20e9290dd24a")
+		)
+		(pin "8"
+			(uuid "ec47f0d0-cc84-59eb-972d-b3d8a18eab53")
+		)
+		(pin "9"
+			(uuid "9525b6ed-f143-5677-90ed-d6b472efce8e")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -14324,7 +14634,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "4a6bed73-1e78-56f5-b580-28e44cbfbb5d")
+		(uuid "d7e094f3-25dc-52af-af39-5ef4c6ce0bcc")
 	)
 	(label "+3V3"
 		(at 53.34 213.36 180)
@@ -14334,7 +14644,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "719ae767-def6-5d18-b8b5-20e9290dd24a")
+		(uuid "1e76e704-9994-5063-b6e7-019fdbb23e33")
 	)
 	(wire
 		(pts
@@ -14345,7 +14655,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ec47f0d0-cc84-59eb-972d-b3d8a18eab53")
+		(uuid "437111ca-f6e5-5f50-8dc3-a0283ab677e7")
 	)
 	(label "ESP_EN"
 		(at 66.04 213.36 0)
@@ -14355,7 +14665,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "9525b6ed-f143-5677-90ed-d6b472efce8e")
+		(uuid "a5043b5f-054d-5e95-9f38-23acfdcb1239")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -14419,10 +14729,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "d7e094f3-25dc-52af-af39-5ef4c6ce0bcc")
+			(uuid "038d8494-3a57-5843-b877-b93ee7ee3f90")
 		)
 		(pin "2"
-			(uuid "1e76e704-9994-5063-b6e7-019fdbb23e33")
+			(uuid "edb787e4-0052-5bf0-a945-ddd30011e331")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -14442,7 +14752,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "437111ca-f6e5-5f50-8dc3-a0283ab677e7")
+		(uuid "4f812b63-c373-5c5b-81bf-329ab9a2cb55")
 	)
 	(label "ESP_EN"
 		(at 53.34 220.98 180)
@@ -14452,7 +14762,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "a5043b5f-054d-5e95-9f38-23acfdcb1239")
+		(uuid "4b1bc60e-9fab-5d3a-8d9c-1e670413e895")
 	)
 	(wire
 		(pts
@@ -14463,7 +14773,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "038d8494-3a57-5843-b877-b93ee7ee3f90")
+		(uuid "e736cae8-7648-5ede-9989-77f7e3f5fd6a")
 	)
 	(label "GND"
 		(at 66.04 220.98 0)
@@ -14473,7 +14783,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "edb787e4-0052-5bf0-a945-ddd30011e331")
+		(uuid "7b786daa-2fbe-5bc4-9132-d488ec5b6b8c")
 	)
 	(symbol
 		(lib_id "Device:C")
@@ -14537,10 +14847,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "4f812b63-c373-5c5b-81bf-329ab9a2cb55")
+			(uuid "c3ddde04-dccf-57cc-829c-a1611209b766")
 		)
 		(pin "2"
-			(uuid "4b1bc60e-9fab-5d3a-8d9c-1e670413e895")
+			(uuid "e46f9190-c1a5-5176-8157-7f47b57936d6")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -14560,7 +14870,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "e736cae8-7648-5ede-9989-77f7e3f5fd6a")
+		(uuid "49b38c22-e713-5a23-baf3-58081a60edb8")
 	)
 	(label "ESP_EN"
 		(at 52.07 228.6 180)
@@ -14570,7 +14880,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "7b786daa-2fbe-5bc4-9132-d488ec5b6b8c")
+		(uuid "f2d5ea4d-eb36-510f-8969-bd73bb90d03f")
 	)
 	(wire
 		(pts
@@ -14581,7 +14891,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "c3ddde04-dccf-57cc-829c-a1611209b766")
+		(uuid "aac60673-316d-5d7b-904f-36bdefd87027")
 	)
 	(label "GND"
 		(at 67.31 228.6 0)
@@ -14591,7 +14901,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "e46f9190-c1a5-5176-8157-7f47b57936d6")
+		(uuid "39abf169-3191-5ea0-8082-a5674c1190b1")
 	)
 	(symbol
 		(lib_id "Switch:SW_Push")
@@ -14655,10 +14965,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "49b38c22-e713-5a23-baf3-58081a60edb8")
+			(uuid "ab33d7bd-5e07-5909-9933-702eeb705038")
 		)
 		(pin "2"
-			(uuid "f2d5ea4d-eb36-510f-8969-bd73bb90d03f")
+			(uuid "d66ebade-4db1-52d2-b8d8-11b1c51a8c65")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -14678,7 +14988,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "aac60673-316d-5d7b-904f-36bdefd87027")
+		(uuid "e7c5b7a3-0200-59c1-bb78-89fac5b92c9c")
 	)
 	(label "BOOT"
 		(at 52.07 236.22 180)
@@ -14688,7 +14998,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "39abf169-3191-5ea0-8082-a5674c1190b1")
+		(uuid "9ebcc75c-57d8-525b-ae20-c3d4fc25c4b5")
 	)
 	(wire
 		(pts
@@ -14699,7 +15009,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ab33d7bd-5e07-5909-9933-702eeb705038")
+		(uuid "e222fe33-8f15-5fa6-b934-2682828bc26e")
 	)
 	(label "GND"
 		(at 67.31 236.22 0)
@@ -14709,7 +15019,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "d66ebade-4db1-52d2-b8d8-11b1c51a8c65")
+		(uuid "d165b3d8-964a-5c51-a3f3-4402264af0be")
 	)
 	(symbol
 		(lib_id "Switch:SW_Push")
@@ -14773,10 +15083,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "e7c5b7a3-0200-59c1-bb78-89fac5b92c9c")
+			(uuid "c2f76d03-f250-5b05-a495-4f1188c07bab")
 		)
 		(pin "2"
-			(uuid "9ebcc75c-57d8-525b-ae20-c3d4fc25c4b5")
+			(uuid "df320033-fd99-5e56-9e1a-263c180bb0bc")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -14796,7 +15106,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "e222fe33-8f15-5fa6-b934-2682828bc26e")
+		(uuid "af0021c3-025c-50fc-abb2-c7feca98bbb2")
 	)
 	(label "LED_BUS"
 		(at 198.12 213.36 180)
@@ -14806,7 +15116,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "d165b3d8-964a-5c51-a3f3-4402264af0be")
+		(uuid "15afeadf-45ee-5a2a-8eca-6c2f7bf6b22f")
 	)
 	(wire
 		(pts
@@ -14817,7 +15127,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "c2f76d03-f250-5b05-a495-4f1188c07bab")
+		(uuid "25688e37-4160-5dee-9393-1900241ab396")
 	)
 	(label "LED_G_A"
 		(at 210.82 213.36 0)
@@ -14827,7 +15137,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "df320033-fd99-5e56-9e1a-263c180bb0bc")
+		(uuid "226af1f0-63d8-58e0-849b-39773fe69cc0")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -14891,10 +15201,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "af0021c3-025c-50fc-abb2-c7feca98bbb2")
+			(uuid "801408ff-c023-56d6-baae-68e2665ca49a")
 		)
 		(pin "2"
-			(uuid "15afeadf-45ee-5a2a-8eca-6c2f7bf6b22f")
+			(uuid "1c0c8392-e8f9-5e08-96ac-4e79aa83f393")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -14914,7 +15224,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "25688e37-4160-5dee-9393-1900241ab396")
+		(uuid "bc5fcd61-8fa3-5b1d-be68-8f1360c4d350")
 	)
 	(label "GND"
 		(at 198.12 220.98 180)
@@ -14924,7 +15234,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "226af1f0-63d8-58e0-849b-39773fe69cc0")
+		(uuid "de337258-4244-558b-845e-50e494864b7d")
 	)
 	(wire
 		(pts
@@ -14935,7 +15245,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "801408ff-c023-56d6-baae-68e2665ca49a")
+		(uuid "d1887be4-f6c5-5525-aeb5-010c604e1257")
 	)
 	(label "LED_G_A"
 		(at 210.82 220.98 0)
@@ -14945,7 +15255,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "1c0c8392-e8f9-5e08-96ac-4e79aa83f393")
+		(uuid "25924244-af64-5ac0-9cba-d794b165882c")
 	)
 	(symbol
 		(lib_id "Device:LED")
@@ -15009,10 +15319,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "bc5fcd61-8fa3-5b1d-be68-8f1360c4d350")
+			(uuid "b90c834a-ab1f-5dd2-9d90-ced8b4289854")
 		)
 		(pin "2"
-			(uuid "de337258-4244-558b-845e-50e494864b7d")
+			(uuid "555f73fe-9a06-5448-bc97-ecd935173cc0")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15032,7 +15342,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "d1887be4-f6c5-5525-aeb5-010c604e1257")
+		(uuid "84f812ba-6323-59fb-bf39-3115e43dedfc")
 	)
 	(label "LED_NET"
 		(at 198.12 228.6 180)
@@ -15042,7 +15352,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "25924244-af64-5ac0-9cba-d794b165882c")
+		(uuid "5b60a2dc-2417-55b5-a1f5-07d8c4792060")
 	)
 	(wire
 		(pts
@@ -15053,7 +15363,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "b90c834a-ab1f-5dd2-9d90-ced8b4289854")
+		(uuid "1d0d7334-e020-5f0d-be24-0234e828d21f")
 	)
 	(label "LED_Y_A"
 		(at 210.82 228.6 0)
@@ -15063,7 +15373,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "555f73fe-9a06-5448-bc97-ecd935173cc0")
+		(uuid "f3e7049a-34f9-505a-b1b8-dfa6708d9c86")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -15127,10 +15437,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "84f812ba-6323-59fb-bf39-3115e43dedfc")
+			(uuid "0570c892-ba1d-5162-a53f-a476a5654940")
 		)
 		(pin "2"
-			(uuid "5b60a2dc-2417-55b5-a1f5-07d8c4792060")
+			(uuid "59d2f7f1-a70f-5a8a-90cf-04c9017cd388")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15150,7 +15460,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "1d0d7334-e020-5f0d-be24-0234e828d21f")
+		(uuid "6eeb3887-16f8-5172-96a8-2978a87bdf63")
 	)
 	(label "GND"
 		(at 198.12 236.22 180)
@@ -15160,7 +15470,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "f3e7049a-34f9-505a-b1b8-dfa6708d9c86")
+		(uuid "26e6afb3-d20f-58a1-9d81-6e40a802ec79")
 	)
 	(wire
 		(pts
@@ -15171,7 +15481,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "0570c892-ba1d-5162-a53f-a476a5654940")
+		(uuid "1e55a77d-434b-5c62-8f00-490924b54bbb")
 	)
 	(label "LED_Y_A"
 		(at 210.82 236.22 0)
@@ -15181,7 +15491,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "59d2f7f1-a70f-5a8a-90cf-04c9017cd388")
+		(uuid "3620fd20-6782-5052-b2f4-c9899f95a6d6")
 	)
 	(symbol
 		(lib_id "Device:LED")
@@ -15245,10 +15555,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "6eeb3887-16f8-5172-96a8-2978a87bdf63")
+			(uuid "89c923f5-3973-5c80-bf59-6ca0ca885c71")
 		)
 		(pin "2"
-			(uuid "26e6afb3-d20f-58a1-9d81-6e40a802ec79")
+			(uuid "d65a6d8c-b421-5c61-93d8-a54e6317bc1d")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15268,7 +15578,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "1e55a77d-434b-5c62-8f00-490924b54bbb")
+		(uuid "75b8d9f0-bbb7-579c-8ade-a4c0859a0e38")
 	)
 	(label "LED_ERR"
 		(at 198.12 243.84 180)
@@ -15278,7 +15588,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "3620fd20-6782-5052-b2f4-c9899f95a6d6")
+		(uuid "db975811-b341-5f48-af64-cae0e2ebeb93")
 	)
 	(wire
 		(pts
@@ -15289,7 +15599,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "89c923f5-3973-5c80-bf59-6ca0ca885c71")
+		(uuid "184422fe-297f-5a3a-9621-56866df05075")
 	)
 	(label "LED_R_A"
 		(at 210.82 243.84 0)
@@ -15299,7 +15609,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "d65a6d8c-b421-5c61-93d8-a54e6317bc1d")
+		(uuid "de07eee3-1204-5828-8df2-a1b15229eb38")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -15363,10 +15673,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "75b8d9f0-bbb7-579c-8ade-a4c0859a0e38")
+			(uuid "f607fe82-148c-5edc-af87-70b704f42370")
 		)
 		(pin "2"
-			(uuid "db975811-b341-5f48-af64-cae0e2ebeb93")
+			(uuid "5aa9f6fa-3c3b-5254-98b8-670ab4475c4f")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15386,7 +15696,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "184422fe-297f-5a3a-9621-56866df05075")
+		(uuid "19f60f95-4438-505f-b056-d60c315aadf6")
 	)
 	(label "GND"
 		(at 198.12 251.46 180)
@@ -15396,7 +15706,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "de07eee3-1204-5828-8df2-a1b15229eb38")
+		(uuid "b5dff0be-f72c-529a-acd2-9909167f169f")
 	)
 	(wire
 		(pts
@@ -15407,7 +15717,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "f607fe82-148c-5edc-af87-70b704f42370")
+		(uuid "8ac3af4b-ad2e-5f1d-99b8-fc11ebaed4ad")
 	)
 	(label "LED_R_A"
 		(at 210.82 251.46 0)
@@ -15417,7 +15727,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "5aa9f6fa-3c3b-5254-98b8-670ab4475c4f")
+		(uuid "1f086998-db8a-54a7-b205-bdec8587534d")
 	)
 	(symbol
 		(lib_id "Device:LED")
@@ -15481,10 +15791,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "19f60f95-4438-505f-b056-d60c315aadf6")
+			(uuid "05eb6281-6eb9-534a-99c9-b985100a4bb1")
 		)
 		(pin "2"
-			(uuid "b5dff0be-f72c-529a-acd2-9909167f169f")
+			(uuid "e5a2d97d-1b32-5539-9ce3-e8008d57be68")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15505,7 +15815,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "8ac3af4b-ad2e-5f1d-99b8-fc11ebaed4ad")
+		(uuid "2ba50f3f-7fa0-5ac3-b333-87fd31d3a1bf")
 	)
 	(text "H  Debug test pads, pin notes"
 		(exclude_from_sim no)
@@ -15517,7 +15827,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "1f086998-db8a-54a7-b205-bdec8587534d")
+		(uuid "3ce4b25e-7a0e-52f2-84dd-572f59c6f40f")
 	)
 	(wire
 		(pts
@@ -15528,7 +15838,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "05eb6281-6eb9-534a-99c9-b985100a4bb1")
+		(uuid "0e2a0e3f-e9d3-59a8-a3bc-9127a8eba39d")
 	)
 	(label "GND"
 		(at 314.96 224.79 270)
@@ -15538,7 +15848,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "e5a2d97d-1b32-5539-9ce3-e8008d57be68")
+		(uuid "8dd9cf71-a893-550b-b9ed-2616957dffc3")
 	)
 	(symbol
 		(lib_id "Connector:TestPoint")
@@ -15586,7 +15896,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "2ba50f3f-7fa0-5ac3-b333-87fd31d3a1bf")
+			(uuid "a2770def-ca54-5ed2-8a43-4421520768e0")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15606,7 +15916,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "3ce4b25e-7a0e-52f2-84dd-572f59c6f40f")
+		(uuid "e4ebb392-48b1-5f7d-b82e-c0494372d1fc")
 	)
 	(label "PI_RXD"
 		(at 332.74 224.79 270)
@@ -15616,7 +15926,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "0e2a0e3f-e9d3-59a8-a3bc-9127a8eba39d")
+		(uuid "f0fbc4e8-cc8b-5cdf-ac9c-2fc98d534267")
 	)
 	(symbol
 		(lib_id "Connector:TestPoint")
@@ -15664,7 +15974,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "8dd9cf71-a893-550b-b9ed-2616957dffc3")
+			(uuid "bd60355d-55d5-5580-8b14-cf4a831d2c66")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15684,7 +15994,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "a2770def-ca54-5ed2-8a43-4421520768e0")
+		(uuid "568f8010-437e-5808-a714-1ac19f065073")
 	)
 	(label "PI_TXD"
 		(at 350.52 224.79 270)
@@ -15694,7 +16004,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "e4ebb392-48b1-5f7d-b82e-c0494372d1fc")
+		(uuid "f138bb18-761e-5872-bbec-be6ef1fc748d")
 	)
 	(symbol
 		(lib_id "Connector:TestPoint")
@@ -15742,7 +16052,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "f0fbc4e8-cc8b-5cdf-ac9c-2fc98d534267")
+			(uuid "902dc86c-1284-5949-bcbe-9f1c442bdf42")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15762,7 +16072,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "bd60355d-55d5-5580-8b14-cf4a831d2c66")
+		(uuid "1138be54-2116-5087-ae0a-07ff84e93fc8")
 	)
 	(label "+3V3"
 		(at 369.57 224.79 270)
@@ -15772,7 +16082,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "568f8010-437e-5808-a714-1ac19f065073")
+		(uuid "24ee0a92-346b-5f93-908d-741df6d6ebcd")
 	)
 	(symbol
 		(lib_id "Connector:TestPoint")
@@ -15820,7 +16130,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "f138bb18-761e-5872-bbec-be6ef1fc748d")
+			(uuid "497a5b8a-f428-59d9-b3aa-e50750873d8c")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15840,7 +16150,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "902dc86c-1284-5949-bcbe-9f1c442bdf42")
+		(uuid "a35c4e3d-3b89-564f-a00c-3d77ded78dea")
 	)
 	(label "VBUS"
 		(at 387.35 224.79 270)
@@ -15850,7 +16160,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "1138be54-2116-5087-ae0a-07ff84e93fc8")
+		(uuid "a08ccc65-6b81-593f-834f-5c230a8c4c73")
 	)
 	(symbol
 		(lib_id "Connector:TestPoint")
@@ -15898,7 +16208,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "24ee0a92-346b-5f93-908d-741df6d6ebcd")
+			(uuid "3ac8d2e2-a606-50cf-a83e-86e90d1c9351")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -15909,7 +16219,7 @@
 			)
 		)
 	)
-	(text "IO4: eBUS RX, IO5: eBUS TX (inverted; LP UART pins); LEDs active high:\nIO1 bus, IO6 network, IO7 error. Strapping: IO4, IO5 (SDIO edge only), IO15\nfloating, IO8 tied to 3V3, IO9 BOOT. Free: IO0, IO2, IO3, IO14, IO15, IO18-23"
+	(text "IO2: eBUS RX, IO3: eBUS TX (inverted); LEDs active high: IO6 bus,\nIO7 network, IO14 error. SPI flash (DNP): IO1 CS, IO0 DO, IO5 CLK, IO4 DI.\nStrapping: IO4, IO5, IO15 floating, IO8 tied to 3V3, IO9 BOOT. Free: IO15, IO18-23"
 		(exclude_from_sim no)
 		(at 305 240 0)
 		(effects
@@ -15918,7 +16228,473 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "497a5b8a-f428-59d9-b3aa-e50750873d8c")
+		(uuid "25a50278-fd49-52d4-8021-00dcfc8594d5")
+	)
+	(wire
+		(pts
+			(xy 64.77 254)
+			(xy 62.23 254)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "8131ddc4-d2c1-5741-a6b2-f299893fc85c")
+	)
+	(label "FLASH_CS"
+		(at 62.23 254 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "b54dfe7a-a110-5e6e-9b27-20709451ca50")
+	)
+	(wire
+		(pts
+			(xy 64.77 261.62)
+			(xy 62.23 261.62)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "01bc09e3-5522-5da3-b9c7-d7995c2a6aaf")
+	)
+	(label "FLASH_DO"
+		(at 62.23 261.62 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "9f62eba0-d1df-552d-b5c0-5dcf961db84d")
+	)
+	(wire
+		(pts
+			(xy 64.77 264.16)
+			(xy 62.23 264.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7114f530-9d5a-53bd-8efe-7b5b91ed368f")
+	)
+	(label "+3V3"
+		(at 62.23 264.16 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "99629721-2c13-57ca-a364-b8f1765a3126")
+	)
+	(wire
+		(pts
+			(xy 74.93 274.32)
+			(xy 74.93 276.86)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "e6270c4e-984c-5d5e-8b5b-85f67ce35927")
+	)
+	(label "GND"
+		(at 74.93 276.86 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "8061acf4-d63c-5951-bd51-8ec4f1abe75a")
+	)
+	(wire
+		(pts
+			(xy 64.77 259.08)
+			(xy 62.23 259.08)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "7ddb848f-999b-55a6-b524-6264f84b5a3b")
+	)
+	(label "FLASH_DI"
+		(at 62.23 259.08 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "bbb47a99-97a8-5ec8-9aae-b549673fd320")
+	)
+	(wire
+		(pts
+			(xy 64.77 256.54)
+			(xy 62.23 256.54)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "d7429d4d-0418-5720-a611-a292ab4f2da3")
+	)
+	(label "FLASH_CLK"
+		(at 62.23 256.54 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "e834d8b8-73d3-569e-b88c-be18c3419ee6")
+	)
+	(wire
+		(pts
+			(xy 64.77 266.7)
+			(xy 62.23 266.7)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "02baee39-dffd-5c9f-ac77-cd0af4d34bfc")
+	)
+	(label "+3V3"
+		(at 62.23 266.7 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "d100e6ef-8d7f-58b6-99e3-f0c23186c379")
+	)
+	(wire
+		(pts
+			(xy 74.93 248.92)
+			(xy 74.93 246.38)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "b7fdc805-df96-5bd4-8d39-919f2d287499")
+	)
+	(label "+3V3"
+		(at 74.93 246.38 90)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "c5a9f0bf-2372-5ab0-99e1-be8afab28924")
+	)
+	(symbol
+		(lib_id "Memory_Flash:W25Q32JVSS")
+		(at 74.93 261.62 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "0ddabd5c-553c-56e0-8010-338e72533cd1")
+		(property "Reference" "U11"
+			(at 68.58 250.19 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "P25D32SH"
+			(at 82.55 250.19 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"
+			(at 74.93 261.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 74.93 261.62 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(pin "1"
+			(uuid "b9eeba3c-46d3-5c7f-8a17-2e01783f5b88")
+		)
+		(pin "2"
+			(uuid "7d8ca623-c0b3-5162-8e60-eeb267191026")
+		)
+		(pin "3"
+			(uuid "d1425e7f-9a4a-5b4f-b0c3-dff47f15646f")
+		)
+		(pin "4"
+			(uuid "e7067719-57fa-5975-b586-7f51a1df2229")
+		)
+		(pin "5"
+			(uuid "6633b9f1-6495-56b2-99e7-fb10b6c2f3a5")
+		)
+		(pin "6"
+			(uuid "25692604-7d3d-5669-8733-02ecee2c662a")
+		)
+		(pin "7"
+			(uuid "56ec2478-7ae5-509e-a3ea-d9968450a48a")
+		)
+		(pin "8"
+			(uuid "2285f52c-e45b-547c-a333-6f1a7b94baad")
+		)
+		(instances
+			(project "openebus-adapter-plus-rpi0"
+				(path "/55435e32-feeb-5db8-b52c-475171500821"
+					(reference "U11")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 44.45 252.73)
+			(xy 44.45 250.19)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "8fae81ae-0c22-5d49-a256-cd43154cdd2d")
+	)
+	(label "+3V3"
+		(at 44.45 250.19 90)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "38ec9e78-128f-5e7f-9563-494e8e00ac5c")
+	)
+	(wire
+		(pts
+			(xy 44.45 260.35)
+			(xy 44.45 262.89)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "40e4b844-ecc9-5d58-b818-8e9d765f6391")
+	)
+	(label "GND"
+		(at 44.45 262.89 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "ece0a5da-6f4b-585b-9845-2294a53654e9")
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 44.45 256.54 0)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "ba39c5cd-55d6-5f13-b018-acad26e60898")
+		(property "Reference" "C28"
+			(at 44.45 253.64 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "100n"
+			(at 44.45 259.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+			(at 44.45 256.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 44.45 256.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Placement" "at U11 pin 8"
+			(at 46.6 262.2 0)
+			(effects
+				(font
+					(size 1 1)
+				)
+				(justify left)
+			)
+		)
+		(pin "1"
+			(uuid "4f7120a0-07bc-5741-a963-6c4af54bdbfa")
+		)
+		(pin "2"
+			(uuid "9b5bd0fc-44d3-5f96-af2f-ec8fc32cba46")
+		)
+		(instances
+			(project "openebus-adapter-plus-rpi0"
+				(path "/55435e32-feeb-5db8-b52c-475171500821"
+					(reference "C28")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(wire
+		(pts
+			(xy 21.59 256.54)
+			(xy 19.05 256.54)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "d8590660-511c-5145-a875-7bf0f0ac54c8")
+	)
+	(label "+3V3"
+		(at 19.05 256.54 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "88241dae-5761-52a3-a070-10b6cb153525")
+	)
+	(wire
+		(pts
+			(xy 29.21 256.54)
+			(xy 31.75 256.54)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "733a05f5-adfb-5692-9a2c-1300ebbb2f1a")
+	)
+	(label "FLASH_CS"
+		(at 31.75 256.54 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "a0819e06-ae33-54cb-9992-2437477e30a3")
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 25.4 256.54 90)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(dnp yes)
+		(uuid "39ea1784-fb1f-5cc7-b285-5927e8f6db4d")
+		(property "Reference" "R57"
+			(at 25.4 253.64 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "10k"
+			(at 25.4 259.54 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
+			(at 25.4 256.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 25.4 256.54 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(pin "1"
+			(uuid "04ed181f-2887-51da-983c-b7ef86f0c99c")
+		)
+		(pin "2"
+			(uuid "e2e76f89-28d3-50cb-9752-acbd92ff9ccb")
+		)
+		(instances
+			(project "openebus-adapter-plus-rpi0"
+				(path "/55435e32-feeb-5db8-b52c-475171500821"
+					(reference "R57")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(text "U11: SPI flash for data, DNP\nIO1 CS, IO0 DO, IO5 CLK, IO4 DI"
+		(exclude_from_sim no)
+		(at 18 274 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "44c37f0a-8884-5614-9ec2-7cd799edb514")
 	)
 	(rectangle
 		(start 230 200)
@@ -15930,7 +16706,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "a35c4e3d-3b89-564f-a00c-3d77ded78dea")
+		(uuid "ce643121-14ca-5090-a45c-1bee1295b13f")
 	)
 	(text "K  Raspberry Pi Zero header"
 		(exclude_from_sim no)
@@ -15942,7 +16718,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "a08ccc65-6b81-593f-834f-5c230a8c4c73")
+		(uuid "0f18ccae-c3f6-5356-a80a-4fa0a1996bc9")
 	)
 	(wire
 		(pts
@@ -15953,7 +16729,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "3ac8d2e2-a606-50cf-a83e-86e90d1c9351")
+		(uuid "ada187a8-7889-567a-a840-e00a794e3c3d")
 	)
 	(label "PI_3V3"
 		(at 241.3 236.22 270)
@@ -15963,7 +16739,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "25a50278-fd49-52d4-8021-00dcfc8594d5")
+		(uuid "e7fee850-75c8-5a11-bc61-548dc4198403")
 	)
 	(wire
 		(pts
@@ -15974,7 +16750,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "8131ddc4-d2c1-5741-a6b2-f299893fc85c")
+		(uuid "1a1a3c0f-fc97-5bc3-a26f-a9c726c5e3b7")
 	)
 	(label "PI_5V"
 		(at 241.3 218.44 90)
@@ -15984,11 +16760,11 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "b54dfe7a-a110-5e6e-9b27-20709451ca50")
+		(uuid "d7969c41-2089-5bbd-93a8-66ffd2d54e4a")
 	)
 	(no_connect
 		(at 243.84 233.68)
-		(uuid "01bc09e3-5522-5da3-b9c7-d7995c2a6aaf")
+		(uuid "02988d77-8380-5f9a-9559-ccce327fa02e")
 	)
 	(wire
 		(pts
@@ -15999,7 +16775,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "9f62eba0-d1df-552d-b5c0-5dcf961db84d")
+		(uuid "91072d78-8c2c-59c3-849d-f37e77846d66")
 	)
 	(label "PI_5V"
 		(at 243.84 218.44 90)
@@ -16009,11 +16785,11 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "7114f530-9d5a-53bd-8efe-7b5b91ed368f")
+		(uuid "bc44cd64-76ca-5cde-a474-22365f39855c")
 	)
 	(no_connect
 		(at 246.38 233.68)
-		(uuid "99629721-2c13-57ca-a364-b8f1765a3126")
+		(uuid "ea619b9d-e968-507a-bd8d-556ae8748bee")
 	)
 	(wire
 		(pts
@@ -16024,7 +16800,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "e6270c4e-984c-5d5e-8b5b-85f67ce35927")
+		(uuid "c9fe33b7-4c6a-5dab-88ef-84c4e2771ce5")
 	)
 	(label "GND"
 		(at 246.38 218.44 90)
@@ -16034,7 +16810,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "8061acf4-d63c-5951-bd51-8ec4f1abe75a")
+		(uuid "dd733cf0-c8c2-5257-9693-bd748a13a808")
 	)
 	(wire
 		(pts
@@ -16045,7 +16821,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "7ddb848f-999b-55a6-b524-6264f84b5a3b")
+		(uuid "1170c81e-b0ca-5bd7-8151-71cb1cfe1feb")
 	)
 	(label "PI_BOOT"
 		(at 248.92 236.22 270)
@@ -16055,7 +16831,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "bbb47a99-97a8-5ec8-9aae-b549673fd320")
+		(uuid "53f3a702-8c6a-5583-ae0a-ec7535109c70")
 	)
 	(wire
 		(pts
@@ -16066,7 +16842,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "d7429d4d-0418-5720-a611-a292ab4f2da3")
+		(uuid "4f3dfb47-498a-50ef-af01-3b0073fed58c")
 	)
 	(label "PI_TXD"
 		(at 248.92 218.44 90)
@@ -16076,7 +16852,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "e834d8b8-73d3-569e-b88c-be18c3419ee6")
+		(uuid "f5776613-d1c9-5c13-b1a1-a69570d59d14")
 	)
 	(wire
 		(pts
@@ -16087,7 +16863,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "02baee39-dffd-5c9f-ac77-cd0af4d34bfc")
+		(uuid "479ecbea-dbee-594b-80d4-9c491fd35911")
 	)
 	(label "GND"
 		(at 251.46 236.22 270)
@@ -16097,7 +16873,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "d100e6ef-8d7f-58b6-99e3-f0c23186c379")
+		(uuid "e07de9d4-07bb-5bb8-aefc-1d60cad52d25")
 	)
 	(wire
 		(pts
@@ -16108,7 +16884,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "b7fdc805-df96-5bd4-8d39-919f2d287499")
+		(uuid "5758da62-91af-545c-8092-99c1392ff920")
 	)
 	(label "PI_RXD"
 		(at 251.46 218.44 90)
@@ -16118,7 +16894,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "c5a9f0bf-2372-5ab0-99e1-be8afab28924")
+		(uuid "6e68e803-746b-59ab-aa36-69dddbce2423")
 	)
 	(wire
 		(pts
@@ -16129,7 +16905,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "b9eeba3c-46d3-5c7f-8a17-2e01783f5b88")
+		(uuid "618a564b-deae-545b-a311-fe261388adc8")
 	)
 	(label "PI_EN"
 		(at 254 236.22 270)
@@ -16139,15 +16915,15 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "7d8ca623-c0b3-5162-8e60-eeb267191026")
+		(uuid "c2d1db4b-7991-50db-b04f-c9db1e98b249")
 	)
 	(no_connect
 		(at 254 220.98)
-		(uuid "d1425e7f-9a4a-5b4f-b0c3-dff47f15646f")
+		(uuid "2d6a9e35-f2f0-5f83-be4d-c3a01b84777f")
 	)
 	(no_connect
 		(at 256.54 233.68)
-		(uuid "e7067719-57fa-5975-b586-7f51a1df2229")
+		(uuid "2a1d5d2c-e03c-5c4c-842a-8bc950c90199")
 	)
 	(wire
 		(pts
@@ -16158,7 +16934,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "6633b9f1-6495-56b2-99e7-fb10b6c2f3a5")
+		(uuid "963cf69d-0ce6-58f1-a84d-3c9f2ed1d6a9")
 	)
 	(label "GND"
 		(at 256.54 218.44 90)
@@ -16168,15 +16944,15 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "25692604-7d3d-5669-8733-02ecee2c662a")
+		(uuid "db3610eb-0ebb-5e47-b783-76908bd97991")
 	)
 	(no_connect
 		(at 259.08 233.68)
-		(uuid "56ec2478-7ae5-509e-a3ea-d9968450a48a")
+		(uuid "82c8f8b2-251e-51c1-a62a-8947c9b83ac6")
 	)
 	(no_connect
 		(at 259.08 220.98)
-		(uuid "2285f52c-e45b-547c-a333-6f1a7b94baad")
+		(uuid "aa8a96f1-1bf6-591e-bd66-3364229d86e9")
 	)
 	(wire
 		(pts
@@ -16187,7 +16963,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "8fae81ae-0c22-5d49-a256-cd43154cdd2d")
+		(uuid "d4325183-079c-507a-96d2-454f931f2a58")
 	)
 	(label "PI_3V3"
 		(at 261.62 236.22 270)
@@ -16197,15 +16973,15 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "38ec9e78-128f-5e7f-9563-494e8e00ac5c")
+		(uuid "996f4eb7-b3aa-5741-926a-9036f0d23720")
 	)
 	(no_connect
 		(at 261.62 220.98)
-		(uuid "40e4b844-ecc9-5d58-b818-8e9d765f6391")
+		(uuid "db54083d-0595-5084-b0bc-75562559df12")
 	)
 	(no_connect
 		(at 264.16 233.68)
-		(uuid "ece0a5da-6f4b-585b-9845-2294a53654e9")
+		(uuid "e9f255dd-5bc8-5bf5-a578-5402556590d7")
 	)
 	(wire
 		(pts
@@ -16216,7 +16992,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "4f7120a0-07bc-5741-a963-6c4af54bdbfa")
+		(uuid "26add9fa-75be-51f2-b995-7763f357a520")
 	)
 	(label "GND"
 		(at 264.16 218.44 90)
@@ -16226,23 +17002,23 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "9b5bd0fc-44d3-5f96-af2f-ec8fc32cba46")
+		(uuid "dc7babce-1b14-5f0c-817f-68d2027a78f8")
 	)
 	(no_connect
 		(at 266.7 233.68)
-		(uuid "d8590660-511c-5145-a875-7bf0f0ac54c8")
+		(uuid "8474a18c-84cf-55ee-919e-28c67a580b78")
 	)
 	(no_connect
 		(at 266.7 220.98)
-		(uuid "88241dae-5761-52a3-a070-10b6cb153525")
+		(uuid "a13a9c75-42bf-52e2-89f4-852b6e38abed")
 	)
 	(no_connect
 		(at 269.24 233.68)
-		(uuid "733a05f5-adfb-5692-9a2c-1300ebbb2f1a")
+		(uuid "cceb1645-1cce-53ee-ad60-382e98fa41ba")
 	)
 	(no_connect
 		(at 269.24 220.98)
-		(uuid "a0819e06-ae33-54cb-9992-2437477e30a3")
+		(uuid "3eb452e6-e1ab-50de-a5e6-e791ebb6ac84")
 	)
 	(wire
 		(pts
@@ -16253,7 +17029,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "04ed181f-2887-51da-983c-b7ef86f0c99c")
+		(uuid "5c99d806-86d8-5559-bc9c-f96d47dcde75")
 	)
 	(label "GND"
 		(at 271.78 236.22 270)
@@ -16263,11 +17039,11 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "e2e76f89-28d3-50cb-9752-acbd92ff9ccb")
+		(uuid "eda68215-c23f-5b0d-9908-60d24e05d864")
 	)
 	(no_connect
 		(at 271.78 220.98)
-		(uuid "44c37f0a-8884-5614-9ec2-7cd799edb514")
+		(uuid "cb2e261d-4fe6-545b-a139-c92a6ca50542")
 	)
 	(wire
 		(pts
@@ -16278,7 +17054,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ce643121-14ca-5090-a45c-1bee1295b13f")
+		(uuid "3828cb16-96d4-510a-a41d-499e52568db4")
 	)
 	(label "ID_SD"
 		(at 274.32 236.22 270)
@@ -16288,7 +17064,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "0f18ccae-c3f6-5356-a80a-4fa0a1996bc9")
+		(uuid "30087551-e180-508d-b2ac-6daa6efd676c")
 	)
 	(wire
 		(pts
@@ -16299,7 +17075,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ada187a8-7889-567a-a840-e00a794e3c3d")
+		(uuid "d881119e-5698-5059-882a-fbe5861215e4")
 	)
 	(label "ID_SC"
 		(at 274.32 218.44 90)
@@ -16309,11 +17085,11 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "e7fee850-75c8-5a11-bc61-548dc4198403")
+		(uuid "3d7829f2-1d91-5f86-9ca6-6e37c034bdeb")
 	)
 	(no_connect
 		(at 276.86 233.68)
-		(uuid "1a1a3c0f-fc97-5bc3-a26f-a9c726c5e3b7")
+		(uuid "ecb99ee1-a520-5506-a6b8-44e84102a3b6")
 	)
 	(wire
 		(pts
@@ -16324,7 +17100,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "d7969c41-2089-5bbd-93a8-66ffd2d54e4a")
+		(uuid "9db7bccd-47fd-52e8-8c9a-9a6f31c4c2e6")
 	)
 	(label "GND"
 		(at 276.86 218.44 90)
@@ -16334,19 +17110,19 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "02988d77-8380-5f9a-9559-ccce327fa02e")
+		(uuid "1a148922-dc07-58f6-bf46-61709f8f83df")
 	)
 	(no_connect
 		(at 279.4 233.68)
-		(uuid "91072d78-8c2c-59c3-849d-f37e77846d66")
+		(uuid "7f3626f6-a626-5ffd-b16e-3bb4a978f2fc")
 	)
 	(no_connect
 		(at 279.4 220.98)
-		(uuid "bc44cd64-76ca-5cde-a474-22365f39855c")
+		(uuid "b6e8843d-6be6-5952-9e46-6d308eb50721")
 	)
 	(no_connect
 		(at 281.94 233.68)
-		(uuid "ea619b9d-e968-507a-bd8d-556ae8748bee")
+		(uuid "23935c71-8fe6-5679-bc24-4508b9f43819")
 	)
 	(wire
 		(pts
@@ -16357,7 +17133,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "c9fe33b7-4c6a-5dab-88ef-84c4e2771ce5")
+		(uuid "00597178-2537-522e-90d3-33cc9f4fa838")
 	)
 	(label "GND"
 		(at 281.94 218.44 90)
@@ -16367,23 +17143,23 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "dd733cf0-c8c2-5257-9693-bd748a13a808")
+		(uuid "7405a2fe-9d8f-572d-ac20-3b9b722c3cf2")
 	)
 	(no_connect
 		(at 284.48 233.68)
-		(uuid "1170c81e-b0ca-5bd7-8151-71cb1cfe1feb")
+		(uuid "b1026090-d3a8-5f95-83e3-c43016195a1d")
 	)
 	(no_connect
 		(at 284.48 220.98)
-		(uuid "53f3a702-8c6a-5583-ae0a-ec7535109c70")
+		(uuid "778c4e5f-94a4-578c-8c7a-9d09a13352a4")
 	)
 	(no_connect
 		(at 287.02 233.68)
-		(uuid "4f3dfb47-498a-50ef-af01-3b0073fed58c")
+		(uuid "ca840875-4b54-5048-9586-ee57efc31c2f")
 	)
 	(no_connect
 		(at 287.02 220.98)
-		(uuid "f5776613-d1c9-5c13-b1a1-a69570d59d14")
+		(uuid "926f6968-398b-5a64-a125-6743e53e0125")
 	)
 	(wire
 		(pts
@@ -16394,7 +17170,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "479ecbea-dbee-594b-80d4-9c491fd35911")
+		(uuid "6273fcaa-2357-576c-92ab-23ef722ef42b")
 	)
 	(label "GND"
 		(at 289.56 236.22 270)
@@ -16404,11 +17180,11 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "e07de9d4-07bb-5bb8-aefc-1d60cad52d25")
+		(uuid "9b9f2d9c-6753-573b-867d-3bb5a9bee820")
 	)
 	(no_connect
 		(at 289.56 220.98)
-		(uuid "5758da62-91af-545c-8092-99c1392ff920")
+		(uuid "4bf4630b-b557-5a82-9d91-ce96650679cf")
 	)
 	(symbol
 		(lib_id "Connector_Generic:Conn_02x20_Odd_Even")
@@ -16474,124 +17250,124 @@
 			)
 		)
 		(pin "1"
-			(uuid "6e68e803-746b-59ab-aa36-69dddbce2423")
+			(uuid "6a93a48d-a2d1-5b53-8b57-a1127bf3e44e")
 		)
 		(pin "10"
-			(uuid "618a564b-deae-545b-a311-fe261388adc8")
+			(uuid "776f01c8-b7c5-56a8-af52-b7a4bf125a0b")
 		)
 		(pin "11"
-			(uuid "c2d1db4b-7991-50db-b04f-c9db1e98b249")
+			(uuid "5d919f05-3d00-574a-a8ad-7ce844c43c26")
 		)
 		(pin "12"
-			(uuid "2d6a9e35-f2f0-5f83-be4d-c3a01b84777f")
+			(uuid "e0717d95-6370-5ee6-b72b-fe4fda7a8cfd")
 		)
 		(pin "13"
-			(uuid "2a1d5d2c-e03c-5c4c-842a-8bc950c90199")
+			(uuid "f79227ab-7d3c-5595-9113-8a344cefc48b")
 		)
 		(pin "14"
-			(uuid "963cf69d-0ce6-58f1-a84d-3c9f2ed1d6a9")
+			(uuid "cc4f3ef7-fa5a-5410-a61c-b91de58f8cfa")
 		)
 		(pin "15"
-			(uuid "db3610eb-0ebb-5e47-b783-76908bd97991")
+			(uuid "24344fbb-750a-56c3-b7b4-2f6d103650c6")
 		)
 		(pin "16"
-			(uuid "82c8f8b2-251e-51c1-a62a-8947c9b83ac6")
+			(uuid "b1dbc202-6eb6-5ba2-9d2e-0292be389b2c")
 		)
 		(pin "17"
-			(uuid "aa8a96f1-1bf6-591e-bd66-3364229d86e9")
+			(uuid "77664e54-64fe-5aae-9129-086e54d66dfb")
 		)
 		(pin "18"
-			(uuid "d4325183-079c-507a-96d2-454f931f2a58")
+			(uuid "a65fbbc2-38f7-56f9-8420-fcf983919689")
 		)
 		(pin "19"
-			(uuid "996f4eb7-b3aa-5741-926a-9036f0d23720")
+			(uuid "2725135f-797c-58dc-af60-40ffa6dabed8")
 		)
 		(pin "2"
-			(uuid "db54083d-0595-5084-b0bc-75562559df12")
+			(uuid "531352f4-a408-5d55-b066-de2ce5b2e952")
 		)
 		(pin "20"
-			(uuid "e9f255dd-5bc8-5bf5-a578-5402556590d7")
+			(uuid "3436e952-1f17-54ac-a1e3-bf56f86fc36a")
 		)
 		(pin "21"
-			(uuid "26add9fa-75be-51f2-b995-7763f357a520")
+			(uuid "43fdae07-334d-59e8-84ce-2d29d51f8c00")
 		)
 		(pin "22"
-			(uuid "dc7babce-1b14-5f0c-817f-68d2027a78f8")
+			(uuid "bfa6adbd-fbef-5c3f-8bb2-18cd88b4102b")
 		)
 		(pin "23"
-			(uuid "8474a18c-84cf-55ee-919e-28c67a580b78")
+			(uuid "7ef524d0-a017-5b95-9a1a-40f4e77190af")
 		)
 		(pin "24"
-			(uuid "a13a9c75-42bf-52e2-89f4-852b6e38abed")
+			(uuid "5136b256-f15e-59b1-87c6-c014e8e409da")
 		)
 		(pin "25"
-			(uuid "cceb1645-1cce-53ee-ad60-382e98fa41ba")
+			(uuid "0d452a48-7906-5cbb-87f7-3bd1757aaa79")
 		)
 		(pin "26"
-			(uuid "3eb452e6-e1ab-50de-a5e6-e791ebb6ac84")
+			(uuid "13760284-3627-5c8c-94c0-e4be9711d62c")
 		)
 		(pin "27"
-			(uuid "5c99d806-86d8-5559-bc9c-f96d47dcde75")
+			(uuid "64396ae3-d6ce-5036-a233-49b36b7a970b")
 		)
 		(pin "28"
-			(uuid "eda68215-c23f-5b0d-9908-60d24e05d864")
+			(uuid "ca58b3dd-2f1c-5c17-95d5-167b90be9c8b")
 		)
 		(pin "29"
-			(uuid "cb2e261d-4fe6-545b-a139-c92a6ca50542")
+			(uuid "753df16e-f309-5f33-bebc-ceb378f2f932")
 		)
 		(pin "3"
-			(uuid "3828cb16-96d4-510a-a41d-499e52568db4")
+			(uuid "0f06ecfb-462e-555f-b781-5e6c926e6344")
 		)
 		(pin "30"
-			(uuid "30087551-e180-508d-b2ac-6daa6efd676c")
+			(uuid "1e481112-1a7f-54f4-8a64-c84f774f9a4e")
 		)
 		(pin "31"
-			(uuid "d881119e-5698-5059-882a-fbe5861215e4")
+			(uuid "b12bb8fd-4351-5f33-89c6-a59f7799cd68")
 		)
 		(pin "32"
-			(uuid "3d7829f2-1d91-5f86-9ca6-6e37c034bdeb")
+			(uuid "60beb505-80a7-5e97-8591-a0bb93e155bf")
 		)
 		(pin "33"
-			(uuid "ecb99ee1-a520-5506-a6b8-44e84102a3b6")
+			(uuid "480c77c1-5fb6-5c58-9497-beda58042002")
 		)
 		(pin "34"
-			(uuid "9db7bccd-47fd-52e8-8c9a-9a6f31c4c2e6")
+			(uuid "ac001f15-553a-5dd2-82e6-1139654c01eb")
 		)
 		(pin "35"
-			(uuid "1a148922-dc07-58f6-bf46-61709f8f83df")
+			(uuid "ffedeb8f-53f1-541e-b4af-104bc18c9c0b")
 		)
 		(pin "36"
-			(uuid "7f3626f6-a626-5ffd-b16e-3bb4a978f2fc")
+			(uuid "f0eddbd6-3094-5a17-a94a-f9841669d04b")
 		)
 		(pin "37"
-			(uuid "b6e8843d-6be6-5952-9e46-6d308eb50721")
+			(uuid "507fa77e-c60f-56ba-b56c-f65d033dffa1")
 		)
 		(pin "38"
-			(uuid "23935c71-8fe6-5679-bc24-4508b9f43819")
+			(uuid "3f5d461e-20db-5c32-b657-5e6928912ff1")
 		)
 		(pin "39"
-			(uuid "00597178-2537-522e-90d3-33cc9f4fa838")
+			(uuid "8a1fb59f-c82a-5673-baba-305c1c9c1001")
 		)
 		(pin "4"
-			(uuid "7405a2fe-9d8f-572d-ac20-3b9b722c3cf2")
+			(uuid "996d0152-8be0-5d2b-8729-1f8e4783b25e")
 		)
 		(pin "40"
-			(uuid "b1026090-d3a8-5f95-83e3-c43016195a1d")
+			(uuid "85489baa-f10a-51f5-a357-cd5f1e250fa3")
 		)
 		(pin "5"
-			(uuid "778c4e5f-94a4-578c-8c7a-9d09a13352a4")
+			(uuid "c7f61ff8-f123-5d75-bced-bd155cc6226d")
 		)
 		(pin "6"
-			(uuid "ca840875-4b54-5048-9586-ee57efc31c2f")
+			(uuid "f33d6537-32e1-5d4b-816f-418c1552330e")
 		)
 		(pin "7"
-			(uuid "926f6968-398b-5a64-a125-6743e53e0125")
+			(uuid "adf14c5a-8659-50c0-b7b7-87bd3ac624f9")
 		)
 		(pin "8"
-			(uuid "6273fcaa-2357-576c-92ab-23ef722ef42b")
+			(uuid "1a79dfee-a1a5-5dce-a3d5-7cd753dcb11d")
 		)
 		(pin "9"
-			(uuid "9b9f2d9c-6753-573b-867d-3bb5a9bee820")
+			(uuid "f4503847-f3a3-5fba-a2d6-ed6299d3d5d0")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -16611,7 +17387,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "4bf4630b-b557-5a82-9d91-ce96650679cf")
+		(uuid "927abf0c-2fc0-5c5e-a859-ded7a24e5ed1")
 	)
 	(label "ID_SC"
 		(at 264.16 267.97 0)
@@ -16621,7 +17397,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "6a93a48d-a2d1-5b53-8b57-a1127bf3e44e")
+		(uuid "285854ac-2997-5bef-b472-33c5aac1bd9c")
 	)
 	(wire
 		(pts
@@ -16632,7 +17408,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "776f01c8-b7c5-56a8-af52-b7a4bf125a0b")
+		(uuid "74518975-6325-5b89-aeb9-e91e76e62a33")
 	)
 	(label "GND"
 		(at 251.46 278.13 270)
@@ -16642,7 +17418,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "5d919f05-3d00-574a-a8ad-7ce844c43c26")
+		(uuid "ba64b6b2-3cb6-5b33-851f-5b5230596a06")
 	)
 	(wire
 		(pts
@@ -16653,7 +17429,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "e0717d95-6370-5ee6-b72b-fe4fda7a8cfd")
+		(uuid "ee9d4fc3-597e-5f7e-8976-2d9a67ecfec6")
 	)
 	(label "ID_SD"
 		(at 264.16 265.43 0)
@@ -16663,7 +17439,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "f79227ab-7d3c-5595-9113-8a344cefc48b")
+		(uuid "16363615-8d6f-5bb5-96e8-df77f32c3a89")
 	)
 	(wire
 		(pts
@@ -16674,7 +17450,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "cc4f3ef7-fa5a-5410-a61c-b91de58f8cfa")
+		(uuid "b854f2b8-f24a-56e5-a726-3357e897f96a")
 	)
 	(label "PI_3V3"
 		(at 251.46 257.81 90)
@@ -16684,7 +17460,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "24344fbb-750a-56c3-b7b4-2f6d103650c6")
+		(uuid "e8b063ba-2046-5145-9a76-2bbac442228d")
 	)
 	(wire
 		(pts
@@ -16695,7 +17471,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "b1dbc202-6eb6-5ba2-9d2e-0292be389b2c")
+		(uuid "1608f022-911d-5075-8a80-c666656af21c")
 	)
 	(label "ID_WP"
 		(at 264.16 270.51 0)
@@ -16705,7 +17481,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "77664e54-64fe-5aae-9129-086e54d66dfb")
+		(uuid "007a8dd7-7c01-5fb0-8d97-b8e7fdb37cf5")
 	)
 	(symbol
 		(lib_id "Memory_EEPROM:AT24CS32-STUM")
@@ -16753,19 +17529,19 @@
 			)
 		)
 		(pin "1"
-			(uuid "a65fbbc2-38f7-56f9-8420-fcf983919689")
+			(uuid "e8588f07-4284-5688-87c1-d60d17de6af2")
 		)
 		(pin "2"
-			(uuid "2725135f-797c-58dc-af60-40ffa6dabed8")
+			(uuid "c66dd4d0-0bd8-5e9c-98b5-75695ff6d3dd")
 		)
 		(pin "3"
-			(uuid "531352f4-a408-5d55-b066-de2ce5b2e952")
+			(uuid "ac1802ec-3849-5e77-ae1b-a47f21a9f602")
 		)
 		(pin "4"
-			(uuid "3436e952-1f17-54ac-a1e3-bf56f86fc36a")
+			(uuid "1840fe86-fe88-536c-a43d-72dc771f9346")
 		)
 		(pin "5"
-			(uuid "43fdae07-334d-59e8-84ce-2d29d51f8c00")
+			(uuid "d27621e3-647d-55df-bc09-e58c5cb4e854")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -16785,7 +17561,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "bfa6adbd-fbef-5c3f-8bb2-18cd88b4102b")
+		(uuid "45fbdad8-2f12-5350-915b-99c3978da3fb")
 	)
 	(label "PI_3V3"
 		(at 278.13 251.46 180)
@@ -16795,7 +17571,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "7ef524d0-a017-5b95-9a1a-40f4e77190af")
+		(uuid "a2e67be3-e6b8-5875-8610-0b38e5795ca0")
 	)
 	(wire
 		(pts
@@ -16806,7 +17582,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "5136b256-f15e-59b1-87c6-c014e8e409da")
+		(uuid "af387033-8c0a-5ade-b892-91a831f0ced1")
 	)
 	(label "ID_SD"
 		(at 290.83 251.46 0)
@@ -16816,7 +17592,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "0d452a48-7906-5cbb-87f7-3bd1757aaa79")
+		(uuid "3437ac26-d397-589e-8222-00b45261ab74")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -16862,10 +17638,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "13760284-3627-5c8c-94c0-e4be9711d62c")
+			(uuid "c6dd5952-ff1e-5644-b885-6db2397311dd")
 		)
 		(pin "2"
-			(uuid "64396ae3-d6ce-5036-a233-49b36b7a970b")
+			(uuid "0d9bd328-cad3-5a29-9136-d5b6a0f1456a")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -16885,7 +17661,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ca58b3dd-2f1c-5c17-95d5-167b90be9c8b")
+		(uuid "c9bfd987-ae54-59a2-b933-b69c030a57fe")
 	)
 	(label "PI_3V3"
 		(at 278.13 259.08 180)
@@ -16895,7 +17671,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "753df16e-f309-5f33-bebc-ceb378f2f932")
+		(uuid "8a74b493-3eb9-5bc2-82db-6136342ae841")
 	)
 	(wire
 		(pts
@@ -16906,7 +17682,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "0f06ecfb-462e-555f-b781-5e6c926e6344")
+		(uuid "b6d0a786-ffdb-5b05-bfbc-1ca232c1a68a")
 	)
 	(label "ID_SC"
 		(at 290.83 259.08 0)
@@ -16916,7 +17692,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "1e481112-1a7f-54f4-8a64-c84f774f9a4e")
+		(uuid "de9d3599-7b58-5a56-91bb-7f2ab40f1334")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -16962,10 +17738,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "b12bb8fd-4351-5f33-89c6-a59f7799cd68")
+			(uuid "3a815be1-b4cd-500d-9b00-0aafe218a357")
 		)
 		(pin "2"
-			(uuid "60beb505-80a7-5e97-8591-a0bb93e155bf")
+			(uuid "e2e84712-9d30-5ea6-80cd-a6c287cd5888")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -16985,7 +17761,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "480c77c1-5fb6-5c58-9497-beda58042002")
+		(uuid "fa8f4f74-6f93-57f6-b111-431d734ddea7")
 	)
 	(label "PI_3V3"
 		(at 278.13 266.7 180)
@@ -16995,7 +17771,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "ac001f15-553a-5dd2-82e6-1139654c01eb")
+		(uuid "83271cd8-6bf7-5660-af2c-c0f99dbf4d56")
 	)
 	(wire
 		(pts
@@ -17006,7 +17782,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ffedeb8f-53f1-541e-b4af-104bc18c9c0b")
+		(uuid "868e3c7d-f9e2-5954-a587-9c2ad428fb5d")
 	)
 	(label "ID_WP"
 		(at 290.83 266.7 0)
@@ -17016,7 +17792,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "f0eddbd6-3094-5a17-a94a-f9841669d04b")
+		(uuid "c48d8fd6-e072-5eda-9d76-9bf8cc6c58e4")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -17062,10 +17838,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "507fa77e-c60f-56ba-b56c-f65d033dffa1")
+			(uuid "d8bc9ad5-27f5-5752-a6ca-597598dd68bd")
 		)
 		(pin "2"
-			(uuid "3f5d461e-20db-5c32-b657-5e6928912ff1")
+			(uuid "62f8dcae-92fe-545e-9df7-109eefce7ced")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17085,7 +17861,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "8a1fb59f-c82a-5673-baba-305c1c9c1001")
+		(uuid "26554974-d3de-5944-8419-1562d3a39d06")
 	)
 	(label "PI_3V3"
 		(at 278.13 274.32 180)
@@ -17095,7 +17871,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "996d0152-8be0-5d2b-8729-1f8e4783b25e")
+		(uuid "469049fd-ccc0-5ec8-a2d4-4c40c8cd1041")
 	)
 	(wire
 		(pts
@@ -17106,7 +17882,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "85489baa-f10a-51f5-a357-cd5f1e250fa3")
+		(uuid "8d5289eb-aaf8-51d9-ac19-0c34cd3c1ff1")
 	)
 	(label "GND"
 		(at 290.83 274.32 0)
@@ -17116,7 +17892,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "c7f61ff8-f123-5d75-bced-bd155cc6226d")
+		(uuid "f3d16d87-5012-5d21-b67a-837a23f5ce65")
 	)
 	(symbol
 		(lib_id "Device:C")
@@ -17162,10 +17938,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "f33d6537-32e1-5d4b-816f-418c1552330e")
+			(uuid "b56623de-03f8-56c1-88aa-451880b3299a")
 		)
 		(pin "2"
-			(uuid "adf14c5a-8659-50c0-b7b7-87bd3ac624f9")
+			(uuid "f9d963bc-112a-5099-b462-477a43b61aaa")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17186,7 +17962,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "1a79dfee-a1a5-5dce-a3d5-7cd753dcb11d")
+		(uuid "37e936e9-714d-5e2a-a432-d7f4e02b1f81")
 	)
 	(text "L  Pi: UART, EN, BOOT, power, holes"
 		(exclude_from_sim no)
@@ -17198,7 +17974,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "f4503847-f3a3-5fba-a2d6-ed6299d3d5d0")
+		(uuid "87e82988-4c89-5647-82f7-b33a548b5ce6")
 	)
 	(wire
 		(pts
@@ -17209,7 +17985,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "927abf0c-2fc0-5c5e-a859-ded7a24e5ed1")
+		(uuid "18fefd21-8f83-5220-8a77-4aa0b6176312")
 	)
 	(label "PI_TXD"
 		(at 318.77 165.1 180)
@@ -17219,7 +17995,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "285854ac-2997-5bef-b472-33c5aac1bd9c")
+		(uuid "f6af56e9-3d40-52da-9a12-7b7ad87d2544")
 	)
 	(wire
 		(pts
@@ -17230,7 +18006,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "74518975-6325-5b89-aeb9-e91e76e62a33")
+		(uuid "0d285144-4a8d-578b-a901-16604ae79241")
 	)
 	(label "UART0_RX"
 		(at 331.47 165.1 0)
@@ -17240,7 +18016,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "ba64b6b2-3cb6-5b33-851f-5b5230596a06")
+		(uuid "8b2168cb-3aab-50ba-91db-70d3e1e98642")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -17304,10 +18080,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "ee9d4fc3-597e-5f7e-8976-2d9a67ecfec6")
+			(uuid "43e2d72f-4706-57e7-b4ed-0fe1986fc992")
 		)
 		(pin "2"
-			(uuid "16363615-8d6f-5bb5-96e8-df77f32c3a89")
+			(uuid "98645914-b43f-5b25-9e56-d41159905d30")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17327,7 +18103,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "b854f2b8-f24a-56e5-a726-3357e897f96a")
+		(uuid "0e209c35-89e2-5bbe-b483-bc00fee8e4b9")
 	)
 	(label "UART0_TX"
 		(at 318.77 172.72 180)
@@ -17337,7 +18113,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "e8b063ba-2046-5145-9a76-2bbac442228d")
+		(uuid "61052a88-5288-57b6-8047-7be4b428ea56")
 	)
 	(wire
 		(pts
@@ -17348,7 +18124,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "1608f022-911d-5075-8a80-c666656af21c")
+		(uuid "c82b1e7d-2e03-5eee-9af9-3dde0c268d2f")
 	)
 	(label "PI_RXD"
 		(at 331.47 172.72 0)
@@ -17358,7 +18134,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "007a8dd7-7c01-5fb0-8d97-b8e7fdb37cf5")
+		(uuid "80f519a2-8cc6-575e-baac-83909da44d57")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -17422,10 +18198,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "e8588f07-4284-5688-87c1-d60d17de6af2")
+			(uuid "7dc0565a-6b93-5872-84c7-8a791486e6af")
 		)
 		(pin "2"
-			(uuid "c66dd4d0-0bd8-5e9c-98b5-75695ff6d3dd")
+			(uuid "55d09a2c-5b75-547d-be6f-59912ac499f3")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17445,7 +18221,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "ac1802ec-3849-5e77-ae1b-a47f21a9f602")
+		(uuid "591bdcde-7955-56e5-ae61-7b77c3d3fcdd")
 	)
 	(label "PI_EN"
 		(at 318.77 180.34 180)
@@ -17455,7 +18231,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "1840fe86-fe88-536c-a43d-72dc771f9346")
+		(uuid "381800d8-5031-52a9-88cd-2e1eb9d8477b")
 	)
 	(wire
 		(pts
@@ -17466,7 +18242,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "d27621e3-647d-55df-bc09-e58c5cb4e854")
+		(uuid "66a421eb-a4f5-58c8-bd7e-cbb531199181")
 	)
 	(label "ESP_EN"
 		(at 331.47 180.34 0)
@@ -17476,7 +18252,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "45fbdad8-2f12-5350-915b-99c3978da3fb")
+		(uuid "cbeb6ebc-7705-5a5b-904d-5653106eb8b5")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -17540,10 +18316,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "a2e67be3-e6b8-5875-8610-0b38e5795ca0")
+			(uuid "743cac40-ae41-56ca-b190-19b85d738679")
 		)
 		(pin "2"
-			(uuid "af387033-8c0a-5ade-b892-91a831f0ced1")
+			(uuid "37bd5360-3efe-5813-b81b-a9236f2c5849")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17563,7 +18339,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "3437ac26-d397-589e-8222-00b45261ab74")
+		(uuid "7caf6493-9ba3-5a89-92f3-838e6be6ce1d")
 	)
 	(label "PI_BOOT"
 		(at 318.77 187.96 180)
@@ -17573,7 +18349,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "c6dd5952-ff1e-5644-b885-6db2397311dd")
+		(uuid "80f53555-e3ac-549c-98d4-6466d9959c9d")
 	)
 	(wire
 		(pts
@@ -17584,7 +18360,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "0d9bd328-cad3-5a29-9136-d5b6a0f1456a")
+		(uuid "d4327c42-848e-5712-b21e-e889811095c0")
 	)
 	(label "BOOT"
 		(at 331.47 187.96 0)
@@ -17594,7 +18370,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "c9bfd987-ae54-59a2-b933-b69c030a57fe")
+		(uuid "1e8b50bc-f3a7-53aa-a785-7a4f5b61d656")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -17658,10 +18434,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "8a74b493-3eb9-5bc2-82db-6136342ae841")
+			(uuid "47f89e63-4a0b-5cf2-909d-f25aa56891fe")
 		)
 		(pin "2"
-			(uuid "b6d0a786-ffdb-5b05-bfbc-1ca232c1a68a")
+			(uuid "6bbfe9f6-0e7b-5e33-b970-e835a235f6bf")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17681,7 +18457,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "de9d3599-7b58-5a56-91bb-7f2ab40f1334")
+		(uuid "d44f20db-25d3-5d8a-ae13-e2eb275cb0e9")
 	)
 	(label "VBUS"
 		(at 358.14 165.1 180)
@@ -17691,7 +18467,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "3a815be1-b4cd-500d-9b00-0aafe218a357")
+		(uuid "1014b200-27b1-53ef-980e-8af0e35797e2")
 	)
 	(wire
 		(pts
@@ -17702,7 +18478,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "e2e84712-9d30-5ea6-80cd-a6c287cd5888")
+		(uuid "aa492d45-c210-5d4d-ae35-26db48922500")
 	)
 	(label "PI_5V"
 		(at 370.84 165.1 0)
@@ -17712,7 +18488,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "fa8f4f74-6f93-57f6-b111-431d734ddea7")
+		(uuid "922c3540-f2ab-506a-9f6d-edd895f6f904")
 	)
 	(symbol
 		(lib_id "Device:D_Schottky")
@@ -17776,10 +18552,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "83271cd8-6bf7-5660-af2c-c0f99dbf4d56")
+			(uuid "682615aa-3b36-5bc8-abcb-8316c014f17b")
 		)
 		(pin "2"
-			(uuid "868e3c7d-f9e2-5954-a587-9c2ad428fb5d")
+			(uuid "6af72e5a-9973-54cb-a43e-38bcf3e98ac1")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17799,7 +18575,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "c48d8fd6-e072-5eda-9d76-9bf8cc6c58e4")
+		(uuid "cf8bb7c2-e2be-5629-9e8c-5357f21cf160")
 	)
 	(label "PI_5V"
 		(at 358.14 175.26 180)
@@ -17809,7 +18585,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "d8bc9ad5-27f5-5752-a6ca-597598dd68bd")
+		(uuid "6e40fdb1-a32c-58a7-bcd8-58e0e6cd2619")
 	)
 	(wire
 		(pts
@@ -17820,7 +18596,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "62f8dcae-92fe-545e-9df7-109eefce7ced")
+		(uuid "2472e634-f6f6-5808-a855-0150bf46c45c")
 	)
 	(label "GND"
 		(at 370.84 175.26 0)
@@ -17830,7 +18606,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "26554974-d3de-5944-8419-1562d3a39d06")
+		(uuid "56c19853-dc8f-5b9f-99c7-3a71b98a4596")
 	)
 	(symbol
 		(lib_id "Device:R")
@@ -17894,10 +18670,10 @@
 			)
 		)
 		(pin "1"
-			(uuid "469049fd-ccc0-5ec8-a2d4-4c40c8cd1041")
+			(uuid "ef4695ed-e863-55df-b4fb-910facde07d1")
 		)
 		(pin "2"
-			(uuid "8d5289eb-aaf8-51d9-ac19-0c34cd3c1ff1")
+			(uuid "eb8f797d-0718-59e2-b7df-1adb878cc1dc")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -17917,7 +18693,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "f3d16d87-5012-5d21-b67a-837a23f5ce65")
+		(uuid "e30dd077-dd59-57f4-a6cc-e5015e3f3c76")
 	)
 	(label "PI_5V"
 		(at 382.27 171.45 180)
@@ -17927,7 +18703,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "b56623de-03f8-56c1-88aa-451880b3299a")
+		(uuid "ca5826af-5d84-5ecb-b6ae-a1b593784fb9")
 	)
 	(wire
 		(pts
@@ -17938,7 +18714,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "f9d963bc-112a-5099-b462-477a43b61aaa")
+		(uuid "343621c0-ab07-5fdb-a37d-f462c20b79af")
 	)
 	(label "VBUS"
 		(at 392.43 179.07 270)
@@ -17948,7 +18724,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "37e936e9-714d-5e2a-a432-d7f4e02b1f81")
+		(uuid "75c91986-63b2-5337-8809-53375a537404")
 	)
 	(wire
 		(pts
@@ -17959,7 +18735,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "87e82988-4c89-5647-82f7-b33a548b5ce6")
+		(uuid "d9938ecf-83b1-5c05-ac4d-d7031d3eb4f1")
 	)
 	(label "USB_VBUS"
 		(at 392.43 163.83 90)
@@ -17969,7 +18745,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "18fefd21-8f83-5220-8a77-4aa0b6176312")
+		(uuid "7edc3f49-879a-5f38-bd9c-aa0f2471d70f")
 	)
 	(symbol
 		(lib_id "Transistor_FET:AO3401A")
@@ -18035,13 +18811,13 @@
 			)
 		)
 		(pin "1"
-			(uuid "f6af56e9-3d40-52da-9a12-7b7ad87d2544")
+			(uuid "9b5f844c-3460-531f-aa68-1aa82c1a1b21")
 		)
 		(pin "2"
-			(uuid "0d285144-4a8d-578b-a901-16604ae79241")
+			(uuid "08cccde1-00dd-5d1f-9905-8ff8f2999201")
 		)
 		(pin "3"
-			(uuid "8b2168cb-3aab-50ba-91db-70d3e1e98642")
+			(uuid "a803c829-0a79-5cfc-b9d1-5cf469e5fc39")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -18061,7 +18837,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "43e2d72f-4706-57e7-b4ed-0fe1986fc992")
+		(uuid "7c046a4e-5b23-576b-8f75-da9f04736bc9")
 	)
 	(label "VBUS"
 		(at 398.78 187.96 270)
@@ -18071,7 +18847,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "98645914-b43f-5b25-9e56-d41159905d30")
+		(uuid "d53c996e-12c1-5ff2-bce4-7f6db91f88a8")
 	)
 	(symbol
 		(lib_id "power:PWR_FLAG")
@@ -18119,7 +18895,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "0e209c35-89e2-5bbe-b483-bc00fee8e4b9")
+			(uuid "31d44464-e8bd-5d83-a626-bec1b44e08f2")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -18139,7 +18915,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "61052a88-5288-57b6-8047-7be4b428ea56")
+		(uuid "f77689d4-aa1f-5493-9185-c4b4d2ee334d")
 	)
 	(label "PI_3V3"
 		(at 379.73 185.42 270)
@@ -18149,7 +18925,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "c82b1e7d-2e03-5eee-9af9-3dde0c268d2f")
+		(uuid "cb81f48e-2c68-5222-9535-1c4c8711c313")
 	)
 	(symbol
 		(lib_id "power:PWR_FLAG")
@@ -18197,7 +18973,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "80f519a2-8cc6-575e-baac-83909da44d57")
+			(uuid "af505bb0-032f-57a3-a18c-5766fed7f978")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -18217,7 +18993,7 @@
 			(width 0)
 			(type default)
 		)
-		(uuid "7dc0565a-6b93-5872-84c7-8a791486e6af")
+		(uuid "05564653-1d6a-5a0c-b8e0-b11ae2986901")
 	)
 	(label "ID_WP"
 		(at 344.17 185.42 270)
@@ -18227,7 +19003,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "55d09a2c-5b75-547d-be6f-59912ac499f3")
+		(uuid "3329910d-caf2-5908-a149-ec5ca9f404dc")
 	)
 	(symbol
 		(lib_id "Connector:TestPoint")
@@ -18275,7 +19051,7 @@
 			)
 		)
 		(pin "1"
-			(uuid "591bdcde-7955-56e5-ae61-7b77c3d3fcdd")
+			(uuid "bc3c52da-3482-51be-83b0-a70fea19c3db")
 		)
 		(instances
 			(project "openebus-adapter-plus-rpi0"
@@ -18511,7 +19287,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "381800d8-5031-52a9-88cd-2e1eb9d8477b")
+		(uuid "9e88d69e-f177-50fb-bb5a-7300dda464c2")
 	)
 	(sheet_instances
 		(path "/"

@@ -28,13 +28,23 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from jlcparts import PARTS_PLUS  # noqa: E402
-from schgen import C, DS, R, box, init, part, stack, text, write  # noqa: E402
+from schgen import C, DS, R, box, decouple, init, part, stack, text, write  # noqa: E402
 
 init("openebus-adapter-plus-rpi0", PARTS_PLUS, stable_ids=True)
 
 # plus's circuit, blocks A-H
 spec = importlib.util.spec_from_file_location("plus_circuit", HERE.parent / "plus" / "gen.py")
 spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+# --- in block G: SPI flash for data (definitions), not populated -----------------
+# 32 Mbit, standard SPI on IO0/IO1/IO4/IO5 (GP-SPI2 through the GPIO matrix, up
+# to about 40 MHz); WP and HOLD tied high; R57 keeps it deselected while IO1 floats.
+part("U11", "Memory_Flash:W25Q32JVSS", "P25D32SH", 75, 262, {
+    1: "FLASH_CS", 2: "FLASH_DO", 3: "+3V3", 4: "GND", 5: "FLASH_DI", 6: "FLASH_CLK", 7: "+3V3", 8: "+3V3",
+}, key="P25D32SH (DNP)")
+decouple("C28", "100n", "+3V3", "GND", 45, 256, ("U11", 8), key="100n (DNP 0402)")
+stack(25, 256, [("R57", R, "10k", "+3V3", "FLASH_CS", "10k (DNP 0402)")])
+text(18, 274, "U11: SPI flash for data, DNP\nIO1 CS, IO0 DO, IO5 CLK, IO4 DI")
 
 # --- K: Raspberry Pi header -----------------------------------------------------
 box(230, 200, 297, 285, "K  Raspberry Pi Zero header")

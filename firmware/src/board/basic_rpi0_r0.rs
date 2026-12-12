@@ -9,10 +9,11 @@
 //! |------|----------------------------------------------------------------|
 //! | 6    | eBUS RX (receive optocoupler; high = bus HIGH)                  |
 //! | 8    | eBUS TX (transmit optocoupler's LED from +3V3; low = bus LOW; strapping pin, pull-up R27 keeps the transmitter off) |
-//! | 3    | red LED, active high: errors                                    |
+//! | 10   | red LED, active high: errors                                    |
 //! | 9    | BOOT button (to ground, the chip's pull-up; strapping pin)      |
 //! | 18/19| USB (serial/JTAG: console and log)                              |
 //! | 20/21| UART0 to the Pi's GPIO14/15 (unused)                            |
+//! | 3/7/5/4 | SPI flash U11, not populated: CS, DO, CLK, DI (unused)       |
 //!
 //! The board has one LED only; it shows errors (blinking), so bus and
 //! network activity are not shown.
@@ -47,7 +48,7 @@ macro_rules! take_board {
             ebus_tx: $p.GPIO8.into(),
             led_bus: None,
             led_network: None,
-            led_error: Some($p.GPIO3.into()),
+            led_error: Some($p.GPIO10.into()),
             button: Some($p.GPIO9.into()),
         }
     };

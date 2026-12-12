@@ -1,6 +1,6 @@
 //! openebus plus as a Raspberry Pi Zero HAT (`hardware/plus-rpi0/`,
-//! ESP32-C6-MINI-1), board revision r0 (not released yet); the standalone
-//! `hardware/plus/` has the same pins.
+//! ESP32-C6-MINI-1), board revision r0 (not released yet). The standalone
+//! `hardware/plus/` differs: eBUS on GPIO4/GPIO5, LEDs on GPIO1/6/7.
 //! **UNTESTED**: written from the schematic, no board has been built yet.
 //! For use on USB; the Pi's UART connection (UART0) is not supported yet.
 //!
@@ -8,17 +8,18 @@
 //!
 //! | GPIO | Function                                                       |
 //! |------|----------------------------------------------------------------|
-//! | 4    | eBUS RX (isolator output; high = bus HIGH)                      |
-//! | 5    | eBUS TX (isolator input; high = bus LOW; R41 holds it low)      |
-//! | 1    | green LED, active high: bus activity                            |
-//! | 6    | yellow LED, active high: network activity                       |
-//! | 7    | red LED, active high: errors                                    |
+//! | 2    | eBUS RX (isolator output; high = bus HIGH)                      |
+//! | 3    | eBUS TX (isolator input; high = bus LOW; R41 holds it low)      |
+//! | 6    | green LED, active high: bus activity                            |
+//! | 7    | yellow LED, active high: network activity                       |
+//! | 14   | red LED, active high: errors                                    |
+//! | 0/1/4/5 | SPI flash U11, not populated: DO, CS, DI, CLK (unused)       |
 //! | 9    | BOOT button (to ground, the chip's pull-up; strapping pin)      |
 //! | 12/13| USB (serial/JTAG: console and log)                              |
 //! | 16/17| UART0 to the Pi's GPIO15/14 (unused)                            |
 //!
-//! GPIO4 and GPIO5 are strapping pins that only select the SDIO slave's
-//! clock edges, which are unused.
+//! GPIO2 and GPIO3 are no strapping pins; both float at reset (input, no
+//! pull), so R41 holds TX low until the firmware drives it.
 
 use esp_hal::gpio::Level;
 
@@ -47,11 +48,11 @@ macro_rules! take_board {
     ($p:ident) => {
         $crate::board::Board {
             ebus_uart: $p.UART1.into(),
-            ebus_rx: $p.GPIO4.into(),
-            ebus_tx: $p.GPIO5.into(),
-            led_bus: Some($p.GPIO1.into()),
-            led_network: Some($p.GPIO6.into()),
-            led_error: Some($p.GPIO7.into()),
+            ebus_rx: $p.GPIO2.into(),
+            ebus_tx: $p.GPIO3.into(),
+            led_bus: Some($p.GPIO6.into()),
+            led_network: Some($p.GPIO7.into()),
+            led_error: Some($p.GPIO14.into()),
             button: Some($p.GPIO9.into()),
         }
     };

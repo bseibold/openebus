@@ -113,6 +113,9 @@ PARTS = {
     "3k9 (DNP)": ("0603WAF3901T5E", "C23018", "dnp", "0603", R0603),
     "10k (DNP)": ("0603WAF1002T5E", "C25804", "dnp", "0603", R0603),
     "100n (DNP)": ("CC0603KRX7R9BB104", "C14663", "dnp", "0603 50V X7R", C0603),
+    # basic-rpi0, plus-rpi0: SPI flash for data (definitions), not populated; 32 Mbit
+    "P25D32SH (DNP)": ("P25D32SH-SSH-IT", "C50201867", "dnp", "SOP-8 150 mil",
+                       "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"),
     "0.47F 5.5V low-ESR": ("", "", "none", "radial", None),
 }
 

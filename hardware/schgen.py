@@ -314,15 +314,16 @@ DECOUPLING_NOTE = ("Decoupling capacitors (field Placement: 'at Ux pin n', also 
 decoupling = []  # (cap ref, supply net, ground net, [(part ref, pin), ...])
 
 
-def decouple(ref, value, pos, neg, x, y, *serves):
+def decouple(ref, value, pos, neg, x, y, *serves, key=None):
     """A decoupling capacitor drawn upright next to the part it serves; `serves`
-    are (ref, pin) pairs, noted on the sheet and written to <project>.decoupling.csv."""
+    are (ref, pin) pairs, noted on the sheet and written to <project>.decoupling.csv.
+    `key`: catalogue entry, as for part()."""
     by_ref = {}
     for r_, pin in serves:
         by_ref.setdefault(r_, []).append(str(pin))
     note = ", ".join(f"{r_} pin {'/'.join(pins)}" for r_, pins in by_ref.items())
     # one field for both: shown on the sheet, carried to the footprint in pcbnew
-    part(ref, C, value, x, y, {1: pos, 2: neg},
+    part(ref, C, value, x, y, {1: pos, 2: neg}, key=key,
          extra=[("Placement", f"at {note}", (r(x + 1.6), r(y + 6.2)))])
     decoupling.append((ref, pos, neg, [(r_, str(pin)) for r_, pin in serves]))
 D, DS, DZ, LED = "Device:D", "Device:D_Schottky", "Device:D_Zener", "Device:LED"

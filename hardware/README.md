@@ -176,11 +176,18 @@ basic with these differences:
   (pulled up by default) as well.
 - R29 470 kΩ and C13 100 nF on EN (basic: 10 kΩ, 1 µF), see above.
 - A RESET button SW1 on EN (TS-1088, the same part as BOOT), as plus has.
-- The red LED (D9) on IO3 (module pin 15), placed horizontally; IO4 is free
-  instead (on TP7), and IO0 takes IO3's place on TP9.
+- The red LED (D9) on IO10 (module pin 10), placed horizontally; IO3 and IO4
+  carry the SPI flash (below).
 - M2.5 screw holes (the Pi's).
 - USB's VBUS on its own net, `USB_VBUS` (J2, U9), behind Q6.
 - No ID EEPROM; the Pi's 3.3 V and ID_SD/ID_SC are left open.
+- An SPI flash U11 for data, not populated (DNP), as on plus-rpi0: P25D32SH-SSH-IT
+  (32 Mbit, SOP-8 150 mil, C50201867) on IO3 CS, IO7 DO, IO5 CLK, IO4 DI (module
+  pins 15, 6, 4, 3; plus-rpi0 uses other GPIOs); R57 (10 kΩ 0603, DNP) holds CS
+  high, C28 100 nF (DNP). The flash pins have no test pads; the spare IO0 and
+  IO1 have (TP7, TP8; no TP9–TP12).
+  KiCad's rule check warns twice about WP and HOLD on the regulator's output;
+  harmless.
 
 From the Pi, VBUS is about 4.65 V (5 V minus D10), above the AMS1117's
 roughly 4.4 V minimum.
@@ -189,13 +196,14 @@ roughly 4.4 V minimum.
 |---|---|
 | eBUS RX (high = bus HIGH) | 6 (module pin 5) |
 | eBUS TX (low = pull bus LOW, plain UART polarity; strapping pin, pulled up by R27) | 8 (module pin 7) |
-| LED red (active high) | 3 (module pin 15) |
+| LED red (active high) | 10 (module pin 10) |
 | tied to +3V3 (strapping) | 2 |
 | BOOT button SW2, Pi GPIO4 | 9 |
 | RESET button SW1, Pi GPIO17 | EN |
 | USB D−, D+ | 18, 19 |
 | UART0 RX, TX: Pi GPIO14 TXD, GPIO15 RXD (through R49/R50; test pads RX TP3, TX TP2 on the ESP32's side) | 20, 21 |
-| free, on test pads TP7–TP12 | 4, 1, 0, 5, 7, 10 |
+| SPI flash U11 (DNP): CS, DO, CLK, DI | 3, 7, 5, 4 (module pins 15, 6, 4, 3) |
+| free, on test pads TP7, TP8 | 0, 1 |
 
 Parts: 37 types, 59 parts; 29 basic, 4 preferred, 2 extended (module, USB-C
 socket), 2 through-hole (bus terminal, Pi socket).
@@ -204,6 +212,13 @@ socket), 2 through-hole (bus terminal, Pi socket).
 
 plus with these differences:
 
+- eBUS RX on IO2 (module pin 5), TX on IO3 (pin 6) instead of IO4/IO5: no
+  strapping pins. They float at reset as IO4/IO5 do; R41 still holds TX low.
+  The low-power UART (RX/TX fixed to IO4/IO5) is no longer usable for eBUS;
+  the firmware uses UART1 anyway.
+- LEDs on IO6 bus (pad 15), IO7 network (pad 16), IO14 error (pad 19), instead
+  of IO1/IO6/IO7. IO6 has its weak pull-up enabled after reset, so the green
+  LED may glow faintly until the firmware drives it.
 - IO8 (strapping pin, must be high for download boot) tied to +3V3 instead of
   the pull-up R27. KiCad's rule check reports one warning for it (the
   module's bidirectional pin on the regulator's output); it is harmless.
@@ -216,6 +231,14 @@ plus with these differences:
 - The Pi's HAT ID EEPROM U10 (24C32, from the Pi's 3.3 V), not populated
   (DNP), with pull-ups R54/R55 (4.7 kΩ 0402 instead of 3.9 kΩ), C27 and the
   write-protect pad TP6.
+- An SPI flash U11 for data, such as more device definitions than fit into
+  the firmware, not populated (DNP): P25D32SH-SSH-IT (32 Mbit, SOP-8 150 mil,
+  C50201867) on IO1 CS, IO0 DO, IO5 CLK, IO4 DI. Standard SPI on the
+  general-purpose controller through the GPIO matrix (up to about 40 MHz);
+  WP and HOLD tied to +3V3, R57 (10 kΩ, DNP) holds CS high, C28 100 nF (DNP).
+  The ESP32-C6 cannot run code from it; the firmware has no driver for it
+  yet. KiCad's rule check warns about WP and HOLD on the regulator's output,
+  as for IO8; harmless.
 
 Blocks K and L are basic-rpi0's, with other references where plus already
 uses them (D11 the Schottky diode). The pins are plus's (see
@@ -354,11 +377,11 @@ through-hole part (PS1).
 
 - **Through-hole parts** are stocked (as extended parts), but soldering them
   by hand avoids the fees.
-- **Test pads** TP1–TP12 (basic, basic-rpi0) are round 1.5 mm pads on the back (tier `pad` in
+- **Test pads** TP1–TP12 (basic; basic-rpi0 TP1–TP8) are round 1.5 mm pads on the back (tier `pad` in
   `jlcparts.py`: copper only, not in the BOM or position file); so are the
   screw holes H1–H4 (no copper). TP1–TP4: GND, TX, RX, 3V3 (UART0
   and supply for flashing); TP5, TP6: 5V_ISO, GND_ISO (bus side); TP7–TP12:
-  the spare IOs (basic: 0, 1, 3, 5, 7, 10; basic-rpi0: 4, 1, 0, 5, 7, 10). Their value is the label, shown on the
+  the spare IOs (basic: 0, 1, 3, 5, 7, 10; basic-rpi0 TP7, TP8: 0, 1). Their value is the label, shown on the
   back silkscreen in place of the designator (`key=` in `part()` names the
   catalogue entry).
 

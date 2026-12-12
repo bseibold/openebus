@@ -13,12 +13,12 @@ from schgen import (CMP, DECOUPLING_NOTE, DZ, LED, NFET, PNP, REF431, C, R,  # n
 # no variant dcdc (no room for PS1) and so no supply link (CS_IN is EBUS+), IO2
 # tied to +3V3 instead of the pull-up R26, no pull-up R28 on BOOT (IO9 has an
 # internal one, and the Pi's GPIO4 pulls up too), R29/C13 470k/100n on EN, a
-# RESET button SW1, the red LED on IO3 (IO4 is free instead), the Pi's M2.5
+# RESET button SW1, the red LED on IO10 (IO4 for the SPI flash), the Pi's M2.5
 # holes, and USB's VBUS on its own net (USB_VBUS) behind a P-FET (block L
 # there).
 HAT = __name__ != "__main__"
 CS_IN = "EBUS+" if HAT else "CS_IN"
-LED_IO = "IO3" if HAT else "IO4"
+LED_IO = "IO10" if HAT else "IO4"
 if not HAT:
     init("openebus-adapter-basic", PARTS, stable_ids=True)
 
@@ -187,18 +187,20 @@ decouple("C8", "22u", "+3V3", "GND", 214, 142, ("U3", 2))
 box(15, 200, 225 if HAT else 235, 285, "G  ESP32-C3-WROOM-02")  # HAT: block K is wider
 decouple("C14", "10u", "+3V3", "GND", 128, 222, ("U5", 1))
 decouple("C15", "100n", "+3V3", "GND", 140, 222, ("U5", 1))
-# (on TP7-TP12 in this order; HAT: IO0 takes the LED's IO3 place)
-SPARE_IO = ["IO4", "IO1", "IO0"] if HAT else ["IO0", "IO1", "IO3"]
-SPARE_IO += ["IO5", "IO7", "IO10"]
+# HAT: the SPI flash U11 (DNP) on module pins 15, 6, 4, 3 (GP-SPI2 through the
+# GPIO matrix), no test pads; the spare IOs are on TP7-TP12 (HAT: TP7, TP8)
+FLASH = {"IO3": "FLASH_CS", "IO7": "FLASH_DO", "IO5": "FLASH_CLK", "IO4": "FLASH_DI"} if HAT else {}
+SPARE_IO = ["IO0", "IO1"] if HAT else ["IO0", "IO1", "IO3", "IO5", "IO7", "IO10"]
 esp_wroom("U5", 160, 245, {
     "3V3": "+3V3", "EN": "ESP_EN",
     "IO2": "+3V3" if HAT else "IO2",  # strapping, must be high at reset: pull-up (HAT: tied to 3V3)
-    LED_IO: "LED_RED", "IO6": "EBUS_RX",  # basic: module pins 3, 5
+    LED_IO: "LED_RED", "IO6": "EBUS_RX",  # basic: module pins 3, 5 (HAT: LED on pin 10)
     "IO8": "EBUS_TX",       # module pin 7; strapping, pull-up R27 (high at reset)
     "IO9": "BOOT",          # button, strapping
     "IO18": "USB_DM", "IO19": "USB_DP",
     "RXD0": "UART0_RX", "TXD0": "UART0_TX",
-    **{io: io for io in SPARE_IO},  # free, brought out to test pads (block H)
+    **FLASH,
+    **{io: io for io in SPARE_IO},  # brought out to test pads (block H)
 })
 stack(60, 215, [
     # HAT: weak enough for the Pi's GPIO17 pull-down to hold EN low (ESP32 off
@@ -229,7 +231,9 @@ HOLE = "M2.5" if HAT else "M3"  # basic-rpi0: the Pi Zero's holes
 for i in range(4):  # screw holes, no copper (the corners are on both sides of the barrier)
     part(f"H{i + 1}", "Mechanical:MountingHole", HOLE, 250 + 14 * i, 172, {})
 text(242, 183, "IO6: eBUS RX, IO8: eBUS TX (UART polarity)\n"
-     f"{LED_IO}: red LED (active high)\n{', '.join(SPARE_IO)}: free, on TP7-TP12")
+     f"{LED_IO}: red LED (active high)\n"
+     + ("SPI flash (DNP): IO3 CS, IO7 DO, IO5 CLK,\nIO4 DI; IO0, IO1: free, on TP7, TP8" if HAT
+        else f"{', '.join(SPARE_IO)}: free, on TP7-TP12"))
 
 if not HAT:
     write(Path(__file__).parent, "openebus adapter, USB powered, isolated (sketch, untested)",
