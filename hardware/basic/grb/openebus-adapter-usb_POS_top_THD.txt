@@ -1,0 +1,9 @@
+### Module positions - created on 2026-11-22 17:42
+### Printed by pcb_positions plugin
+## Unit = mm, Angle = deg.
+## Pcb Height 33.958mm, Pcb Width 64.100mm [based on Edge bounding box]
+## Side : top
+## Board Aux Origin: 0.000mm ,0.000mm
+# Ref         Val                 Package                       PosX       PosY       Pin1_PosX  Pin1_PosY    Rot     Side      Type
+J1            eBUS                CONN-TH_2P-P5.00_WJ500V-5.0.. 158.4960   -128.2700  161.0360   -128.2700    18.0    top       THD
+## End

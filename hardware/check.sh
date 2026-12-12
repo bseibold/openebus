@@ -1,6 +1,6 @@
 #!/bin/sh
 # Regenerates a variant, runs KiCad's rule check, compares the exported netlist
-# with the intended one and exports a PDF. Usage: ./check.sh bus-powered
+# with the intended one and exports a PDF. Usage: ./check.sh basic
 set -e
 cd "$(dirname "$0")/$1"
 python3 gen.py

@@ -1,52 +1,174 @@
-# openebus adapter hardware (schematic sketches)
+# openebus adapter hardware
 
-Two variants of an eBUS adapter around an ESP32-C3-MINI-1:
+Variants of an eBUS adapter, all powered from USB with the bus side
+galvanically isolated:
 
-| Directory | Power | Isolation |
-|---|---|---|
-| `bus-powered/` | USB, or the eBUS when USB is not connected | none: board ground = bus rectifier minus = USB ground |
-| `usb-isolated/` | USB; the bus-side circuit takes a constant 9 mA from the bus | bus side isolated by optocouplers |
+| Directory | Module | Bus-side supply | Isolation | State |
+|---|---|---|---|---|
+| `basic/` | ESP32-C3-WROOM-02 (Economic PCBA) | from the bus: constant 9 mA; variant `dcdc`: from USB (isolated DC/DC converter) | LTV-217 optocouplers | schematic and routed board (board not yet updated to the LTV-217, the `dcdc` option and the screw holes) |
+| `plus/` | ESP32-C6-MINI-1 | from USB: the isolator's integrated isolated DC/DC converter; no supply current from the bus | CA-IS2631HA digital isolator with isolated power | schematic; board placed (not routed) for the previous isolation (CA-IS3721CLS + B0505S), not yet updated |
+| `basic-rpi0/`, `plus-rpi0/` | as basic, plus | as basic, plus | as basic, plus | Raspberry Pi Zero HATs (65 × 30 mm); basic-rpi0: placed by hand, partly routed; plus-rpi0: schematic, outline, connectors and module placed |
 
-**Status: sketches. Nothing here has been built or simulated.** Part values are
+Most of this file describes `basic/`; [`plus/`](#plus) has its own section.
+
+**Design goals.**
+
+- **`basic/`** is meant to be cheap to order from JLCPCB *and* easy to
+  solder by hand. Every part is a JLCPCB basic or preferred part except
+  where nothing fee-free exists (module, USB-C socket; the bus terminal is
+  through-hole and can be hand-soldered to avoid its fee), and every
+  package can be hand-soldered: 0603 passives, SOT-23, SOD-123/323, SOIC/SOP,
+  the WROOM-02 module (castellated edge, exposed pad reachable through
+  thermal vias). Keep it that way when changing it.
+- **Other variants** (`plus/`, later ones) prefer fee-free parts too, but
+  not at any cost: an extended part is fine where it buys something
+  (size, function, lower bus current). They use 0402 passives, an
+  LGA/bottom-pad module and similar, so they are meant for machine assembly,
+  not hand soldering.
+
+The parts that cost a fee are listed in
+[Parts that cost a fee](#parts-that-cost-a-fee).
+
+**Status: nothing here has been built.** Only the transmitter stage has been
+simulated (see `sim/txsim.py`). Part values are
 calculated from datasheet figures quoted from memory; check every part against
 its datasheet before ordering.
 
 ## Files
 
-Each directory holds a KiCad 9 project (`*.kicad_sch`, `*.kicad_pro`), the
-schematic as PDF, the netlist as text (`*.nets.txt`), the bill of materials
-(`*.bom.csv`) and `gen.py`, which defines the circuit and generates the rest.
+Each directory holds a KiCad 10 project (`*.kicad_sch`, `*.kicad_pro`;
+`basic/` also `*.kicad_pcb`), the schematic as PDF, the netlist as text (`*.nets.txt`), the
+bill of materials (`*.bom.csv`, and `*.<variant>.bom.csv` per assembly variant), `gen.py`, which defines the circuit and
+generates the schematic, netlist and BOM. Board files (`*.kicad_pcb`) are
+edited in KiCad only (see [Board](#board-basic)).
 
 - `jlcparts.py` – the parts catalogue: which JLCPCB part each value stands for,
-  and its footprint.
+  and its footprint (`PARTS` for `basic/`; `PARTS_PLUS` for `plus/`, which
+  overrides the resistors and small capacitors with 0402 parts).
 - `lib/` – footprints and 3D models from JLCPCB for the parts KiCad lacks.
 - `schgen.py`, `sexpr.py` – the generator library.
-- `check.sh <directory>` – regenerates a variant, runs KiCad's rule check,
+- `check.sh basic`, `check.sh plus` – regenerates the schematic, runs KiCad's rule check,
   compares KiCad's netlist with the intended one and exports the PDF.
+- `check_decoupling.py basic`, `check_decoupling.py plus` – measures the
+  decoupling capacitors in the saved board (see [Decoupling](#decoupling)).
+- `sim/txsim.py` – ngspice simulation of the transmitter and its time limit.
+- `basic-rpi0/gen.py` – basic as a Raspberry Pi Zero HAT (imports `basic/gen.py`).
+- `plus-rpi0/gen.py` – plus as a Raspberry Pi Zero HAT (imports `plus/gen.py`).
+- `basic/enclosure/`, `plus/enclosure/`, `rpi0-enclosure/` (both Pi Zero
+  boards) – 3D-printable cases (`enclosure.py` generates STEP and STL files
+  from the board files).
 
 Every pin has a short stub with a net label instead of drawn wires; parts are
-grouped in lettered blocks. Edits made in KiCad are lost when `gen.py` runs
-again.
+grouped in lettered blocks. Schematic edits made in KiCad are lost when
+`gen.py` runs again.
 
-## Common to both
+## Circuit (`basic/`)
 
-- **Bus input:** terminals, TVS, silicon bridge rectifier (polarity
-  independent). The rectified bus `EBUS+` is 1 to 1.5 V below the terminals.
-- **Receiver:** comparator (LM393) with hysteresis, thresholds about
-  11.3 / 12.3 V at `EBUS+`, 12.3 / 13.3 V at the terminals.
-- **Transmitter:** N-MOSFET with a 7.5 V Zener pulls the bus to about 9.5 V at
-  the terminals. A pull-down keeps it off during reset.
-
-| GPIO | Use |
+| Block | Function |
 |---|---|
-| 7 | eBUS RX (high = bus HIGH) |
-| 10 | eBUS TX (high = pull bus LOW, so the UART TX must be inverted) |
-| 4, 5 | LEDs green, red (active high) |
-| 8 | LED yellow (active low), strapping pull-up |
-| 9 | BOOT button |
-| 18, 19 | USB D−, D+ |
-| 20, 21 | UART0 RX, TX (debug header) |
-| 2 | strapping pull-up |
+| A–C | Bus input, receiver, transmitter (bus side) |
+| D | Isolation: two LTV-217 phototransistor optocouplers |
+| E | USB-C with ESD protection |
+| F | 3.3 V regulator for the ESP (AMS1117) |
+| G | ESP32-C3 module |
+| H | Test pads (UART0, supplies of both sides, spare IOs), four M3 screw holes (no copper) |
+| I | Variant `dcdc` only: isolated 5 V → 12 V converter feeding the current source |
+| J | Bus-side 5 V supply: constant-current source (Q1, Q2, 9 mA from `CS_IN`) and shunt regulator (CJ431) |
+
+- **Bus input:** terminals, TVS (SMF24CA), bridge rectifier of two BAV99
+  (polarity independent, as in `plus/`). The rectified bus `EBUS+` is one
+  diode drop (0.7 to 0.9 V) below the terminals. While the transmitter pulls
+  the bus LOW, one diode of each BAV99 carries the bus current plus the 9 mA
+  supply: up to about 110 mA, 100 mW per package (rated 215 mA, 250 mW).
+- **Receiver:** comparator (LM393) with hysteresis, thresholds about
+  11.8 / 12.8 V at `EBUS+`, about 12.6 / 13.6 V at the terminals (divider
+  of basic parts 200k / 51k / 1M, as in `plus/`; the comparator output pulls
+  up to 5 V here, hence the lower falling threshold). The
+  comparator's reference is the 2.5 V of the CJ431. The second half of the
+  LM393 lights the receive optocoupler while the bus is LOW; its
+  phototransistor then pulls `EBUS_RX` low against 2k2, so `EBUS_RX` is high
+  for bus HIGH.
+- **Transmitter:** N-MOSFET with a 7.5 V Zener (MM1W7V5, SOD-123) pulls the
+  bus to about 9.5 V at the terminals. A pull-down keeps it off during reset.
+- **Transmit time limit (C25, D4):** the gate drive is coupled through
+  47 nF (time constant 47 ms with R24 + R25 = 1 MΩ); D4 resets the
+  capacitor whenever the drive is low, through R43 within 0.1 ms, well
+  inside one stop bit. Without it, a stuck transmitter (firmware fault)
+  would leave D7 dissipating up to 0.75 W (100 mA bus current), which a
+  SOD-123 only survives with about 3 cm² of copper. Same circuit in
+  `plus/`.
+- **Q5 is a BSS138**, and the circuit is sized for the spread between its
+  many makers (threshold 0.5–2.0 V, on-resistance at 4.5 V 1.2–6 Ω), not
+  for one datasheet. The BOM orders C7420339 (hongjiacheng: 0.8–1.6 V,
+  3 Ω max).
+
+**Transmitter simulation** (`sim/txsim.py`, ngspice; bus supply 100 mA
+current-limited, 24 V; Q5 swept over the BSS138 spread):
+
+| Case | Result |
+|---|---|
+| 40 back-to-back 0x00 bytes (the protocol needs at most 17: 16 data bytes + CRC; each holds the bus LOW for 9 of 10 bits) | bus stays below 10.8 V in every LOW bit, for every make |
+| Drive stuck high | bus released (above 15 V) after 10–70 ms; Q5 fully off after 35–110 ms |
+| On the way off | Q5 passes the linear region: up to 1.4 W for 20–30 ms, 12–19 mJ, once per fault |
+
+The first version (470 nF / 100 kΩ, 2N7002) failed this: with a 2.5 V
+threshold the stop bits did not reset C25 fully and the transmitter stopped
+pulling the bus LOW from the 4th 0x00 byte on. The linear-region pulse is
+within what a SOT-23 MOSFET tolerates once by estimate (no maker gives
+single-pulse data for 20–30 ms at 14 V for every BSS138); check it on the
+bench with a stuck transmitter.
+
+Nothing crosses the barrier except light. Both optocoupler LEDs are dark while
+the bus is idle (HIGH) and light only for LOW bits (about 5 % of the time on an
+idle bus, about 15 % with heavy traffic). The edges that arbitration is timed
+by (start bits, falling) are the phototransistors' turn-on edges, a few µs;
+the slower turn-off (estimated 10–20 µs) only lengthens LOW bits. The
+transmit phototransistor is an emitter follower from `+5V_ISO` into 2k2 that
+drives the transmitter's gate. Its LED hangs from `+3V3` (560R) into
+`EBUS_TX` (IO8), so a low pin lights it: the UART runs in its normal
+polarity, idle high keeps the LED dark. IO8 is a strapping pin with a 10k
+pull-up (R27), so the transmitter also stays off through reset, boot and
+flashing; without power on the ESP side the LED is dark as well. The bus side lives from the bus: it draws about 9 mA (0.6 V / (R1 +
+R48), two basic 33R in series), the same at HIGH and LOW and also while USB is
+unplugged; the shunt regulator burns what the comparator and optocouplers do
+not use (they need up to about 7.6 mA at bus LOW while transmitting, U8's
+1 mA minimum included). R2 (22k) carries Q2's base current; simulated
+(`sim/supplysim.py`) over the MMBT5401's hFE spread (60–240), the source
+delivers 8.8–9.6 mA into `+5V_ISO` from 8 to 23 V at `EBUS+`, and the bus
+current stays between 9.1 and 10.6 mA. The first value, 100k, starved Q2's
+base at bus LOW: 4–7 mA with a low-gain part.
+
+### Variant `dcdc`
+
+KiCad 10 design variant on the same board. The current source is fed from
+`CS_IN`, which one of two 0 Ω links connects: R3 to `EBUS+` (default) or R4
+to PS1 (B0512S-1WR3, 5 V → 12 V, isolated, through-hole, with C20/C22). Q1's
+emitter is on `CS_IN` too: left on `EBUS+`, it would conduct from the bus
+into the current source. In `dcdc` the current source draws its 9 mA from
+PS1 instead of the bus (also the
+converter's minimum load: 108 mW of 1 W), and the bus only feeds the divider
+R19/R20 (at most 0.1 mA). Without USB the bus side is off. 12 V leaves the
+current source headroom above the 5 V shunt regulator, so the receiver and
+its reference stay unchanged. Cost: one through-hole part (or its fee) and
+about 1.1 USD.
+
+In the schematic, PS1, C20, C22 and R4 are DNP in the default build; the
+variant entries switch them (and R3) over. Select the variant in KiCad's
+toolbar, or pass `--variant dcdc` to `kicad-cli` (BOM, netlist, position
+file). `gen.py` writes `openebus-adapter-basic.dcdc.bom.csv` for it. Only
+the DNP flag changes per variant; the parts stay in the default BOM's
+schematic fields but not in `openebus-adapter-basic.bom.csv`.
+
+| Use | GPIO |
+|---|---|
+| eBUS RX (high = bus HIGH) | 6 (module pin 5) |
+| eBUS TX (low = pull bus LOW: plain UART polarity, no inversion; strapping pin, pulled up by R27, so the transmitter is off through reset and flashing) | 8 (module pin 7) |
+| LED red (active high) | 4 (module pin 3) |
+| strapping pull-up | 2, 8 |
+| BOOT button | 9 |
+| USB D−, D+ | 18, 19 |
+| UART0 RX, TX | 20, 21 (test pads) |
+| free, on test pads TP7–TP12 | 0, 1, 3, 5, 7, 10 |
 
 ## Parts from JLCPCB
 
@@ -55,44 +177,57 @@ them in the column layout JLCPCB's assembly order accepts. The parts were in
 stock on 2026-11-15.
 
 JLCPCB charges a one-off fee per order for every *extended* part type; *basic*
-and *preferred* parts carry no fee. The designs use basic or preferred parts
-wherever one fits:
-
-| Variant | Part types | Extended | Through-hole | Not at JLCPCB |
-|---|---|---|---|---|
-| `bus-powered/` | 51 | 5: module, USB-C socket, buck converter, inductor, P-MOSFET | 1: bus terminal | supercap |
-| `usb-isolated/` | 33 | 3: module, USB-C socket, optocoupler | 1: bus terminal | – |
+and *preferred* parts carry no fee. The design uses basic or preferred parts
+wherever one fits: 35 part types, 2 extended (module, USB-C socket),
+1 through-hole (bus terminal); the `dcdc` variant adds a second through-hole
+part (PS1).
 
 - **Through-hole parts** are stocked (as extended parts), but soldering them
   by hand avoids the fees.
-- **Debug header J3** is marked DNP and not in the BOM (tier `dnp` in
-  `jlcparts.py`); solder a 1x4 pin header by hand if needed.
-- **Supercap:** JLCPCB only stocks a 1 F coin type (CE5R5105, e.g. C34235623)
-  without a stated internal resistance. Coin types usually have tens of ohms,
-  too much for the ESP's current peaks. Buy a low-resistance radial type
-  (below 1 Ω) elsewhere and solder it by hand.
-- **Low stock:** the module (324).
-- **Footprints:** see below.
+- **Test pads** TP1–TP12 are round 1.5 mm pads on the back (tier `pad` in
+  `jlcparts.py`: copper only, not in the BOM or position file); so are the
+  screw holes H1–H4 (3.2 mm, no copper). TP1–TP4: GND, TX, RX, 3V3 (UART0
+  and supply for flashing); TP5, TP6: 5V_ISO, GND_ISO (bus side); TP7–TP12:
+  the spare IOs 0, 1, 3, 5, 7, 10. Their value is the label, shown on the
+  back silkscreen in place of the designator (`key=` in `part()` names the
+  catalogue entry).
+
+### Parts that cost a fee
+
+JLCPCB charges a one-off fee per order for each *extended* part type and
+assembles through-hole parts at extra cost (or solder them yourself). From
+the generated BOMs:
+
+| Variant | Part | Ref | LCSC | Tier | Why no fee-free part |
+|---|---|---|---|---|---|
+| `basic/` | ESP32-C3-WROOM-02-N4 | U5 | C2934560 | extended | no module is basic/preferred |
+| `basic/` | USB-C socket TYPE-C-31-M-12 | J2 | C165948 | extended | no fee-free USB-C socket |
+| `basic/` | bus terminal WJ500V-5.08-2P | J1 | C8465 | through-hole | hand-solder it |
+| `basic/` `dcdc` | + isolated converter B0512S-1WR3 | PS1 | C7465188 | through-hole | no fee-free isolated converter exists |
+| `plus/` | ESP32-C6-MINI-1-H4 | U5 | C6553337 | extended | module |
+| `plus/` | USB-C socket TYPE-C-31-M-12 | J2 | C165948 | extended | as `basic/` |
+| `plus/` | CA-IS2631HA digital isolator with isolated 5 V supply | U6 | C18186271 | extended | no fee-free isolated converter exists; replaces an isolator, a converter and a regulator |
+| `plus/` | TLV75533PDBVR regulator | U3 | C404027 | extended | low dropout from USB |
+| `plus/` | 0402 LEDs green, red, yellow | D8–D10 | C965793, C25503345, C25503856 | extended | no 0402 LED is basic |
+| `plus/` | bus terminal WJ500V-5.08-2P | J1 | C8465 | through-hole | |
+
+`check.sh` prints the tier count per BOM; update this table when it changes.
 
 ### Footprints
 
-Every part has a footprint except the supercap C2 (depends on the part
-bought). Most come from KiCad's libraries; three come from JLCPCB's own data,
-fetched with easyeda2kicad and stored in `lib/openebus_jlc.pretty` (with 3D
-models in `lib/openebus_jlc.3dshapes`; each project's `fp-lib-table` points
+Most footprints come from KiCad's libraries; some come from JLCPCB's own
+data, fetched with easyeda2kicad and stored in `lib/openebus_jlc.pretty` (with
+3D models in `lib/openebus_jlc.3dshapes`; the project's `fp-lib-table` points
 there):
 
 | Part | Footprint |
 |---|---|
-| U5 ESP32-C3-MINI-1 | `openebus_jlc:WIFIM-SMD_ESP32-C3-MINI-1` |
+| U5 ESP32-C3-WROOM-02 | `openebus_jlc:ESP32-C3-WROOM-02` (KiCad's footprint, thermal vias 0.7/0.3 mm instead of 0.6/0.2 mm) |
 | J1 bus terminal WJ500V-5.08-2P | `openebus_jlc:CONN-TH_2P-P5.00_WJ500V-5.08-2P` |
-| L1 NR4020S2R2MT | `openebus_jlc:IND-SMD_L4.0-W4.0` |
 | J2 USB-C TYPE-C-31-M-12 | `Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12` |
-| SW1, SW2 TS-1088-AR02016 | `Button_Switch_SMD:SW_SPST_TS-1088-xR020` |
-| D2 MB10S | `Package_TO_SOT_SMD:TO-269AA` |
+| SW2 TS-1088-AR02016 | `Button_Switch_SMD:SW_SPST_TS-1088-xR020` |
 | U4 LM393 | `Package_SO:SOIC-8_3.9x4.9mm_P1.27mm` |
-| Q1 DMP6185SE | `Package_TO_SOT_SMD:SOT-223-3_TabPin2` |
-| J3 debug header (DNP) | `Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical` |
+| TP1–TP12 test pads | `TestPoint:TestPoint_Pad_D1.5mm` |
 
 Pin numbering, checked against JLCPCB's symbols for the same LCSC numbers:
 
@@ -100,14 +235,15 @@ Pin numbering, checked against JLCPCB's symbols for the same LCSC numbers:
   SOT-23). This is *not* TI's TL431DBZ order; the symbol used is KiCad's
   TL432DBZ, which has the CJ431 order. The similar CD431 from the same maker
   has yet another order, so don't substitute it.
-- **MB10S:** 1 +, 2 −, 3/4 AC; same pad order in KiCad's TO-269AA footprint.
-- **DMP6185SE:** 1 G, 2 D, 3 S, tab D; drawn with KiCad's ZXMP4A16G symbol,
-  which has the same order.
-- **ESP32-C3-MINI-1:** JLCPCB's pin names agree with the module datasheet
-  numbering used in the schematic; the 14 unconnected pads are the NC pads.
-- **TLP2355:** KiCad's TLP2310 symbol and footprint; same pin assignment
-  (Toshiba datasheet rev. 10.0.A) and the same pad arrangement as JLCPCB's
-  footprint (pad rows 6.3 mm apart instead of 6.5 mm).
+- **BAV99:** 1 anode, 2 cathode, 3 middle (SOT-23); KiCad's `Diode:BAV99`.
+- **ESP32-C3-WROOM-02:** numbered per the module datasheet: 1 3V3, 2 EN,
+  3–8 IO4–IO9, 9 GND, 10 IO10, 11 RXD0, 12 TXD0, 13 IO18, 14 IO19, 15 IO3,
+  16 IO2, 17 IO1, 18 IO0, 19 exposed pad (GND); same numbers as KiCad's
+  `RF_Module:ESP32-C3-WROOM-02` footprint.
+- **LTV-217:** KiCad's FODM217A symbol (1 anode, 2 cathode, 3 emitter,
+  4 collector) and `Package_SO:SOP-4_4.4x2.6mm_P1.27mm`. JLCPCB's footprint
+  has pin 1 diagonally opposite, hence a 180° rotation offset for the
+  position file. CTR rank B: 130–260 % at 5 mA.
 
 Every connected symbol pin has a pad of the same number in its footprint
 (checked by script on KiCad's netlist).
@@ -121,17 +257,9 @@ example from parts on hand); the BOM keeps the JLCPCB part:
 |---|---|---|
 | J2 USB-C | TYPE-C-31-M-12 | HC-TYPE-C-16P-01A (same pads; shell slots and pegs within 0.05 mm) |
 | U9 USB ESD | SRV05-4 | USBLC6-2SC6 (its pins 4/6 are tied to 3/1 inside; unconnected here) |
-| D4 (bus-powered) | 1N5819WS | CUS10S30 (SOD-323, 30 V) |
-| Q3–Q5 | BSS138 | BSS138LT1G, BSS138BK |
-| L1 (bus-powered) | NR4020S2R2MT | FNR4030S2R2MT (pads 0.2 mm wider apart) |
-| D9 red, D10 yellow | KT-0603R, NCD0603Y2 | any 0603 LED, e.g. CT-1608URC-P4, GL0603UY01 |
-| D8 green | KT-0805G (0805) | an 0603 LED hand-soldered onto the 0805 pads |
+| Q5 | BSS138 (C7420339) | any BSS138 make (the circuit tolerates thresholds up to 2.0 V and 6 Ω at 4.5 V); not the 2N7002 or 2N7002K, whose threshold may reach 2.5 V |
 
 Resistors and capacitors: any part of the same size, value and voltage.
-
-The buck converter SY8089AAAC has the pinout and 0.6 V reference of the
-TLV62568DBV, so either fits; the SY8089**A** restarts after a short circuit
-(hiccup) instead of latching off.
 
 ### KiCad plugins
 
@@ -147,125 +275,447 @@ TLV62568DBV, so either fits; the SY8089**A** restarts after a short circuit
 The parts here were selected from the same data: the in-stock extract at
 <https://cdfer.github.io/jlcpcb-parts-database/jlcpcb-components.sqlite3>.
 
-## `bus-powered/`
+## Decoupling
 
-Use a floating (two-prong) USB power supply while the bus is connected. A
-grounded PC would tie the bus to earth.
+Each decoupling capacitor is drawn next to the part it serves and carries a
+field `Placement` ("at U*x* pin *n*"); the sheets carry the placement rule:
+within 2 mm of that pin, the ground side straight to the ground plane with a
+via next to the pad, the smallest value closest to the pin. `gen.py` writes
+the list as `<project>.decoupling.csv` (cap, supply net, ground net, pins
+served).
 
-| Block | Function |
+KiCad has no placement-constraint feature for this (its DRC cannot check a
+distance between two parts), so the hint is a plain symbol field: "Update PCB
+from Schematic" copies it to the footprint, where it shows in the Properties
+panel when the capacitor is selected. To see a hint on the board itself, tick
+the field's "Show" box in the footprint properties and put it on a layer such
+as `F.Fab` (not the silkscreen).
+
+`python3 check_decoupling.py plus` reads that list and the saved board (save
+in KiCad first; the board is only read) and prints, per capacitor and pin:
+
+| Column | Meaning |
 |---|---|
-| A | Bus input; divider for measuring the rectified bus voltage (GPIO0) |
-| B | Constant-current supply from the bus: about 16 mA after reset, raised up to about 47 mA by PWM on GPIO6; off while USB power is present |
-| C | 0.47 F supercap as energy store, 5.0 V shunt clamp (CJ431), diode power path to `VIN` from the store or USB |
-| D | Start/stop switch (CJ431 and a PNP; on at about 4.4 V, off at about 3.5 V) and 3.3 V buck; USB power enables the buck directly |
-| E, F | Receiver, transmitter |
-| G–I | USB-C with ESD protection, ESP32-C3 module, UART0 header |
+| gap | pad edge to pad edge, capacitor supply pad to the pin (mm) |
+| track | shortest copper path along tracks and vias between the two pads; `zone` if they only meet through a fill, `-` if not connected |
+| ground | path from the ground pad to the nearest ground via; `zone d` if a ground fill joins the pad, `d` being the distance to the nearest ground via |
 
-Additional pins: GPIO0 bus voltage / 11 (ADC), GPIO1 high while USB power is
-present, GPIO3 `VSTORE` / 2 (ADC), GPIO6 current setpoint (PWM).
+It marks a line `CHECK` when the gap exceeds 2 mm, the track 5 mm or the
+ground via 1.5 mm (change with `--max-gap`, `--max-track`, `--max-via`), when
+the capacitor sits on the other side of the board, or when a larger capacitor
+is closer to a pin than a smaller one. The exit status is 1 if any line is
+marked. Bulk capacitors at the through-hole converter of `basic/`'s `dcdc`
+variant (C20, C22 at PS1) are measured too; a few millimetres more are
+acceptable there.
 
-### Bus current
+## Board (`basic/`)
 
-The bus supply is a current source of 50–100 mA for all devices, and a device
-should draw the same current at HIGH (15–24 V) and LOW (9–12 V). Block B draws
-a fixed current into a rail below the LOW level; the clamp burns what the ESP
-does not use.
+`openebus-adapter-basic.kicad_pcb`: 2 layers, 45 x 45 mm with 2 mm corner
+radii, four M3 holes and a 6 x 29 mm notch (1 mm corner radii) under the
+module's antenna and its keep-out zone, being
+placed by hand in KiCad (not routed). Fills on both layers: `GND` on the
+logic side (left, and the top middle around the regulator), `GND_ISO` on the
+bus side, 1 mm apart, and none between the pad rows of U6/U7. The
+previous 64 x 42 mm board lies to the right of the outline on the same sheet,
+for reference.
 
-The current is `(0.6 V + I_ctl × R2) / 37.5 Ω` (R1 parallel to R46), where Q6 sinks
-`I_ctl = (V_ctl − 0.65 V) / R35` and `V_ctl` is the filtered PWM. Intended use
-by the firmware:
-
-1. Start at the base current (PWM 0 %).
-2. While the bus is idle, raise the current in steps and watch the HIGH level
-   on GPIO0. Stop at the first small drop, well above 15 V.
-3. Run about 30 mA below that point: the supply needs that surplus for the
-   rising edges. Hold the value constant; re-check now and then.
-
-At 16 mA and 5 V the ESP gets about 65 mW after the buck, less than a
-WiFi-connected ESP32-C3 needs on average (about 75 mW in modem sleep), and far
-less than while connecting (about 300 mW) or in transmit bursts (over 1 W).
-The supercap covers the peaks (about 1.7 J usable between the comparator
-thresholds); it takes about two and a half minutes to charge before the ESP
-starts.
-
-What the cheaper parts cost in power: the LM393 draws 0.4 to 1 mA and the
-start/stop switch about 0.25 mA, together 2 to 4 mW of that budget. A
-low-power comparator (extended part) would get most of it back.
-
-### Open questions
-
-- How much current the bus supply of the heating system can spare.
-- Firmware: current calibration, WiFi power save, reduced transmit power,
-  pausing work when `VSTORE` gets low. The provisioning access point and
-  firmware updates need about 300 mW, so on a weak bus they only work on USB.
-- Behaviour of the current source on bus edges (check with an oscilloscope),
-  and its dissipation: up to 0.8 W in Q1 at 24 V and 47 mA.
-- The start/stop switch uses the CJ431 as a comparator at a low current;
-  check its thresholds on the bench.
-- No backup if the 5.0 V clamp fails (supercap and buck are rated 5.5 V / 6 V).
-- No fuse at the bus terminals.
-
-## `usb-isolated/`
-
-| Block | Function |
-|---|---|
-| A–C | Bus input, receiver, transmitter (bus side) |
-| D | Isolation: two TLP2355 optocouplers (delay at most 250 ns); bus-side 5 V supply: constant-current source from the bus and shunt regulator (CJ431) |
-| E | USB-C with ESD protection |
-| F | 3.3 V regulator for the ESP (AMS1117) |
-| G, H | ESP32-C3 module, UART0 header |
-
-Nothing crosses the barrier except light. Without power on the ESP side the
-LED of the transmit optocoupler is dark, its output is low and the transmitter
-is off. The bus side lives from the bus: it draws about 9 mA (0.6 V / R1), the
-same at HIGH and LOW and also while USB is unplugged; the shunt regulator burns
-what the comparator and optocouplers do not use (they need up to 7 mA).
-
-The second half of the LM393 lights the receive optocoupler while the bus is
-HIGH, so `EBUS_RX` is high for bus HIGH, as in the other variant. The
-comparator's reference is the 2.5 V of the CJ431.
-
-### Board
-
-`pcb.py` generates `openebus-adapter-usb.kicad_pcb` (run it after `gen.py`):
-2 layers, 64 x 42 mm, **placed but not routed**.
-
-- Left: USB-C on the bottom edge, ESP32-C3 module with its antenna on the
-  top edge (no copper on any layer under and beside the antenna), buttons on
-  the left edge, LEDs, regulator, debug header (DNP).
-- Middle: a 5 mm strip without copper; U6/U7 straddle it (5.1 mm between
-  their pads).
-- Right: bus terminal on the right edge (wire entry outwards), receiver at
-  the top next to U7, transmitter next to U6, current source below.
-- Zones on both layers: `GND` left, `GND_ISO` right (no vias yet; add
-  stitching vias when routing).
-- Rules (project file and `openebus-adapter-usb.kicad_dru`): JLCPCB
-  2-layer limits with margin; net classes `Power`, `Bus`, `BusPower`
-  (0.5 mm tracks for power); **5 mm clearance between any bus-side and
-  logic-side copper** (rule `isolation`, checked by DRC).
-- Small resistors, capacitors and LEDs show their designator on the
-  fabrication layer only, to keep the silkscreen readable.
-
-Running `pcb.py` again overwrites the board, routing included. After
-routing, carry schematic changes over with KiCad's "Update PCB from
-Schematic"; the footprints are linked to the schematic symbols by UUID, which
+**The board file is edited in KiCad and is the source of truth.** Carry
+schematic changes over with KiCad's "Update PCB from Schematic"; the
+footprints are linked to the schematic symbols by UUID, which
 `gen.py` derives deterministically (they only change when parts are added or
 removed in `gen.py`).
 
-### Open questions
+- The ESP32-C3 module's antenna sits on the left edge; its footprint
+  carries a keep-out zone (no copper on any layer under and 5 mm beside the
+  antenna).
+- The isolation only keeps the grounds of bus and USB apart: both sides are
+  low voltage, it is no safety barrier and needs no creepage distance. The
+  dcdc converter PS1 has 0.8 mm between its input and output pins anyway.
+  The two sides' copper only needs the normal clearance; keep the `GND` and
+  `GND_ISO` fills apart, with U6/U7 (4.75 mm between their pad rows) and PS1
+  as the only parts across the gap.
+- Rules (project file): JLCPCB 2-layer limits with margin (0.15 mm
+  track/clearance, 0.3/0.5 mm via drill/diameter, 0.3 mm copper to edge).
+  Net classes: `Default` 0.25 mm tracks, 0.2 mm clearance; `Power`
+  (`VBUS`, `+3V3`, `GND`) 0.5 mm; `BusPower` (`EBUS_A/B`, `EBUS+`, `CS_*`,
+  `TX_Z`, `+12V_ISO`, `+5V_ISO`, `GND_ISO`) 0.4 mm with 0.25 mm clearance.
+  Patterns need the sheet prefix (`/GND`). Vias 0.6/0.3 mm, 0.8/0.4 mm for
+  stitching and heat; router widths 0.15 to 1.0 mm.
+- U3 (AMS1117) heat: `+3V3` pours on both layers around its tab (priority
+  over the ground fills, solid pad connection) and 10 vias 0.6/0.3 mm around
+  the tab, none inside it (open vias in the pad wick solder and make hand
+  soldering harder). TP4 is to move out of that area.
+- Silkscreen: designators 0.8 mm high, 0.15 mm stroke (below JLCPCB's
+  1 mm guideline, readable in practice), each clearly next to its own part.
+  Where no unambiguous spot exists the designator stays on the fabrication
+  layer only (e.g. the 0603 row under the module, Q1/Q2).
 
-- What the transmit optocoupler's output does while the 5 V supply ramps up
-  (bus being plugged in): a short pulse on the transmitter is not ruled out.
-  Check with an oscilloscope.
-- Whether the bus can spare the 9 mA.
+### Enclosure (`basic/enclosure/`)
+
+A 3D-printable two-part case, 49.6 × 49.6 × 18.2 mm, generated by
+`enclosure.py` from the board file like the one for `plus/`:
+`uv run --with build123d --with shapely --with numpy python enclosure.py --check`.
+STEP files in board coordinates, STL files in print orientation (base on its
+floor, lid on its top), no supports needed. Closing (tongue, skirt, six snap
+bumps), ledge and ridges work as described for [`plus/`](#enclosure-plusenclosure).
+
+- **Holding the board:** rods in the base (3.0 mm, through the 3.2 mm screw
+  holes, tips 1 mm above the board and chamfered) only place it. The lid
+  holds it down: ridges along the free edges, two posts on the ESP32's
+  shield, the ceiling over PS1 and the front wall over the USB receptacle.
+  No screws.
+- **Front** (top edge in KiCad): USB-C opening with a recess for the plug's
+  overmould; the terminal block stands in a cut-out open at the front and top.
+- **BOOT button from the side:** SW2 (pressed from above) sits at the back
+  edge. A 5 mm wide tab in the lid's back wall, cut free by 0.4 mm slots and
+  marked by a dimple, is hinged at its bottom on a 0.8 mm web at the wall's
+  outer face. An arm from its inner face reaches over SW2 and ends in a nub
+  0.15 mm above the actuator. Pushing the tab inward tilts it about the web
+  and the nub presses SW2 (about 1 mm of travel at the dimple). Below the web
+  a solid strip of the lid, where the base's wall is lowered, carries it.
+  The web bends about 0.1 rad: PETG is recommended; PLA should do for
+  occasional use.
+- **LED:** a light shroud over D9, open to the back wall, with the top 0.6 mm
+  thick above it: print the lid in a translucent material (natural PETG).
+- **Antenna:** no ledge or fill in the notch under the antenna.
+- J2 and PS1 use the JLC models in `lib/` (PS1: the B0505S-1WR3's, same
+  SIP-4 package as the B0512S-1WR3, 11.6 × 6.0 × 10.26 mm); the check includes
+  DNP parts. The case is sized for PS1 (variant `dcdc`, ceiling at 10.4 mm);
+  without it `Z_CEIL` could be lower.
+
+## Open questions (`basic/`)
+
+- Optocoupler turn-off times with the chosen resistors (estimated
+  10–20 µs), and the falling edge of the bus while Q5's gate ramps up with the
+  phototransistor (spec: at most 10 µs). Check with an oscilloscope.
+- Whether the bus can spare the 9 mA (otherwise: variant `dcdc`).
 - Q2 dissipates up to 0.17 W at 24 V (SOT-23).
-- The creepage across the optocouplers (5 mm) and the board layout decide
-  what the isolation withstands.
 - The AMS1117 needs about 4.4 V at its input: a long or thin USB cable can
   drop the supply below that during transmit bursts.
 - No fuse at the bus terminals or on USB power.
+- Receive and transmit delays for `ARBITRATION_ADVANCE_US`, and the edge shape
+  of the transmitter on a real bus.
 
-## Both: still to measure
+## `basic-rpi0/`
 
-Receive and transmit delays for `ARBITRATION_ADVANCE_US`, and the edge shape
-of the transmitter on a real bus.
+basic as a Raspberry Pi Zero HAT: the same circuit (`gen.py` imports
+`../basic/gen.py`, which switches on `HAT` when imported), with these
+differences:
+
+- No variant `dcdc`: no room for PS1. Without it the supply link R3 goes too:
+  the current source (Q1, R1) runs from `EBUS+` directly.
+- No pull-up R26: IO2 (strapping pin, must be high at reset) is tied to +3V3.
+- No pull-up R28 on BOOT: IO9's internal pull-up holds it, with the Pi's GPIO4
+  (pulled up by default) as well.
+- R29 470 kΩ and C13 100 nF on EN (basic: 10 kΩ, 1 µF), see below.
+- The red LED (D9) on IO0; IO4 is free instead (on TP7).
+- M2.5 screw holes (the Pi's).
+- USB's VBUS on its own net, `USB_VBUS` (J2, U9), behind Q6 (below).
+
+Plus blocks K (header) and L (Pi signals and power, where basic has block I):
+
+- J3, the Pi's 40-pin header as a 2×20 female socket (C2977589, 8.5 mm high,
+  through-hole, soldered by hand), on the board's back. Used: 5 V (2, 4), all
+  eight GND pins and GPIO4/14/15/17 (7, 8, 10, 11). The Pi's 3.3 V, ID_SD/ID_SC
+  (no ID EEPROM), I2C and the other GPIOs are left open.
+- The Pi's UART (GPIO14 TXD, GPIO15 RXD) to the ESP32's UART0: the Pi talks to
+  the adapter firmware the way a USB host does. GPIO17 drives EN and GPIO4
+  BOOT, so the Pi can also flash the module (esptool). The Pi's default pulls
+  fit: GPIO4 pulls BOOT up; GPIO17 pulls down (about 50 kΩ), which against
+  R29 (470 kΩ) holds EN at about 0.3 V (0.4 V at a 65 kΩ pull-down; low is
+  below about 0.8 V): the ESP32 stays off until the Pi drives GPIO17 high.
+  Without the Pi, R29 pulls EN up and the ESP32 starts about 50 ms after USB
+  power (R29 × C13). 1 kΩ in each line (R49–R52) limits the
+  current when only one side is powered and when the BOOT button pulls against
+  GPIO4.
+- Not supported: powering from USB with the Pi attached. The unpowered Pi's
+  pins clamp to its 3.3 V rail and pull EN and BOOT low through R51/R52.
+- Power from both sides, neither feeding the other:
+  - The Pi's 5 V feeds VBUS through a Schottky diode (D10, 1N5819WS); VBUS is
+    then about 4.65 V, above the AMS1117's roughly 4.4 V minimum. USB never
+    feeds the Pi.
+  - USB feeds VBUS through a P-FET (Q6, AO3401A, basic part; drain at
+    `USB_VBUS`, source at VBUS). Its gate is on `PI_5V`, pulled to GND by R53
+    (100 kΩ). Without the Pi, Q6 is on and USB feeds VBUS with almost no drop.
+    With the Pi, Q6 is off and its body diode blocks VBUS from the USB port,
+    so the Pi never powers a host, hub or charger through USB.
+  - No ideal-diode controller is fee-free at JLCPCB (LM66100, MAX40200,
+    TPS2116 are extended parts); Q6 and R53 are basic.
+
+`openebus-adapter-basic-rpi0.kicad_pcb`: 65 × 30 mm with 3 mm corner radii
+(uHAT size), M2.5 holes and J3 as in KiCad's uHAT template; placed, not routed.
+Design rules and net classes as for `basic/` (`PI_5V`, `USB_VBUS` in `Power`).
+
+- Top edge: header (pin 1 at 8.37 / 4.77 mm from the top left corner), BOOT
+  button, the terminal block on the bus side with the wires leaving upward.
+- Left edge: USB-C between the holes; regulator, ESD protection and the Pi
+  series resistors below the header.
+- Bottom edge: the module, antenna down, with its keep-out zone (no copper
+  from x 113.5 to 141.5 along the edge).
+- Isolation barrier at x 141.5: U6/U7 straddle it above the module; the bus
+  side (right) holds the receiver, transmitter and current source.
+- Test pads on the back.
+
+## `plus-rpi0/`
+
+plus as a Raspberry Pi Zero HAT, built like [`basic-rpi0/`](#basic-rpi0):
+`gen.py` imports `../plus/gen.py`, which switches on `HAT` when imported.
+Differences from plus:
+
+- IO8 (strapping pin, must be high for download boot) tied to +3V3 instead of
+  the pull-up R27. KiCad's rule check reports one warning for it (the
+  module's bidirectional pin on the regulator's output); it is harmless.
+- No pull-up R28 on BOOT (IO9's internal one and the Pi's GPIO4).
+- R29 470 kΩ (0402, C25790) and C13 100 nF on EN.
+- USB's VBUS on its own net, `USB_VBUS` (J2, U9), behind Q6.
+- The LEDs drawn left in block G, to make room for block K.
+- Test pads TX/RX (TP2/TP3) on `PI_RXD`/`PI_TXD`, the Pi's side of R50/R49:
+  a probe or USB-UART there sees the same 1 kΩ as the Pi.
+
+Blocks K and L are basic-rpi0's (other references where plus already uses
+them: D11 the Schottky diode, C27 the EEPROM's capacitor, TP6 the WP pad):
+the 40-pin socket J3 on the back, the DNP ID EEPROM U10 (pull-ups R54/R55
+4.7 kΩ 0402 instead of 3.9 kΩ), the Pi's UART to UART0 (IO16/IO17), GPIO17 on
+EN and GPIO4 on BOOT through R49–R52, D11/Q6/R53 for the power paths, and the
+Pi's M2.5 holes H1–H4. Powering from USB with the Pi attached is not supported.
+
+From the Pi, VBUS is about 4.6 V (5 V minus D11). The TLV75533P needs about
+3.55 V. U6's isolated 5 V (4.67–5.43 V) is specified for 5 V at VDDP; from
+4.6 V it may come out lower, which the bus side tolerates (LM393, CJ431 and
+Q5's gate drive work down to about 4 V). Not yet checked on hardware.
+
+`openebus-adapter-plus-rpi0.kicad_pcb`: basic-rpi0's outline (65 × 30 mm,
+3 mm corner radii, the antenna notch from x 108.35 to 137.45). Design rules
+and net classes as for `plus/` (`PI_5V`, `USB_VBUS` in `Power`). J1, J2, J3
+and the holes sit where basic-rpi0 has them (J3 and the holes locked); U5 at
+basic-rpi0's U5 position in x, antenna over the notch, 0.6 mm in from the
+bottom edge (the C6-MINI's antenna section, 5.4 mm, is shorter than the
+6.05 mm notch: flush to the edge its top pad row would cross the notch).
+
+### Enclosure (`rpi0-enclosure/`)
+
+For both Pi Zero boards: two bases that fit either board, and a lid for each.
+Generated by `enclosure.py` from both board files like the one for
+[`plus/`](#enclosure-plusenclosure):
+`uv run --with build123d --with shapely --with numpy python enclosure.py --check`.
+The script stops if the boards' outline, holes, J1, J2 (USB-C) or J3 no
+longer match.
+
+- `openebus-plus-rpi0-lid`, `openebus-basic-rpi0-lid` – the parts above the
+  board differ, hence two lids. Both have the snap-fit skirt, hold-down ridges
+  along free edge stretches (from each board's 3D models) and posts (two on
+  the ESP32's shield, others on free spots of the board), room around the four
+  holes for M2.5 screw heads, a USB-C opening in the left wall and the terminal
+  block open at the front and top. Ceiling 3.8 mm (USB-C shell 3.25 mm; ESP32
+  module 2.51 mm on plus, 3.2 mm on basic). Buttons: levers in the top (11 ×
+  5 mm tongues cut free by a 0.6 mm slot, 1 mm thick, hinged at their outer
+  ends, with a plunger 0.2 mm above the button and a dimple on top; labels
+  engraved 0.4 mm deep behind them), RESET and BOOT on plus, BOOT on basic.
+  LEDs (print the lid translucent): plus a row of three light cells at the
+  right edge, basic a cell around D9; the top is thinned to 0.6 mm over them.
+- `openebus-rpi0-base` – standalone. The board rests on a ledge (none under
+  the antenna notch) and on bosses under the four holes; 9 mm below it for
+  the socket J3 (8.5 mm). Screwing the board down is optional: M2.5 × 8
+  self-tapping into the bosses (2.2 mm holes), or heat-set inserts with
+  `BOSS_HOLE = 3.6`; without screws the lid holds it.
+  69.6 × 34.6 × 17.6 mm with the lid.
+- `openebus-rpi0-base-pi` – with a Raspberry Pi Zero (any model with the
+  65 × 30 mm outline) below the board. The Pi sits on four bosses, the board
+  on the Pi's header (its 2.5 mm plus the 8.5 mm socket) and on a ledge along
+  the front wall (0.8 mm under the board, none at the antenna notch and the
+  holes). Screwless, or with 11 mm M2.5 standoffs (female–female) between Pi
+  and board, M2.5 × 8 from below through the bosses and the Pi into them;
+  the board is not screwed down, the lid holds it. Assembly: the Pi first,
+  front first and tilted under the ledge; then standoffs and screws; then the
+  board pressed onto the header. A Pi with the board already on it does not
+  pass the ledge (it would have to slide 0.8 mm forward at the end; the base
+  has 0.6 mm play). Openings for mini HDMI, both micro USB, the micro SD card
+  and the camera cable; vent slots (see cooling below).
+  69.6 × 34.6 × 23.6 mm with the lid.
+- Both bases: half-round ribs on the inner walls centre the board, in opposite
+  pairs (front and back at x 106 and 150, left and right end at y 75; the
+  left end has USB-C in the middle, the front the antenna notch), at the
+  board's height only, with a lead-in on top. They press 0.05 mm against the
+  board's edge (`RIB_PRESS`); the walls give. Too tight or too loose for a
+  material: change `RIB_PRESS`.
+- The Pi base has the same ribs for the Pi, from the floor to its top
+  surface, between its port openings: front and back at x 128 and 161, ends
+  at y 74.5.
+- `openebus-rpi0-plate` – mounting plate for either base. The base snaps into
+  its rim (2.5 mm high, bumps into grooves near the base's bottom, as the lid
+  onto the base) and stands on pads under its walls, 3 mm above the plate's
+  floor. Screwed to a wall through two countersunk holes (5.0 mm, heads up
+  to 9.4 mm) for 4–4.5 mm screws, e.g. into 6 mm wall plugs (x 110.5 and
+  154.5, under the base: mount the plate, then snap the base in), or stuck on
+  with double-sided tape (flat underside, 73.1 × 38.1 mm). Adds 5.5 mm to the
+  height. The air gap is open between the pads on all
+  sides, so the Pi base's floor vents still breathe.
+- Cooling (Pi base, passive): the Pi fills the footprint (0.3 mm to the
+  walls), so the space below it and the space above it are separate. Below:
+  12 floor slots over the plate's air gap (which works as a chimney on a
+  wall). Above: slots in both end walls between the Pi and the board; air
+  comes in through the port openings at the front. The back wall would not
+  help: the header and J3 stand right behind it. Not measured; check the
+  temperature under load (`vcgencmd measure_temp`).
+- The Pi's port openings fit the sockets (0.4 mm all round), not the plugs'
+  overmoulds: the micro USB sockets stick out about 1 mm past the Pi's edge,
+  1.3 mm from the outer face, less than the plugs' bare shell (about 2 mm).
+  Mini HDMI sticks out only 0.2 mm and takes only plugs with at least 2.1 mm
+  of bare shell. SD card and camera cable: 13 mm wide slots from 0.3 mm below
+  the Pi's top surface (2.3 mm and 2.7 mm high).
+
+`--assembly` also writes STEP files for viewing: `openebus-plus-rpi0-assembly`
+and `openebus-basic-rpi0-assembly` (the board with its 3D models from KiCad,
+the Pi Zero, the standoffs, the Pi base and the lid) and
+`openebus-rpi0-base-pi-assembly` (the Pi base, the Pi Zero and the plate; the
+full assemblies include the plate too). The Pi Zero
+is the detailed model `rpi0-enclosure/raspberry-pi-zero-2-w.step` (from
+wiki.geekworm.com), with its board (1.6 mm thick in the model) replaced by a
+1.0 mm one, and a box for the 40-pin header it lacks; its camera connector is
+drawn open, so it reaches 0.5 mm into the right wall. Without that file the
+Pi is drawn as the boxes `--check` uses. `--check` itself always uses the
+boxes.
+
+`--explode` writes `openebus-plus-rpi0-exploded` and
+`openebus-basic-rpi0-exploded`: the same parts with every 3D model of the
+board and the Pi, moved apart in z (plate, Pi base, Pi Zero, standoffs,
+board, lid). `--web` writes the same groups, and those of the standalone
+enclosure (plate, base, board, lid), as Draco-compressed GLB files to
+`rpi0-enclosure/web/` for the browser view there (three.js), which the
+project's GitHub Pages site serves as `enclosure/`
+(`tools/pages/build_enclosure.py`); it needs `npx` for gltf-transform.
+Rerun it after changing the enclosure or the boards, and commit the files.
+
+`--check` tests each board's 3D models' bounding boxes in both bases with its
+lid and, for the Pi base, the Pi Zero (board 1.0 mm, connectors as generous
+boxes) and the standoffs; it names the key parts without a 3D model, which it
+cannot check. The Pi's port positions (HDMI, USB, PWR at 12.4, 41.4, 54.0 mm
+from the left edge; SD card and camera connector at the ends) are from the Pi
+Zero's mechanical drawing, how far the sockets stick out from a rough
+measurement: check them against a real Pi before printing a batch.
+
+## `plus/`
+
+Same bus input, receiver comparator and transmitter as `basic/`, but the bus
+side is powered from USB, so the adapter takes no supply current from the bus:
+only the receiver's divider R19/R20 is connected to it (at most 0.1 mA at
+24 V; `basic/` takes a constant 9 mA). Without USB power the whole bus side is
+off; R25 holds the transmitter's gate low.
+
+| Block | Function |
+|---|---|
+| A | Bus input: terminals, TVS SMF24CA, bridge rectifier of two BAV99 |
+| B | Receiver: LM393 with hysteresis, 2.5 V reference CJ431 |
+| C | Transmitter: BSS138 with a 7.5 V Zener, time limit C25/D4; gate driven with 5 V by the isolator |
+| D | Isolation and bus-side supply: CA-IS2631HA, a digital isolator (two channels to the bus side, one back) with an integrated, regulated isolated DC/DC converter (5 V, at least 80 mA, 2.5 kV) |
+| E | USB-C with ESD protection |
+| F | 3.3 V regulator TLV75533P (500 mA, 0.24 V dropout at 500 mA) |
+| G, H | ESP32-C6-MINI-1, BOOT and RESET buttons, three LEDs, test pads (GND, UART0 TX/RX, +3V3, VBUS) |
+
+- **Receiver:** thresholds 12.16 V falling and 12.80 V rising at `EBUS+`
+  (about 13.1 / 13.7 V at the terminals), divider 200k / 51k with 1M
+  feedback and a 22k pull-up to `+5V_ISO`. These values are all basic 0402
+  parts (`basic/` now uses the same divider in 0603). `EBUS_RX` is high for bus
+  HIGH.
+- **Transmitter:** `EBUS_TX` high
+  pulls the bus LOW (UART TX inverted; `basic/` drives its LED the other way
+  round and needs no inversion). The same transmit
+  time limit (C25, D4) and BSS138 as in `basic/`. The isolator's output VO2
+  drives C25 directly with the bus side's 5 V (4.67–5.43 V). Simulated at
+  4.67 V with the weakest BSS138 make (threshold 2.0 V, 6 Ω): 40
+  back-to-back 0x00 bytes keep the bus below 10.8 V. (A 3.3 V drive, as in
+  the first version, does not turn such a part on at all.)
+- **Isolator, CA-IS2631HA** (datasheet v1.00): `EBUS_TX` → VI2 → VO2,
+  `RX_CMP` → VI1 → VO1 → `EBUS_RX`; VI3 unused (tied to GND), EN1 tied to GND.
+  If an input is lost (its side unpowered), VO2 goes low (transmitter off)
+  and VO1 high (bus HIGH). Pin 6 (VDDP, the converter's input) takes USB 5 V,
+  pin 7 (VDDL, logic levels) +3V3; SEL on VISOIN selects 5 V. VISOIN (the bus
+  side's own supply) and VISOOUT are joined on the board. Capacitors from the
+  datasheet: 0.1 µF + 10 µF at VDDP and at VISOOUT, 1 µF at VDDL and at
+  VISOIN, each within 2 mm of its pin.
+- **Bus-side supply:** regulated (4.67–5.43 V, at least 80 mA, the bus side
+  needs about 4 mA), soft start, short-circuit and thermal protection; the
+  datasheet sets no minimum load. It replaces the unregulated B0505S of the
+  previous version, which needed a 5–10 % load (R49), and the HT7533 for a
+  separate 3.3 V rail: `+3V3_ISO` is gone. Isolation 2.5 kVrms; the package's
+  creepage is 3.45 mm, so the gap between the copper of both sides under U6
+  is 3.4 mm (its pad rows).
+- **Footprint:** `openebus_jlc:COMM-SMD_CA-IS2631HA` from JLCPCB (easyeda2kicad),
+  corrected: marked SMD instead of through-hole, a stray "VDD" text removed,
+  courtyard enlarged to cover the pads.
+
+| Use | GPIO |
+|---|---|
+| eBUS RX (high = bus HIGH) | 4 (LP_UART_RXD) |
+| eBUS TX (high = pull bus LOW, so the UART TX must be inverted) | 5 (LP_UART_TXD) |
+| LED green bus, yellow network, red error (all active high) | 1, 6, 7 |
+| strapping: pull-up (download boot needs it high) | 8 |
+| BOOT button | 9 |
+| RESET button (EN, 10k / 1 µF) | yes |
+| USB D−, D+ | 12, 13 |
+| UART0 TX, RX | 16, 17 (test pads) |
+
+IO4, IO5 and IO15 are strapping pins that float at reset (no internal pull). IO4
+and IO5 only set the SDIO slave clock edges (unused), so they carry eBUS RX and
+TX; R41 holds TX low until the firmware drives it. IO15 is left free.
+Pin numbers from the ESP32-C6-MINI-1 datasheet v1.5 (pin table 3-1,
+strapping table 4-1); the symbol and footprint are KiCad's own
+(`RF_Module:ESP32-C6-MINI-1`).
+
+### Enclosure (`plus/enclosure/`)
+
+A 3D-printable two-part case, 53.2 × 30.1 × 18.2 mm, generated by
+`enclosure.py` from the board file (outline, footprint positions):
+`uv run --with build123d --with shapely python enclosure.py --check`
+(`--check` tests the case against the bounding boxes of the 3D models). It
+writes STEP files in board coordinates, and STL files in print orientation:
+the base on its floor and the lid on its top. No supports are needed.
+
+- **Closing:** the base's wall ends in an inner tongue. The lid's skirt slides
+  over it and snaps onto six bumps (two on each long side, one on each end;
+  0.35 mm high, grooves 0.1 mm larger).
+- **Holding the board:** the board rests on a 0.8 mm ledge along its edges,
+  with 3 mm free below for the through-hole pins. The lid holds it down with
+  ridges reaching 0.8 mm onto the board's edges wherever no part is within
+  0.3 mm (the whole left and right edges, most of the front, pieces of the
+  back), two posts on the ESP32's shield and one on the board (at
+  146.4 / 75.9), its ceiling over PS1, and its front wall over the USB
+  receptacle. Each stops 0.1 mm short. The ridges follow the parts' 3D models,
+  so they adapt when parts move: rerun the script after changing the board.
+- **Front:** USB-C opening with a recess for the plug's overmould
+  (12.6 × 7 mm). The terminal block stands in a cut-out open at the front and
+  top, so its screws are reached from above.
+- **Top:** pin holes with guide tubes for RESET and BOOT. A light shroud
+  divided into three channels sits over the LEDs, and the top above it is
+  0.6 mm thick: print the lid in a translucent material (natural PETG).
+- **Antenna:** the case leaves room for the module's antenna past the board
+  edge, with no plastic closer than 0.5 mm at its sides.
+
+### Parts
+
+32 part types: 20 basic, 4 preferred, 7 extended (module, USB-C socket,
+isolator, TLV75533P, three 0402 LEDs), 1 through-hole (bus terminal).
+Resistors and capacitors up to 10 µF are 0402. Exceptions: the 10 µF
+capacitors on the 5 V rails are 0603, 25 V (an 0402 10 µF is only rated
+6.3 V). Every 0402 LED is an extended part: swapping them for the 0603 basic
+LEDs of `basic/` saves three extended-part fees.
+Selected from the parts database of 2026-12-05; the module (ESP32-C6-MINI-1-H4,
+4 MB, up to 105 °C) is the only C6 MINI-1 in stock (757).
+
+### Open questions
+
+- The board is placed, not routed, and still carries the previous isolation
+  (CA-IS3721CLS, B0505S, HT7533): it needs "Update PCB from Schematic" and a
+  new placement around U6. The isolation only has to keep the grounds of bus
+  and USB apart (both sides are low voltage), it is no safety barrier; the
+  gap between the copper of both sides is set by U6's pad rows (3.4 mm).
+- The enclosure is sized for PS1 (10.26 mm high, ceiling at 10.4 mm). Without
+  it the tallest part on the board is lower: once the board is placed again,
+  lower `Z_CEIL` in `enclosure.py` and rerun it.
+- JLCPCB rotation offsets (`JLC_CORRECTIONS`) for the new footprints
+  (SOT-23-5, the CA-IS2631HA's LGA-16, the module) are not checked yet.
+- The CA-IS2631HA's datasheet (v1.00, 2023) is in Chinese only and marks its
+  VDE and UL certificates as pending; JLCPCB had 8062 in stock.
+- The firmware has no board module for this adapter (ESP32-C6, pins above).
+- No fuse at the bus terminals or on USB power.
+- Receive and transmit delays for `ARBITRATION_ADVANCE_US`.

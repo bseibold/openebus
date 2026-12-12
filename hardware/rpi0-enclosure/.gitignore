@@ -1,0 +1,2 @@
+# --explode: large (about 40 MB each), rebuilt on demand
+openebus-*-exploded.step

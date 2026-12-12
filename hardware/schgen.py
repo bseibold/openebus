@@ -8,23 +8,31 @@ import copy
 import uuid
 from pathlib import Path
 
+from jlcparts import JLC_CORRECTIONS
 from sexpr import Sym, dump, find, first, parse
 
 LIB_DIR = Path("/usr/share/kicad/symbols")
 PROJECT = None
 ROOT_UUID = None
 CATALOGUE = None
+STABLE_IDS = False
 
 
-def init(project, catalogue=None):
+def init(project, catalogue=None, stable_ids=False):
     """Sets the project name (also the file name); call before placing parts.
 
     `catalogue` maps a part's value to (MPN, LCSC number, tier, package, footprint);
     with a catalogue, every part must be in it.
+
+    `stable_ids`: derive each symbol's UUID from its reference (and unit), so
+    adding or removing other parts keeps the board's footprint links (KiCad
+    links a footprint to /<root UUID>/<symbol UUID>). Otherwise UUIDs come from
+    a running counter and shift when parts are added before them.
     """
-    global PROJECT, ROOT_UUID, CATALOGUE
+    global PROJECT, ROOT_UUID, CATALOGUE, STABLE_IDS
     PROJECT = project
     CATALOGUE = catalogue
+    STABLE_IDS = stable_ids
     ROOT_UUID = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{project}/root"))
 
 STUB = 2.54
@@ -178,8 +186,11 @@ def label(net, x, y, dx, dy):
     )
 
 
-def part(ref, lib_id, value, x, y, nets, rot=0, fields=None, unit=1):
-    """Places a symbol (or one unit of it); `nets` maps pin numbers to net names (missing: NC)."""
+def part(ref, lib_id, value, x, y, nets, rot=0, fields=None, unit=1, extra=(), key=None):
+    """Places a symbol (or one unit of it); `nets` maps pin numbers to net names (missing: NC).
+    `extra`: further fields as (name, value, (x, y) or None for hidden); Update PCB from
+    Schematic copies them to the footprint. `key`: catalogue entry, when the value is not one
+    (e.g. a test pad whose value is its silkscreen label)."""
     assert (ref, unit) not in refs, ref
     refs.add((ref, unit))
     x, y = snap(x), snap(y)
@@ -188,8 +199,9 @@ def part(ref, lib_id, value, x, y, nets, rot=0, fields=None, unit=1):
     pins = lib_pins(sym, unit)
     entry = None
     if CATALOGUE is not None and not ref.startswith("#"):
-        assert value in CATALOGUE, f"{ref}: '{value}' is not in the parts catalogue"
-        entry = CATALOGUE[value]
+        key = key or value
+        assert key in CATALOGUE, f"{ref}: '{key}' is not in the parts catalogue"
+        entry = CATALOGUE[key]
     numbers = {p[0] for p in pins}
     unknown = set(map(str, nets)) - numbers
     assert not unknown, f"{ref}: unknown pins {unknown}"
@@ -238,24 +250,33 @@ def part(ref, lib_id, value, x, y, nets, rot=0, fields=None, unit=1):
         return S("property", name, val, S("at", at[0], at[1], field_rot if not hide else 0), effects)
 
     dnp = bool(entry) and entry[2] == "dnp"  # not populated: DNP, not in the BOM
+    pad = bool(entry) and entry[2] == "pad"  # copper only (test pad): no part, not in the BOM
     footprint = (entry and entry[4]) or find_prop(sym, "Footprint")[2]
     if "*" in footprint:  # a filter, not a footprint
         footprint = ""
     node = S(
         "symbol", S("lib_id", lib_id), S("at", x, y, rot), S("unit", unit),
-        S("exclude_from_sim", Sym("no")), S("in_bom", Sym("no" if dnp else "yes")), S("on_board", Sym("yes")),
-        S("dnp", Sym("yes" if dnp else "no")), S("uuid", uid()),
+        S("exclude_from_sim", Sym("no")), S("in_bom", Sym("no" if dnp or pad else "yes")), S("on_board", Sym("yes")),
+        S("dnp", Sym("yes" if dnp else "no")),
+        S("uuid", str(uuid.uuid5(uuid.NAMESPACE_URL, f"{PROJECT}/symbol/{ref}/{unit}")) if STABLE_IDS else uid()),
         prop("Reference", ref, ref_at, hide=ref.startswith("#")),
         prop("Value", value, val_at),
         prop("Footprint", footprint or "", (x, y), hide=True),
         prop("Datasheet", "~", (x, y), hide=True),
     )
-    if entry and not dnp:
+    if entry and not dnp and not pad:
         node.append(prop("MPN", entry[0], (x, y), hide=True))
         # order number: right of the reference (two-pin parts) or above reference and value
         lcsc_at = (r(x + 2.6), ref_at[1]) if two_pin else (ref_at[0], r(min(ref_at[1], val_at[1]) - 2.2))
         node.append(prop("LCSC", entry[1], lcsc_at, hide=not entry[1] or unit != 1, small=True))
+        rot_offset, pos_offset = JLC_CORRECTIONS.get(footprint, (0, None))
+        if rot_offset:
+            node.append(prop("FT Rotation Offset", str(rot_offset), (x, y), hide=True))
+        if pos_offset:
+            node.append(prop("FT Position Offset", pos_offset, (x, y), hide=True))
         bom.setdefault(ref, (value, footprint, entry))
+    for name, val, at in extra:
+        node.append(prop(name, val, at or (x, y), hide=at is None, small=True))
     for number in sorted(numbers):
         node.append(S("pin", number, S("uuid", uid())))
     node.append(
@@ -275,13 +296,35 @@ VERTICAL = {"Device:R", "Device:C", "Device:C_Polarized", "Device:L"}
 
 
 def stack(x, y, parts, pitch=7.62):
-    """Stacks two-pin parts vertically; pin 1 left, pin 2 right."""
-    for i, (ref, lib_id, value, left, right) in enumerate(parts):
+    """Stacks two-pin parts vertically; pin 1 left, pin 2 right. A part may name its
+    catalogue entry as a sixth element (see part's `key`)."""
+    for i, (ref, lib_id, value, left, right, *key) in enumerate(parts):
         rot = 90 if lib_id in VERTICAL else 0
-        part(ref, lib_id, value, x, r(y + i * pitch), {1: left, 2: right}, rot=rot)
+        part(ref, lib_id, value, x, r(y + i * pitch), {1: left, 2: right}, rot=rot,
+             key=key[0] if key else None)
 
 
 R, C, CP, L = "Device:R", "Device:C", "Device:C_Polarized", "Device:L"
+
+
+DECOUPLING_NOTE = ("Decoupling capacitors (field Placement: 'at Ux pin n', also on the footprint)\n"
+                   "are drawn next to the pin they serve: place each within 2 mm of that pin, its\n"
+                   "ground side straight to the ground plane (via next to the pad), the smallest\n"
+                   "value closest to the pin. ../check_decoupling.py measures the layout.")
+decoupling = []  # (cap ref, supply net, ground net, [(part ref, pin), ...])
+
+
+def decouple(ref, value, pos, neg, x, y, *serves):
+    """A decoupling capacitor drawn upright next to the part it serves; `serves`
+    are (ref, pin) pairs, noted on the sheet and written to <project>.decoupling.csv."""
+    by_ref = {}
+    for r_, pin in serves:
+        by_ref.setdefault(r_, []).append(str(pin))
+    note = ", ".join(f"{r_} pin {'/'.join(pins)}" for r_, pins in by_ref.items())
+    # one field for both: shown on the sheet, carried to the footprint in pcbnew
+    part(ref, C, value, x, y, {1: pos, 2: neg},
+         extra=[("Placement", f"at {note}", (r(x + 1.6), r(y + 6.2)))])
+    decoupling.append((ref, pos, neg, [(r_, str(pin)) for r_, pin in serves]))
 D, DS, DZ, LED = "Device:D", "Device:D_Schottky", "Device:D_Zener", "Device:LED"
 NFET = "Transistor_FET:BSS138"
 PNP, NPN = "Transistor_BJT:BC857", "Transistor_BJT:MMBT3904"  # SOT-23: 1 B, 2 E, 3 C
@@ -294,10 +337,48 @@ def ref_key(ref):
     return head, int(ref[len(head):] or 0)
 
 
-def write_bom(path):
+variants = {}  # name -> (refs fitted only in this variant, refs left out in it)
+
+
+def variant(name, fit=(), omit=()):
+    """An assembly variant (KiCad 10 design variant) of the same board.
+
+    `fit`: parts that are DNP in the default build and fitted in this variant;
+    `omit`: parts fitted by default and DNP in this variant. Only the DNP flag
+    changes per variant: KiCad reads a variant's in_bom inverted in files older
+    than version 20260306. Each variant gets its own <project>.<name>.bom.csv.
+    """
+    variants[name] = (set(fit), set(omit))
+
+
+def _symbol_ref(node):
+    for item in node[1:]:
+        if isinstance(item, list) and item and item[0] == "property" and item[1] == "Reference":
+            return item[2]
+
+
+def _apply_variants():
+    """Marks option parts DNP in the default build, adds the variant entries."""
+    for node in items:
+        if not (isinstance(node, list) and node and node[0] == "symbol"):
+            continue
+        ref = _symbol_ref(node)
+        if any(ref in fit for fit, _ in variants.values()):
+            for item in node:
+                if isinstance(item, list) and item and item[0] == "dnp":
+                    item[1] = Sym("yes")
+        path = node[-1][1][2]  # (instances (project ... (path ...)))
+        for name, (fit, omit) in variants.items():
+            if ref in fit or ref in omit:
+                path.append(S("variant", S("name", name), S("dnp", Sym("no" if ref in fit else "yes"))))
+
+
+def write_bom(path, refs_in=None):
     """Bill of materials, one line per part type, in the column layout JLCPCB accepts."""
     groups = {}
     for ref, (value, footprint, entry) in bom.items():
+        if refs_in is not None and ref not in refs_in:
+            continue
         groups.setdefault((entry[1], entry[0], value if not entry[1] else ""), []).append((ref, value, footprint, entry))
     lines = ["Comment,Designator,Footprint,LCSC,MPN,Package,Tier,Qty"]
     tiers = {}
@@ -314,6 +395,7 @@ def write_bom(path):
 def write(out_dir, title, comment):
     """Writes <project>.kicad_sch, .kicad_pro and .nets.txt into `out_dir`."""
     out = Path(out_dir) / f"{PROJECT}.kicad_sch"
+    _apply_variants()
     sheet = S(
         "kicad_sch", S("version", 20250114), S("generator", "eeschema"), S("generator_version", "9.0"),
         S("uuid", ROOT_UUID), S("paper", "A3"),
@@ -328,7 +410,7 @@ def write(out_dir, title, comment):
         '(fp_lib_table\n  (version 7)\n  (lib (name "openebus_jlc") (type "KiCad") '
         '(uri "${KIPRJMOD}/../lib/openebus_jlc.pretty") (options "") '
         '(descr "footprints from JLCPCB/EasyEDA (easyeda2kicad)"))\n)\n')
-    if not out.with_suffix(".kicad_pro").exists():  # keeps the board's design rules (pcb.py)
+    if not out.with_suffix(".kicad_pro").exists():  # keeps the board's design rules
         out.with_suffix(".kicad_pro").write_text(
             '{\n  "meta": {\n    "filename": "%s.kicad_pro",\n    "version": 3\n  }\n}\n' % PROJECT
         )
@@ -337,7 +419,17 @@ def write(out_dir, title, comment):
         pins = " ".join(f"{ref}.{pin}" for ref, pin in sorted(netlist[net]))
         lines.append(f"{net}: {pins}")
     out.with_suffix(".nets.txt").write_text("\n".join(lines) + "\n")
-    write_bom(out.with_suffix(".bom.csv"))
+    if decoupling:
+        rows = ["cap,supply,ground,serves"]
+        rows += [f"{c},{pos},{neg},{' '.join(f'{r_}.{pin}' for r_, pin in serves)}"
+                 for c, pos, neg, serves in decoupling]
+        out.with_name(f"{PROJECT}.decoupling.csv").write_text("\n".join(rows) + "\n")
+    options = set().union(*(fit for fit, _ in variants.values()))
+    write_bom(out.with_suffix(".bom.csv"), set(bom) - options)
+    for name, (fit, omit) in variants.items():
+        missing = (fit | omit) - {ref for ref, _ in refs}
+        assert not missing, f"variant {name}: unknown parts {missing}"
+        write_bom(out.with_name(f"{PROJECT}.{name}.bom.csv"), (set(bom) - options | fit) - omit)
     print(f"{out.name}: {len({ref for ref, _ in refs})} parts, {len(netlist)} nets")
     for net, pins in sorted(netlist.items()):
         if len(pins) < 2:
@@ -363,3 +455,24 @@ def esp_mini(ref, x, y, nets):
     pins = {ESP_MINI_PINS[name]: net for name, net in nets.items()}
     pins.update({n: "GND" for n in ESP_MINI_GND})
     part(ref, ESP_MINI, "ESP32-C3-MINI-1", x, y, pins)
+
+
+# ESP32-C3-WROOM-02: same pin names and box layout as the MINI-1, its own pin
+# numbers (datasheet: 1 3V3, 2 EN, 9 GND, 19 exposed pad GND, 11 RXD0, 12 TXD0).
+ESP_WROOM = "openebus:ESP32-C3-WROOM-02"
+ESP_WROOM_GND = [9, 19]
+ESP_WROOM_PINS = {"3V3": 1, "EN": 2, "IO0": 18, "IO1": 17, "IO2": 16, "IO3": 15, "IO4": 3, "IO5": 4,
+                  "IO6": 5, "IO7": 6, "IO8": 7, "IO9": 8, "IO10": 10, "IO18": 13, "IO19": 14,
+                  "RXD0": 11, "TXD0": 12}
+
+
+def esp_wroom(ref, x, y, nets):
+    """Places the WROOM-02 module; `nets` maps pin names (IO0, EN, ...) to nets, GND is implied."""
+    if ESP_WROOM not in lib_symbols:
+        names = list(ESP_WROOM_PINS)
+        custom_symbol(ESP_WROOM,
+                      [(n, [ESP_WROOM_PINS[n]]) for n in names[:8]] + [("GND", ESP_WROOM_GND)],
+                      [(n, [ESP_WROOM_PINS[n]]) for n in names[8:]])
+    pins = {ESP_WROOM_PINS[name]: net for name, net in nets.items()}
+    pins.update({n: "GND" for n in ESP_WROOM_GND})
+    part(ref, ESP_WROOM, "ESP32-C3-WROOM-02", x, y, pins)
