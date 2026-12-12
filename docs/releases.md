@@ -122,7 +122,8 @@ tools/repro-build.sh HEAD ebus-v5           # one board
 ```
 
 - Only committed files are built (`git archive` of the commit, never the
-  working tree), at a fixed path (`/openebus`) in a container
+  working tree; the `definitions` submodule at the commit it records, from
+  its checkout: `git submodule update --init`), at a fixed path (`/openebus`) in a container
   (`tools/repro/Containerfile`, podman or docker, always `linux/amd64`).
 - Pinned: Rust (`firmware/rust-toolchain.toml`, the container image by
   digest), Node (checksum), espflash (version); crates and npm packages by

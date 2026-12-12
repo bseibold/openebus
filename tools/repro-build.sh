@@ -7,7 +7,9 @@
 # usage: tools/repro-build.sh [<commit-ish>] [<board>...]
 #   <commit-ish>  commit, tag or branch to build (default HEAD); only
 #                 committed files are used (git archive), never the
-#                 working tree
+#                 working tree; submodules (definitions/) at the commit
+#                 that commit records, so they must be checked out
+#                 (git submodule update --init)
 #   <board>       ebus-v5, ebus-c6, ebus-c5 (default: all)
 # environment:
 #   OUT=<dir>              where the images go (default target/repro/<commit>)
@@ -58,8 +60,27 @@ if ! $engine image inspect "$tag" >/dev/null 2>&1; then
   printf '%s' "$containerfile" | $engine build --platform linux/amd64 -t "$tag" -f - "$root/tools/repro"
 fi
 
+# git archive leaves out the submodules: each one's committed state, as the
+# commit records it, from its checkout
+submodules=()
+while read -r _ type sha path; do
+  [[ $type == commit ]] || continue
+  if ! git -C "$root/$path" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    echo "submodule $path: commit ${sha:0:8} is not checked out (git submodule update --init)" >&2
+    exit 1
+  fi
+  submodules+=("$path" "$sha")
+done < <("${git[@]}" ls-tree -r "$commit")
+source_tar() {
+  "${git[@]}" archive --format=tar "$commit"
+  local i
+  for ((i = 0; i < ${#submodules[@]}; i += 2)); do
+    git -C "$root/${submodules[i]}" archive --format=tar --prefix="${submodules[i]}/" "${submodules[i + 1]}"
+  done
+}
+
 echo "building ${boards[*]} of $short (${describe:-no tag}, channel(s) ${OPENEBUS_CHANNEL:-dev}) into $out"
-"${git[@]}" archive --format=tar "$commit" |
+source_tar |
   $engine run --rm -i --platform linux/amd64 \
     -v "$out:/out" \
     -v openebus-cargo-registry:/usr/local/cargo/registry \
@@ -71,7 +92,7 @@ echo "building ${boards[*]} of $short (${describe:-no tag}, channel(s) ${OPENEBU
     -e CHANNELS="${OPENEBUS_CHANNEL:-dev}" \
     -e OPENEBUS_TRUSTED_KEYS="${OPENEBUS_TRUSTED_KEYS:-}" \
     -e BOARDS="${boards[*]}" \
-    "$tag" bash -c 'tar -x -C /openebus && exec bash /openebus/tools/repro/build-inside.sh'
+    "$tag" bash -c 'tar -x -i -C /openebus && exec bash /openebus/tools/repro/build-inside.sh'
 
 if [[ -n ${EXPECT:-} ]]; then
   expect=$(cd "$(dirname "$EXPECT")" && pwd)/$(basename "$EXPECT")
