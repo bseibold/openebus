@@ -410,7 +410,8 @@ differences:
 - No pull-up R28 on BOOT: IO9's internal pull-up holds it, with the Pi's GPIO4
   (pulled up by default) as well.
 - R29 470 kΩ and C13 100 nF on EN (basic: 10 kΩ, 1 µF), see below.
-- The red LED (D9) on IO0; IO4 is free instead (on TP7).
+- The red LED (D9) on IO3 (module pin 15); IO4 is free instead (on TP7), and
+  IO0 takes IO3's place on TP9.
 - M2.5 screw holes (the Pi's).
 - USB's VBUS on its own net, `USB_VBUS` (J2, U9), behind Q6 (below).
 
@@ -429,7 +430,7 @@ Plus blocks K (header) and L (Pi signals and power, where basic has block I):
   Without the Pi, R29 pulls EN up and the ESP32 starts about 50 ms after USB
   power (R29 × C13). 1 kΩ in each line (R49–R52) limits the
   current when only one side is powered and when the BOOT button pulls against
-  GPIO4.
+  GPIO4 or the RESET button (SW1, on EN) against GPIO17.
 - Not supported: powering from USB with the Pi attached. The unpowered Pi's
   pins clamp to its 3.3 V rail and pull EN and BOOT low through R51/R52.
 - Power from both sides, neither feeding the other:

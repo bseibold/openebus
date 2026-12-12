@@ -5,7 +5,8 @@ The circuit is basic's (../basic/gen.py, imported), with differences that
 gen.py switches on when imported: the Pi Zero's M2.5 screw holes, no variant
 dcdc (no room for PS1) and so no supply link R3 (the current source runs from
 EBUS+), IO2 tied to +3V3 instead of the pull-up R26, no pull-up R28 on BOOT,
-R29/C13 470k/100n on EN, and USB's VBUS on its own net, USB_VBUS. Plus block
+R29/C13 470k/100n on EN, a RESET button SW1 on EN (as plus has), and USB's
+VBUS on its own net, USB_VBUS. Plus block
 K: the Pi's 40-pin header (2x20 socket), on the board's back. Powering from USB with the Pi attached
 is not supported (the unpowered Pi's pins would pull EN and BOOT low).
   - UART: the Pi's UART (GPIO14 TXD, GPIO15 RXD) to the ESP32's UART0, so
@@ -18,7 +19,8 @@ is not supported (the unpowered Pi's pins would pull EN and BOOT low).
     Neither source feeds the other; from the Pi, VBUS is about 4.65 V, enough
     for the AMS1117 (needs about 4.4 V).
   - 1k in every signal line (R49-R52): limits the current when only one of
-    Pi and ESP32 is powered, and when the BOOT button pulls against GPIO4.
+    Pi and ESP32 is powered, and when the BOOT button pulls against GPIO4 or
+    the RESET button against GPIO17.
 No ID EEPROM; the Pi's 3.3 V, I2C and the other GPIOs are unused.
 """
 

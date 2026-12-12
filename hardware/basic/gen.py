@@ -12,12 +12,13 @@ from schgen import (CMP, DECOUPLING_NOTE, DZ, LED, NFET, PNP, REF431, C, R,  # n
 # basic-rpi0/gen.py imports this circuit under its own name: as a Pi HAT it has
 # no variant dcdc (no room for PS1) and so no supply link (CS_IN is EBUS+), IO2
 # tied to +3V3 instead of the pull-up R26, no pull-up R28 on BOOT (IO9 has an
-# internal one, and the Pi's GPIO4 pulls up too), R29/C13 470k/100n on EN, the
-# red LED on IO0 (IO4 is free instead), the Pi's M2.5 holes, and USB's VBUS on
-# its own net (USB_VBUS) behind a P-FET (block L there).
+# internal one, and the Pi's GPIO4 pulls up too), R29/C13 470k/100n on EN, a
+# RESET button SW1, the red LED on IO3 (IO4 is free instead), the Pi's M2.5
+# holes, and USB's VBUS on its own net (USB_VBUS) behind a P-FET (block L
+# there).
 HAT = __name__ != "__main__"
 CS_IN = "EBUS+" if HAT else "CS_IN"
-LED_IO, FREE_IO = ("IO0", "IO4") if HAT else ("IO4", "IO0")
+LED_IO = "IO3" if HAT else "IO4"
 if not HAT:
     init("openebus-adapter-basic", PARTS, stable_ids=True)
 
@@ -186,7 +187,9 @@ decouple("C8", "22u", "+3V3", "GND", 214, 142, ("U3", 2))
 box(15, 200, 225 if HAT else 235, 285, "G  ESP32-C3-WROOM-02")  # HAT: block K is wider
 decouple("C14", "10u", "+3V3", "GND", 128, 222, ("U5", 1))
 decouple("C15", "100n", "+3V3", "GND", 140, 222, ("U5", 1))
-SPARE_IO = [FREE_IO, "IO1", "IO3", "IO5", "IO7", "IO10"]
+# (on TP7-TP12 in this order; HAT: IO0 takes the LED's IO3 place)
+SPARE_IO = ["IO4", "IO1", "IO0"] if HAT else ["IO0", "IO1", "IO3"]
+SPARE_IO += ["IO5", "IO7", "IO10"]
 esp_wroom("U5", 160, 245, {
     "3V3": "+3V3", "EN": "ESP_EN",
     "IO2": "+3V3" if HAT else "IO2",  # strapping, must be high at reset: pull-up (HAT: tied to 3V3)
@@ -202,6 +205,7 @@ stack(60, 215, [
     # until the Pi enables it); alone on USB it still starts, after about 50 ms
     ("R29", R, "470k" if HAT else "10k", "+3V3", "ESP_EN"),
     ("C13", C, "100n" if HAT else "1u", "ESP_EN", "GND"),
+    *([("SW1", "Switch:SW_Push", "RESET", "ESP_EN", "GND")] if HAT else []),  # HAT: as plus-rpi0
     *([] if HAT else [("R28", R, "10k", "+3V3", "BOOT")]),  # HAT: IO9's internal and the Pi's pull-up
     ("SW2", "Switch:SW_Push", "BOOT", "BOOT", "GND"),
     *([] if HAT else [("R26", R, "10k", "+3V3", "IO2")]),
