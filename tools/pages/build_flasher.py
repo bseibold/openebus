@@ -11,11 +11,13 @@ usage: tools/pages/build_flasher.py <site> <boot-dir> <esp-web-tools-dir> <repos
   <esp-web-tools-dir>  dist/web of the esp-web-tools npm package
   <repository>         owner/name on GitHub, for the links to the source
 
-Writes <site>/install/index.html (the flasher page), <site>/downloads/index.html (the
-same files to download for flashing by hand, with checksums),
-<site>/flash/ (one ESP Web Tools manifest per board and channel, the boot
-files, an empty otadata) and <site>/flash/esp-web-tools/ (the installer,
-served from this site). A USB
+Writes into <site>/updates/ what a USB install needs besides the image:
+the boot file next to each image (<board>/<channel>/boot-<board>-<version>.bin)
+and an empty otadata (otadata-empty.bin); adapters ignore both. Writes
+<site>/install/ (the flasher page, one ESP Web Tools manifest per board and
+channel, <board>-<channel>.json, and the installer in esp-web-tools/, served
+from this site) and <site>/downloads/index.html (the same files to download
+for flashing by hand, with checksums). A USB
 install writes the same as tools/flash.sh: bootloader and partition table at
 0x0, the signed app at 0x10000 (ota_0) and an empty otadata, so the chip
 starts ota_0; the settings (NVS) stay unless the user chooses to erase.
@@ -39,6 +41,7 @@ APP_OFFSET = 0x10000
 OTADATA_OFFSET = 0x200000
 OTADATA_SIZE = 0x2000
 BOOT_SIZE = 0x9000
+OTADATA = "otadata-empty.bin"  # in <site>/updates/, the same for every board
 
 # board id: (name, chip family for ESP Web Tools, tested)
 BOARDS = {
@@ -64,15 +67,17 @@ def main() -> None:
         Path(sys.argv[3]),
         sys.argv[4],
     )
-    flash = site / "flash"
-    flash.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(ewt_dir, flash / "esp-web-tools", dirs_exist_ok=True)
-    (flash / "otadata-empty.bin").write_bytes(b"\xff" * OTADATA_SIZE)
+    updates = site / "updates"
+    install = site / "install"
+    install.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ewt_dir, install / "esp-web-tools", dirs_exist_ok=True)
+    updates.mkdir(parents=True, exist_ok=True)
+    (updates / OTADATA).write_bytes(b"\xff" * OTADATA_SIZE)
 
     entries = []  # (board, channel, version, manifest file)
     for board in BOARDS:
         for channel in CHANNELS:
-            update = site / "updates" / board / channel / "manifest.json"
+            update = updates / board / channel / "manifest.json"
             if not update.exists():
                 continue
             m = json.loads(update.read_text())
@@ -83,7 +88,7 @@ def main() -> None:
                 sys.exit(f"missing {boot} for {board} {channel} {version}")
             if boot.stat().st_size != BOOT_SIZE:
                 sys.exit(f"{boot}: {boot.stat().st_size} bytes, expected {BOOT_SIZE}")
-            shutil.copy(boot, flash / boot_name)
+            shutil.copy(boot, update.parent / boot_name)
             name, family, _ = BOARDS[board]
             manifest = {
                 "name": f"openebus {version} for the {name}",
@@ -93,25 +98,25 @@ def main() -> None:
                     {
                         "chipFamily": family,
                         "parts": [
-                            {"path": boot_name, "offset": 0},
+                            # relative to the manifest in install/
+                            {"path": f"../updates/{board}/{channel}/{boot_name}", "offset": 0},
                             {
                                 "path": f"../updates/{board}/{channel}/{m['file']}",
                                 "offset": APP_OFFSET,
                             },
-                            {"path": "otadata-empty.bin", "offset": OTADATA_OFFSET},
+                            {"path": f"../updates/{OTADATA}", "offset": OTADATA_OFFSET},
                         ],
                     }
                 ],
             }
             file = f"{board}-{channel}.json"
-            (flash / file).write_text(json.dumps(manifest, indent=2) + "\n")
+            (install / file).write_text(json.dumps(manifest, indent=2) + "\n")
             entries.append((board, channel, version, m["commit"], file, m["file"], boot_name,
                             m.get("build_time", 0)))
             print(f"flasher: {board} {channel} {version}")
     if not entries:
         print("flasher: no published images (the page says so)")
-    (site / "install").mkdir(exist_ok=True)
-    (site / "install" / "index.html").write_text(page(entries, repository))
+    (install / "index.html").write_text(page(entries, repository))
     (site / "downloads").mkdir(exist_ok=True)
     (site / "downloads" / "index.html").write_text(downloads_page(site, entries, repository))
 
@@ -132,7 +137,7 @@ def page(entries, repository: str) -> str:
             _, _, version, _, file, *_ = found[0]
             cls = "primary" if channel == "release" else ""
             cells.append(
-                f'<td data-channel="{channel}"><esp-web-install-button manifest="../flash/{html.escape(file)}">'
+                f'<td data-channel="{channel}"><esp-web-install-button manifest="{html.escape(file)}">'
                 f'<button slot="activate" class="{cls}">{t("Install", "Installieren")}</button>'
                 f'<span slot="unsupported" class="muted">–</span>'
                 f'<span slot="not-allowed" class="muted">–</span>'
@@ -165,7 +170,7 @@ TEMPLATE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>openebus – install the firmware</title>
-<script type="module" src="../flash/esp-web-tools/install-button.js"></script>
+<script type="module" src="esp-web-tools/install-button.js"></script>
 {{style}}
 <style>
   main { max-width: 1100px; }
@@ -344,13 +349,13 @@ def downloads_page(site: Path, entries, repository: str) -> str:
             _, _, ver, commit, _, app_name, boot_name, _ = found[board]
             chip = family.lower().replace("-", "")
             app = (f"../updates/{board}/{channel}/{app_name}", site / "updates" / board / channel / app_name)
-            boot = (f"../flash/{boot_name}", site / "flash" / boot_name)
+            boot = (f"../updates/{board}/{channel}/{boot_name}", site / "updates" / board / channel / boot_name)
             badges = f'<span class="badge">{family}</span>'
             if not tested:
                 badges += f' <span class="badge warn">{t("untested board file", "ungetestete Board-Datei")}</span>'
             if ver != version:
                 badges += f' <span class="badge num">{html.escape(ver)}</span>'
-            otadata = ("../flash/otadata-empty.bin", site / "flash" / "otadata-empty.bin")
+            otadata = (f"../updates/{OTADATA}", site / "updates" / OTADATA)
             files = (
                 (app, app_name, "0x10000", t("Firmware", "Firmware")),
                 (boot, boot_name, "0x0", t("Bootloader and partition table", "Bootloader und Partitionstabelle")),
@@ -370,7 +375,7 @@ def downloads_page(site: Path, entries, repository: str) -> str:
                 f"{sha256(path)}  {label}\n" for (_, path), label, *_ in files
             ) + "EOF"
             flash_cmd = (
-                f"esptool --chip {chip} --port /dev/ttyUSB0 write_flash \\\n"
+                f"esptool --chip {chip} --port /dev/ttyACM0 write_flash \\\n"
                 f"  0x0 {boot_name} \\\n"
                 f"  0x10000 {app_name} \\\n"
                 f"  0x200000 otadata-empty.bin"
@@ -412,6 +417,8 @@ def downloads_page(site: Path, entries, repository: str) -> str:
         .replace("{{tab_css}}", "\n".join(
             f'  #ch-{c}:checked ~ .panel[data-channel="{c}"] {{ display: block; }}' for c in channels))
         .replace("{{enclosure_files}}", file_links("../enclosure/files/"))
+        .replace("{{dl_older}}", DOWNLOAD_TEXTS["dl_older"].replace(
+            "{{releases}}", f"https://github.com/{html.escape(repository)}/releases"))
         .replace("{{header}}", header("downloads", "../", repository))
         .replace("{{footer}}", footer("../", repository))
     )
@@ -444,6 +451,7 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
   .panel { display: none; margin-top: 12px; }
 {{tab_css}}
   .meta { margin: 0 0 2px; }
+  .older { margin-top: 14px; }
   details.board { border-top: 1px solid var(--border); }
   details.board > summary { list-style: none; display: grid; align-items: center; gap: 4px 18px;
     grid-template-columns: minmax(0, 1fr) auto; padding: 9px 4px; cursor: pointer; }
@@ -496,6 +504,7 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
     <h2>{{dl_title}}</h2>
     <p class="muted" style="margin-bottom:10px">{{dl_intro}}</p>
     {{firmware}}
+    <p class="muted older">{{dl_older}}</p>
   </section>
 
   <div class="grid">
@@ -565,6 +574,10 @@ DOWNLOAD_TEXTS = {
     "dl_intro": t(
         "The same files the web flasher writes. Use them when your browser has no Web Serial or you prefer the command line. Pick a channel, then open your board.",
         "Dieselben Dateien, die auch der Web-Flasher schreibt – für Browser ohne Web Serial oder für die Kommandozeile. Kanal wählen, dann das Board aufklappen.",
+    ),
+    "dl_older": t(
+        'Older versions: every release and beta stays on <a href="{{releases}}">GitHub Releases</a> (signed images, boot files, checksums; the empty otadata is the one above). Dev builds are kept 90 days as artifacts of the CI runs on GitHub (download needs a GitHub login).',
+        'Ältere Versionen: jede Release- und Beta-Version bleibt auf <a href="{{releases}}">GitHub Releases</a> (signierte Images, Boot-Dateien, Prüfsummen; die leere otadata ist dieselbe wie oben). Dev-Builds bleiben 90 Tage als Artefakte der CI-Läufe auf GitHub (Download nur mit GitHub-Login).',
     ),
     "dl_how_title": t("Flashing by hand", "Manuell flashen"),
     "dl_how_1": t(

@@ -67,6 +67,11 @@ served by `python3 -m http.server`). Per board and channel:
 <server>/<board>/<channel>/<file>.bin
 ```
 
+The project's server also holds what a first install over USB needs besides
+the image (the web flasher and the downloads page take it from there;
+adapters ignore it): `<server>/<board>/<channel>/boot-<board>-<version>.bin`
+(bootloader and partition table) and `<server>/otadata-empty.bin`.
+
 `manifest.json`:
 
 ```json

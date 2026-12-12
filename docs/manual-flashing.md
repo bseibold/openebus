@@ -72,14 +72,14 @@ install**. On the eBUS Adapter Shield v5 the button is on the board.
 
 Install it with `pip install esptool` (or your distribution's package). We
 tested 4.7 with the C3 and C6; the C5 needs a version that supports it. The
-serial port is `/dev/ttyUSB0` or `/dev/ttyACM0` on Linux (your user must be in
-the group `dialout`, or `uucp` on Arch), `/dev/cu.usbmodem*` or
-`/dev/cu.usbserial*` on macOS, `COM3` and so on on Windows. `--chip` is
+serial port is `/dev/ttyACM0` on Linux (the chip's own USB port; your user
+must be in the group `dialout`, or `uucp` on Arch), `/dev/cu.usbmodem*` on
+macOS, `COM3` and so on on Windows. `--chip` is
 `esp32c3`, `esp32c6` or `esp32c5`; the download page shows the right command
-for each row:
+for each board:
 
 ```sh
-esptool --chip esp32c3 --port /dev/ttyUSB0 write_flash \
+esptool --chip esp32c3 --port /dev/ttyACM0 write_flash \
   0x0 boot-ebus-v5-0.1.0.bin \
   0x10000 openebus-ebus-v5-0.1.0-release.bin \
   0x200000 otadata-empty.bin
@@ -91,7 +91,7 @@ yourself).
 
 For a **clean install** that also removes the old settings (WiFi, password,
 leftovers of another firmware), erase the whole flash first:
-`esptool --chip esp32c3 --port /dev/ttyUSB0 erase_flash`. The web flasher
+`esptool --chip esp32c3 --port /dev/ttyACM0 erase_flash`. The web flasher
 does the same when you tick "Erase device".
 
 With `espflash` (what `tools/flash.sh` uses) the same three writes are:
@@ -105,7 +105,7 @@ espflash write-bin --chip esp32c3 0x200000 otadata-empty.bin
 ## After the flash
 
 Open the serial port with any terminal program and any baud rate (`picocom
-/dev/ttyUSB0`, `screen`, PuTTY): the [serial console](adapter.md#serial-console)
+/dev/ttyACM0`, `screen`, PuTTY): the [serial console](adapter.md#serial-console)
 works from boot on. Without a saved network the adapter opens the setup
 access point `openebus-XXXXXX`. On the console:
 

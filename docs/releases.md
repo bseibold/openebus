@@ -67,8 +67,8 @@ German.
 version, served from the site itself, no CDN). A USB install writes what
 `tools/flash.sh` writes: bootloader and partition table at `0x0` (the
 release's `boot-<board>-<version>.bin`, built with the images, unsigned like
-any bootloader without Secure Boot), the signed image at `0x10000` and an
-empty `otadata`, so the chip starts the new firmware; the settings stay
+any bootloader without Secure Boot; on the update server next to the image),
+the signed image at `0x10000` and an empty `otadata` (`updates/otadata-empty.bin`), so the chip starts the new firmware; the settings stay
 unless the user chooses to erase. After the install, the flasher sets up
 the WiFi over Improv Wi-Fi ([adapter.md](adapter.md#serial-console)). The
 installer puts the chip into download mode over USB by itself; holding the
