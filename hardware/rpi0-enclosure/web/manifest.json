@@ -1,0 +1,50 @@
+{
+ "kinds": {
+  "pi": {
+   "parts": {
+    "plate": "plate-pi.glb",
+    "base": "base-pi.glb",
+    "pi": "pi.glb",
+    "standoffs": "standoffs.glb"
+   },
+   "explode": {
+    "plate": -0.025,
+    "base": 0.0,
+    "pi": 0.022,
+    "standoffs": 0.03,
+    "pcb": 0.042,
+    "lid": 0.062
+   }
+  },
+  "standalone": {
+   "parts": {
+    "plate": "plate.glb",
+    "base": "base.glb"
+   },
+   "explode": {
+    "plate": -0.025,
+    "base": 0.0,
+    "pcb": 0.02,
+    "lid": 0.04
+   }
+  }
+ },
+ "variants": {
+  "plus-rpi0": {
+   "pcb": "pcb-plus-rpi0.glb",
+   "lid": "lid-plus-rpi0.glb"
+  },
+  "basic-rpi0": {
+   "pcb": "pcb-basic-rpi0.glb",
+   "lid": "lid-basic-rpi0.glb"
+  }
+ },
+ "shift": {
+  "pcb": -0.0016
+ },
+ "centre": [
+  0.1324999999999988,
+  0.0,
+  0.08500000000000113
+ ]
+}

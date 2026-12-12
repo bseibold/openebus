@@ -1,7 +1,7 @@
 # Flashing by hand
 
 Installing a published firmware image with `esptool` (or `espflash`) instead
-of the [web flasher](https://bseibold.github.io/openebus/): for a browser
+of the [web flasher](https://bseibold.github.io/openebus/install/): for a browser
 without Web Serial, a headless machine, scripts, or because you want to see
 exactly what is written. The files are on the
 **[download page](https://bseibold.github.io/openebus/downloads/)**; building

@@ -65,7 +65,7 @@ def main() -> None:
         "",
         "## Install",
         "",
-        f"- **Web flasher:** {site}/ — connect the adapter over USB, pick the board and the `{channel}` channel. WiFi is set up right after installing.",
+        f"- **Web flasher:** {site}/install/ — connect the adapter over USB, pick the board and the `{channel}` channel. WiFi is set up right after installing.",
         "- **Already running openebus:** upload the image under *Update* in the adapter's web interface, or let it update itself (automatic updates, channel "
         f"`{channel}`).",
         "",

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en" data-ui="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>openebus – Raspberry Pi Zero enclosure (3D)</title>
+<meta name="claude:search" content="An interactive 3D exploded view of a 3D-printed enclosure for a Raspberry Pi Zero with an eBUS adapter board on top. Drag to turn the model, use a slider to spread the parts apart or put them together, switch between the enclosure with the Pi Zero and the standalone one and between two board variants, and show or hide each part: mounting plate, base, Pi, standoffs, board and lid. STL and STEP files of the parts can be downloaded for printing.">
+<!-- three.js is served from this site (tools/pages/build_enclosure.py, the npm package three), no CDN -->
+<script type="importmap">
+{ "imports": { "three": "./three/three.module.js", "three/addons/": "./three/addons/" } }
+</script>
+<style>
+  /* the look of the flasher page (tools/pages/build_flasher.py) */
+  :root {
+    --bg: #f4f6f8; --surface: #ffffff; --surface-2: #eef1f4; --text: #17202a;
+    --text-muted: #4d5b69; --border: #d3dae1; --accent: #0b6bcb; --accent-text: #ffffff;
+    --focus: #0b6bcb; --radius: 10px; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161b; --surface: #1a2128; --surface-2: #232c35; --text: #e8edf2;
+      --text-muted: #a5b2bf; --border: #35414d; --accent: #5aa6f5; --accent-text: #0a1520;
+      --focus: #8fc2fa; color-scheme: dark;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column;
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  html[data-ui="en"] [lang="de"], html[data-ui="de"] [lang="en"] { display: none; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  .top { background: var(--surface); border-bottom: 1px solid var(--border); }
+  .inner { max-width: 1100px; margin: 0 auto; padding: 8px 16px; display: flex; flex-wrap: wrap;
+    align-items: center; gap: 6px 20px; }
+  .brand { font-size: 1.15rem; color: var(--text); text-decoration: none; }
+  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+  nav a { display: block; padding: 6px 12px; border-radius: 6px; text-decoration: none;
+    color: var(--text); font-weight: 600; }
+  nav a:hover { background: var(--surface-2); }
+  nav a[aria-current="page"] { background: var(--surface-2); color: var(--accent); }
+  button { font: inherit; font-weight: 600; cursor: pointer; padding: 4px 12px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+  button:hover { border-color: var(--accent); }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .language { margin-left: auto; font-size: 0.8rem; padding: 1px 9px; border-radius: 999px; }
+  .stage { position: relative; flex: 1; min-height: 360px; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .panel { position: absolute; top: 12px; left: 12px; width: min(330px, calc(100% - 24px));
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; display: grid; gap: 10px; font-size: 0.92rem; }
+  .panel h1 { font-size: 1.05rem; margin: 0; line-height: 1.25; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .label { color: var(--text-muted); font-size: 0.85rem; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .parts label[hidden] { display: none; }
+  .parts label { display: inline-flex; gap: 4px; align-items: center; margin-right: 10px; }
+  .status { color: var(--text-muted); font-size: 0.85rem; }
+  .panel { max-height: calc(100% - 24px); overflow-y: auto; }
+  .files summary { cursor: pointer; font-weight: 600; }
+  .parts-files { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+  .parts-files .size { color: var(--text-muted); font-size: 0.8rem; }
+  .hint { position: absolute; bottom: 10px; right: 12px; color: var(--text-muted); font-size: 0.8rem; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="inner">
+    <span class="brand">openebus-<strong>3D</strong></span>
+    <nav aria-label="Links">
+      <ul>
+        <li><a href="../"><span lang="en">Web flasher</span><span lang="de">Web-Flasher</span></a></li>
+        <li><a href="../docs/"><span lang="en">Documentation</span><span lang="de">Dokumentation</span></a></li>
+        <li><a href="../docs/hardware.html">Hardware</a></li>
+      </ul>
+    </nav>
+    <button type="button" class="language" id="language"></button>
+  </div>
+</header>
+<div class="stage" id="stage">
+  <canvas id="view"></canvas>
+  <div class="panel">
+    <h1><span lang="en">Raspberry Pi Zero enclosure</span><span lang="de">Gehäuse für den Raspberry Pi Zero</span></h1>
+    <div class="row" role="group" aria-label="Enclosure">
+      <span class="label"><span lang="en">Enclosure</span><span lang="de">Gehäuse</span></span>
+      <button type="button" data-kind="pi" aria-pressed="true"><span lang="en">with Pi Zero</span><span lang="de">mit Pi Zero</span></button>
+      <button type="button" data-kind="standalone" aria-pressed="false"><span lang="en">standalone</span><span lang="de">eigenständig</span></button>
+    </div>
+    <div class="row" role="group" aria-label="Board">
+      <span class="label"><span lang="en">Board</span><span lang="de">Platine</span></span>
+      <button type="button" data-variant="plus-rpi0" aria-pressed="true">plus</button>
+      <button type="button" data-variant="basic-rpi0" aria-pressed="false">basic</button>
+    </div>
+    <label>
+      <span class="label"><span lang="en">Exploded view</span><span lang="de">Explosionsansicht</span></span>
+      <input type="range" id="explode" min="0" max="1" step="0.01" value="1">
+    </label>
+    <div class="parts" id="parts">
+      <label><input type="checkbox" data-group="lid" checked><span lang="en">lid</span><span lang="de">Deckel</span></label>
+      <label><input type="checkbox" data-group="pcb" checked><span lang="en">board</span><span lang="de">Platine</span></label>
+      <label><input type="checkbox" data-group="standoffs" checked><span lang="en">standoffs</span><span lang="de">Abstandshalter</span></label>
+      <label><input type="checkbox" data-group="pi" checked>Pi Zero</label>
+      <label><input type="checkbox" data-group="base" checked><span lang="en">base</span><span lang="de">Unterteil</span></label>
+      <label><input type="checkbox" data-group="plate" checked><span lang="en">mounting plate</span><span lang="de">Montageplatte</span></label>
+    </div>
+    <div class="status" id="status" aria-live="polite"><span lang="en">Loading …</span><span lang="de">Lade …</span></div>
+    <details class="files">
+      <summary><span lang="en">Download for printing</span><span lang="de">Zum Drucken herunterladen</span></summary>
+      <!-- files -->
+      <p class="label"><span lang="en">STL to print (lids upside down, ready to print), STEP to edit. Not printed and tested yet.</span><span lang="de">STL zum Drucken (Deckel kopfüber, druckfertig), STEP zum Bearbeiten. Noch nicht gedruckt und getestet.</span></p>
+    </details>
+  </div>
+  <div class="hint"><span lang="en">Drag to turn, scroll to zoom, right-drag to move</span><span lang="de">Ziehen zum Drehen, Scrollen zum Zoomen, rechte Maustaste zum Verschieben</span></div>
+</div>
+<script>
+  // the language of the flasher page (same setting)
+  (() => {
+    const root = document.documentElement, button = document.getElementById("language");
+    const set = (lang) => {
+      root.dataset.ui = lang; root.lang = lang;
+      button.textContent = lang === "de" ? "EN" : "DE";
+      try { localStorage.setItem("openebus-lang", lang); } catch {}
+    };
+    let lang;
+    try { lang = localStorage.getItem("openebus-lang"); } catch {}
+    set(lang || ((navigator.language || "").toLowerCase().startsWith("de") ? "de" : "en"));
+    button.addEventListener("click", () => set(root.dataset.ui === "de" ? "en" : "de"));
+  })();
+</script>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

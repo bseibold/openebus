@@ -64,7 +64,7 @@ flowchart LR
 You need an ESP32-C3 eBUS adapter (currently the **eBUS Adapter Shield v5**)
 and a USB cable for the first flash. Flash it from a desktop browser with
 Web Serial (Chrome, Edge or another Chromium browser, Firefox 151 or newer)
-with the **[web flasher](https://bseibold.github.io/openebus/)**, or
+with the **[web flasher](https://bseibold.github.io/openebus/install/)**, or
 build it yourself with Rust:
 
 ```sh
@@ -86,12 +86,18 @@ The full walk-through, including the daemon, is in
 
 ## Documentation
 
-All of it is also on the web as one book, with search:
-**[bseibold.github.io/openebus/docs](https://bseibold.github.io/openebus/docs/)**.
+The project's website, **[bseibold.github.io/openebus](https://bseibold.github.io/openebus/)**,
+has the installer, the firmware downloads, the user documentation as one
+book with search ([/docs](https://bseibold.github.io/openebus/docs/)), a 3D
+view of the Raspberry Pi Zero enclosure and the
+[Rust API documentation](https://bseibold.github.io/openebus/rust/). The
+developer documentation below is read here on GitHub.
 
 | Document | For |
 |---|---|
 | [Getting started](docs/getting-started.md) | from flashing to values in InfluxDB or Home Assistant |
+| [Home Assistant without a server](docs/home-assistant.md) | values over MQTT straight from the adapter |
+| [Questions and answers](docs/faq.md) | hardware, safety, updates, the project |
 | [eBUS basics](docs/ebus-basics.md) | how the bus works, how to read a telegram |
 | [Flashing by hand](docs/manual-flashing.md) | esptool and the [download page](https://bseibold.github.io/openebus/downloads/): files, offsets, download mode |
 | [The adapter](docs/adapter.md) | web interface, console, LEDs, password, sending, updates, troubleshooting |

@@ -71,7 +71,7 @@ Connect USB and open the serial port with any terminal program (`picocom`,
 the WiFi setup access point is open, and shows the log.
 
 The same port speaks [Improv Wi-Fi](https://www.improv-wifi.com/serial/),
-which the [web flasher](https://bseibold.github.io/openebus/) uses to set
+which the [web flasher](https://bseibold.github.io/openebus/install/) uses to set
 up the WiFi: device info, the networks seen by the setup scan, and the
 network to join. Without a saved network the adapter joins it at once and
 reports its address, without a restart (the WiFi manager's setup mode,

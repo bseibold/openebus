@@ -11,7 +11,7 @@ usage: tools/pages/build_flasher.py <site> <boot-dir> <esp-web-tools-dir> <repos
   <esp-web-tools-dir>  dist/web of the esp-web-tools npm package
   <repository>         owner/name on GitHub, for the links to the source
 
-Writes <site>/index.html (the flasher page), <site>/downloads/index.html (the
+Writes <site>/install/index.html (the flasher page), <site>/downloads/index.html (the
 same files to download for flashing by hand, with checksums),
 <site>/flash/ (one ESP Web Tools manifest per board and channel, the boot
 files, an empty otadata) and <site>/flash/esp-web-tools/ (the installer,
@@ -29,6 +29,9 @@ import re
 import shutil
 import sys
 from pathlib import Path
+
+from build_enclosure import file_links
+from common import SCRIPT, STYLE, footer, header, t
 
 APP_OFFSET = 0x10000
 OTADATA_OFFSET = 0x200000
@@ -101,14 +104,10 @@ def main() -> None:
             print(f"flasher: {board} {channel} {version}")
     if not entries:
         print("flasher: no published images (the page says so)")
-    (site / "index.html").write_text(page(entries, repository))
+    (site / "install").mkdir(exist_ok=True)
+    (site / "install" / "index.html").write_text(page(entries, repository))
     (site / "downloads").mkdir(exist_ok=True)
     (site / "downloads" / "index.html").write_text(downloads_page(site, entries, repository))
-
-
-def t(en: str, de: str) -> str:
-    """Both languages; the page shows one (data-ui on <html>)."""
-    return f'<span lang="en">{en}</span><span lang="de">{de}</span>'
 
 
 def page(entries, repository: str) -> str:
@@ -127,7 +126,7 @@ def page(entries, repository: str) -> str:
             _, _, version, _, file, *_ = found[0]
             cls = "primary" if channel == "release" else ""
             cells.append(
-                f'<td data-channel="{channel}"><esp-web-install-button manifest="flash/{html.escape(file)}">'
+                f'<td data-channel="{channel}"><esp-web-install-button manifest="../flash/{html.escape(file)}">'
                 f'<button slot="activate" class="{cls}">{t("Install", "Installieren")}</button>'
                 f'<span slot="unsupported" class="muted">–</span>'
                 f'<span slot="not-allowed" class="muted">–</span>'
@@ -147,8 +146,11 @@ def page(entries, repository: str) -> str:
             + t("No firmware is published yet.", "Noch keine Firmware veröffentlicht.")
             + "</td></tr>"
         )
-    repo = html.escape(repository)
-    return TEMPLATE.replace("{{rows}}", "\n".join(rows)).replace("{{repo}}", repo)
+    return (
+        TEMPLATE.replace("{{rows}}", "\n".join(rows))
+        .replace("{{header}}", header("install", "../", repository))
+        .replace("{{footer}}", footer("../", repository, ESP_WEB_TOOLS))
+    )
 
 
 TEMPLATE = """<!doctype html>
@@ -156,100 +158,15 @@ TEMPLATE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>openebus flasher</title>
-<script type="module" src="flash/esp-web-tools/install-button.js"></script>
+<title>openebus – install the firmware</title>
+<script type="module" src="../flash/esp-web-tools/install-button.js"></script>
+{{style}}
 <style>
-  /* the look of the adapter's web interface (firmware-ui/src/app.css) */
-  :root {
-    --bg: #f4f6f8; --surface: #ffffff; --surface-2: #eef1f4; --text: #17202a;
-    --text-muted: #4d5b69; --border: #d3dae1; --accent: #0b6bcb; --accent-text: #ffffff;
-    --focus: #0b6bcb; --warn: #8a5a00; --warn-bg: #fdf0cf; --bad: #b3261e; --bad-bg: #fbe3e1;
-    --radius: 10px; --gap: 16px; color-scheme: light;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #11161b; --surface: #1a2128; --surface-2: #232c35; --text: #e8edf2;
-      --text-muted: #a5b2bf; --border: #35414d; --accent: #5aa6f5; --accent-text: #0a1520;
-      --focus: #8fc2fa; --warn: #f0c35a; --warn-bg: #3d3015; --bad: #ff8d84; --bad-bg: #44211e;
-      color-scheme: dark;
-    }
-  }
-  *, *::before, *::after { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  html[data-ui="en"] [lang="de"], html[data-ui="de"] [lang="en"] { display: none; }
-  h1, h2 { line-height: 1.2; margin: 0; }
-  h1 { font-size: 1.5rem; }
-  h2 { font-size: 1.05rem; margin-bottom: 10px; }
-  a { color: var(--accent); }
-  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
-  p { margin: 0; }
-  .muted { color: var(--text-muted); }
-  .num { font-variant-numeric: tabular-nums; }
-  code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }
-  .top { background: var(--surface); border-bottom: 1px solid var(--border); }
-  .inner { max-width: 1100px; margin: 0 auto; padding: 8px 16px; display: flex; flex-wrap: wrap;
-    align-items: center; gap: 6px 20px; }
-  .brand { font-size: 1.15rem; }
-  nav ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
-  nav a { display: block; padding: 6px 12px; border-radius: 6px; text-decoration: none;
-    color: var(--text); font-weight: 600; }
-  nav a:hover { background: var(--surface-2); }
-  .language { margin-left: auto; font: inherit; font-size: 0.8rem; font-weight: 600;
-    padding: 1px 9px; border-radius: 999px; min-height: 0; }
-  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: var(--gap); }
-  .grid { display: grid; gap: var(--gap);
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 14px 16px; min-width: 0; }
-  .badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 0.8rem;
-    font-weight: 600; background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
-    white-space: nowrap; vertical-align: middle; }
-  .badge.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
-  .badges { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
-  button { font: inherit; font-weight: 600; cursor: pointer; min-height: 38px; padding: 6px 14px;
-    border-radius: 6px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-  td[data-channel] button { white-space: nowrap; }
-  td.muted[data-channel] { white-space: nowrap; }
-  .ver { font-size: 0.8rem; margin-top: 3px; overflow-wrap: anywhere; }
-  .banner { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn);
-    font-weight: 500; }
-  .banner[hidden] { display: none; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
-  thead th { border-top: 0; padding-top: 0; font-size: 0.85rem; color: var(--text-muted); }
-  tbody th { font-weight: 600; }
-  ol { margin: 0; padding-left: 1.3rem; display: grid; gap: 6px; }
-  footer { max-width: 1100px; margin: 0 auto; padding: 0 16px 24px; font-size: 0.85rem; }
-  @media (max-width: 560px) {
-    table, tbody, tr, th, td { display: block; }
-    thead { display: none; }
-    tr { border-top: 1px solid var(--border); padding: 8px 0; }
-    th, td { border: 0; padding: 4px 0; }
-    td[data-channel] { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
-    td[data-channel]::before { content: attr(data-channel); min-width: 4.5rem; font-size: 0.85rem;
-      font-weight: 600; color: var(--text-muted); }
-  }
+  main { max-width: 1100px; }
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="inner">
-    <span class="brand">openebus-<strong>flasher</strong></span>
-    <nav aria-label="Links">
-      <ul>
-        <li><a href="docs/">{{docs}}</a></li>
-        <li><a href="downloads/">{{downloads}}</a></li>
-        <li><a href="https://github.com/{{repo}}/releases">Releases</a></li>
-        <li><a href="https://github.com/{{repo}}">GitHub</a></li>
-      </ul>
-    </nav>
-    <button type="button" class="language" id="language"></button>
-  </div>
-</header>
+{{header}}
 
 <main>
   <p class="banner" id="unsupported" hidden>{{unsupported}}</p>
@@ -282,22 +199,10 @@ TEMPLATE = """<!doctype html>
   </div>
 </main>
 
-<footer class="muted">{{footer}}</footer>
+{{footer}}
 
+{{script}}
 <script>
-  const root = document.documentElement;
-  const button = document.getElementById("language");
-  const set = (lang) => {
-    root.dataset.ui = lang;
-    root.lang = lang;
-    button.textContent = lang === "de" ? "EN" : "DE";
-    try { localStorage.setItem("openebus-lang", lang); } catch {}
-  };
-  let saved = null;
-  try { saved = localStorage.getItem("openebus-lang"); } catch {}
-  const browser = (navigator.language || "en").toLowerCase().startsWith("de") ? "de" : "en";
-  set(saved === "de" || saved === "en" ? saved : browser);
-  button.addEventListener("click", () => set(root.dataset.ui === "de" ? "en" : "de"));
   const unsupported = document.getElementById("unsupported");
   if (unsupported && (!("serial" in navigator) || !window.isSecureContext)) {
     unsupported.hidden = false;
@@ -307,9 +212,14 @@ TEMPLATE = """<!doctype html>
 </html>
 """
 
+ESP_WEB_TOOLS = t(
+    'The installer is <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a> (Apache License 2.0).',
+    'Als Installer dient <a href="https://github.com/esphome/esp-web-tools">ESP Web Tools</a> (Apache License 2.0).',
+)
+
 TEXTS = {
-    "docs": t("Documentation", "Dokumentation"),
-    "downloads": t("Downloads", "Downloads"),
+    "style": STYLE,
+    "script": SCRIPT,
     "board": t("Board", "Board"),
     "install_title": t("Install the firmware over USB", "Firmware per USB installieren"),
     "unsupported": t(
@@ -341,10 +251,6 @@ TEXTS = {
     "channels": t(
         "<b>release</b> is the stable firmware, <b>beta</b> gets pre-releases and every stable release; both are signed offline with the project's release keys. <b>dev</b> is built from every change that passes the automatic tests, signed automatically with the development key: untested, for trying out new things. A dev adapter accepts release images too, an adapter on release or beta does not accept dev images. Adapters with automatic updates switched on fetch updates of their channel from this site.",
         "<b>release</b> ist die stabile Firmware. <b>beta</b> enthält Vorabversionen und jede stabile Version; beide sind offline mit den Release-Schlüsseln des Projekts signiert. <b>dev</b> wird aus jeder Änderung gebaut, die die automatischen Tests besteht, und automatisch mit dem Entwicklungsschlüssel signiert – ungetestet, zum Ausprobieren neuer Funktionen. Ein Adapter auf dev akzeptiert auch Release-Images; ein Adapter auf release oder beta akzeptiert keine Dev-Images. Adapter mit aktivierten automatischen Updates beziehen die Updates ihres Kanals von dieser Seite.",
-    ),
-    "footer": t(
-        "openebus is free software under the GNU GPL version 3. The installer is <a href=\"https://github.com/esphome/esp-web-tools\">ESP Web Tools</a> (Apache License 2.0).",
-        "openebus ist freie Software unter der GNU GPL Version 3. Als Installer dient <a href=\"https://github.com/esphome/esp-web-tools\">ESP Web Tools</a> (Apache License 2.0).",
     ),
 }
 for key, value in TEXTS.items():
@@ -410,13 +316,11 @@ def downloads_page(site: Path, entries, repository: str) -> str:
             + t("No firmware is published yet.", "Noch keine Firmware veröffentlicht.")
             + "</td></tr>"
         )
-    style = re.search(r"<style>.*?</style>", TEMPLATE, re.S).group(0)
-    script = re.findall(r"<script>.*?</script>", TEMPLATE, re.S)[-1]
     out = (
-        DOWNLOADS_TEMPLATE.replace("{{style}}", style)
-        .replace("{{script}}", script)
-        .replace("{{rows}}", "\n".join(rows))
-        .replace("{{repo}}", html.escape(repository))
+        DOWNLOADS_TEMPLATE.replace("{{rows}}", "\n".join(rows))
+        .replace("{{enclosure_files}}", file_links("../enclosure/files/"))
+        .replace("{{header}}", header("downloads", "../", repository))
+        .replace("{{footer}}", footer("../", repository))
     )
     for key, value in {**TEXTS, **DOWNLOAD_TEXTS}.items():
         out = out.replace("{{" + key + "}}", value)
@@ -436,6 +340,11 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
   .files .num { white-space: nowrap; }
   .files li > a { overflow-wrap: anywhere; }
   details { margin-top: 10px; }
+  .parts-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
+  .parts-files li { font-weight: 600; }
+  .parts-files div { font-weight: 400; }
+  .parts-files .size { color: var(--text-muted); font-size: 0.85rem; }
   summary { cursor: pointer; font-weight: 600; }
   pre { margin: 6px 0 0; padding: 10px 12px; overflow-x: auto; background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 8px; }
@@ -450,20 +359,7 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="inner">
-    <span class="brand">openebus-<strong>downloads</strong></span>
-    <nav aria-label="Links">
-      <ul>
-        <li><a href="../">{{flasher}}</a></li>
-        <li><a href="../docs/">{{docs}}</a></li>
-        <li><a href="https://github.com/{{repo}}/releases">Releases</a></li>
-        <li><a href="https://github.com/{{repo}}">GitHub</a></li>
-      </ul>
-    </nav>
-    <button type="button" class="language" id="language"></button>
-  </div>
-</header>
+{{header}}
 
 <main>
   <section class="card">
@@ -492,9 +388,15 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
       <p>{{dl_check}}</p>
     </section>
   </div>
+
+  <section class="card" id="enclosure">
+    <h2>{{enc_title}}</h2>
+    <p class="muted" style="margin-bottom:10px">{{enc_intro}}</p>
+    {{enclosure_files}}
+  </section>
 </main>
 
-<footer class="muted">{{footer}}</footer>
+{{footer}}
 
 {{script}}
 </body>
@@ -502,7 +404,6 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
 """
 
 DOWNLOAD_TEXTS = {
-    "flasher": t("Web flasher", "Web-Flasher"),
     "channel": t("Channel", "Kanal"),
     "version": t("Version", "Version"),
     "files": t("Files", "Dateien"),
@@ -529,6 +430,11 @@ DOWNLOAD_TEXTS = {
         'Download-Modus, saubere Neuinstallation, serielle Konsole und Fehlersuche: <a href="../docs/manual-flashing.html">Anleitung zum manuellen Flashen</a>.',
     ),
     "dl_check_title": t("Check the download", "Download prüfen"),
+    "enc_title": t("3D-printable enclosure for the Raspberry Pi Zero versions", "3D-druckbares Gehäuse für die Raspberry-Pi-Zero-Versionen"),
+    "enc_intro": t(
+        'For the openebus adapters as Raspberry Pi Zero HATs (basic and plus), with or without the Pi. STL to print (the lids lie upside down, ready to print), STEP to edit. The boards are still being designed and nothing has been printed and tested yet. See them in the <a href="../enclosure/">3D view</a>.',
+        'Für die openebus-Adapter als Raspberry-Pi-Zero-HAT (basic und plus), mit oder ohne Pi. STL zum Drucken (die Deckel liegen kopfüber, druckfertig), STEP zum Bearbeiten. Die Platinen sind noch in Arbeit, gedruckt und getestet ist noch nichts. Ansehen in der <a href="../enclosure/">3D-Ansicht</a>.',
+    ),
     "dl_check": t(
         "Compare the SHA-256 of the files with the values shown. The firmware is also signed: <code>openebus image verify --trust &lt;key&gt; &lt;file&gt;</code> checks the signature against a public key from <code>firmware/keys</code> in the repository (release and beta images: a release key, dev images: the dev key). The adapter checks the signature itself and refuses an image it does not trust.",
         "Die SHA-256-Werte der Dateien mit den angezeigten vergleichen. Die Firmware ist außerdem signiert: <code>openebus image verify --trust &lt;Schlüssel&gt; &lt;Datei&gt;</code> prüft die Signatur gegen einen öffentlichen Schlüssel aus <code>firmware/keys</code> im Repository (Release- und Beta-Images: ein Release-Schlüssel, Dev-Images: der Dev-Schlüssel). Der Adapter prüft die Signatur selbst und weist ein Image ab, dem er nicht vertraut.",

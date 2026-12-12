@@ -28,7 +28,7 @@ flowchart LR
 ## 1. Flash the firmware
 
 Once per adapter, over USB. The easiest way is the **web flasher**:
-<https://bseibold.github.io/openebus/> in a desktop browser with Web Serial
+<https://bseibold.github.io/openebus/install/> in a desktop browser with Web Serial
 (see above). Choose the board and the channel (`release`, `beta` for
 pre-releases, or `dev` for the newest untested changes),
 select the adapter's serial port, done: the installer switches the chip into

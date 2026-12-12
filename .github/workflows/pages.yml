@@ -1,8 +1,11 @@
 # The project's GitHub Pages site: the update server
 # (https://<owner>.github.io/openebus/updates/<board>/<channel>/manifest.json
 # and the image, as the adapters fetch them, docs/updates.md), the web
-# flasher (index.html, tools/pages/build_flasher.py) and the documentation
-# (docs/, tools/pages/build_docs.py, mdBook). Rebuilt as a whole when CI
+# flasher (install/, tools/pages/build_flasher.py), the documentation
+# (docs/, tools/pages/build_docs.py, mdBook), the 3D view of the Pi Zero
+# enclosure (enclosure/, tools/pages/build_enclosure.py), the Rust API
+# documentation (rust/, cargo doc) and the homepage (index.html,
+# tools/pages/build_home.py). Rebuilt as a whole when CI
 # passed on main (new dev images) and by hand on main: tools/release.sh starts
 # it after publishing a release (docs/releases.md). Always from main: GitHub
 # Pages marks a deployment made from a tag (the ref of a release event) as
@@ -160,6 +163,18 @@ jobs:
           tar xzf esp-web-tools-10.5.2.tgz
           cp package/LICENSE package/dist/web/LICENSE
           python3 tools/pages/build_flasher.py site boot package/dist/web "$GITHUB_REPOSITORY"
+      - name: 3D view of the Raspberry Pi Zero enclosure
+        run: |
+          # three.js, pinned, served from this site (no CDN)
+          mkdir three && npm pack three@0.187.0 --silent --pack-destination three
+          tar xzf three/three-0.187.0.tgz -C three
+          python3 tools/pages/build_enclosure.py site three/package "$GITHUB_REPOSITORY"
+      - name: Rust API documentation
+        run: |
+          cargo doc --no-deps --workspace --locked
+          cp -r target/doc site/rust
+      - name: Homepage
+        run: python3 tools/pages/build_home.py site "$GITHUB_REPOSITORY"
       - name: Documentation
         run: python3 tools/pages/build_docs.py site/docs "$GITHUB_REPOSITORY"
       - uses: actions/configure-pages@v6

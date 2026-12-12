@@ -51,9 +51,18 @@ beta. Without any image it still deploys the flasher page ("no firmware
 published yet"). Automatic updates are
 off on the adapters by default; the server is only the preset.
 
-**The web flasher** is the start page of the same site
-(`https://bseibold.github.io/openebus/`, made by
-`tools/pages/build_flasher.py`): one install button per board and channel,
+**The homepage** of the same site (`https://bseibold.github.io/openebus/`,
+`tools/pages/build_home.py`) is for users: what openebus is, what it needs,
+how to start, with links to the installer, the downloads, the documentation
+and the 3D view of the Raspberry Pi Zero enclosure (`/enclosure/`,
+`tools/pages/build_enclosure.py`, the files of
+`hardware/rpi0-enclosure/enclosure.py --web` with three.js served from the
+site). Developers get the source on GitHub and the Rust API documentation
+(`/rust/`, `cargo doc` of the workspace). The pages share their look,
+header and footer (`tools/pages/common.py`); they are in English and
+German.
+
+**The web flasher** is on `/install/` (`tools/pages/build_flasher.py`): one install button per board and channel,
 (release, beta, dev) using [ESP Web Tools](https://github.com/esphome/esp-web-tools) (pinned
 version, served from the site itself, no CDN). A USB install writes what
 `tools/flash.sh` writes: bootloader and partition table at `0x0` (the
@@ -68,14 +77,17 @@ download mode across the installer's reset (the strapping pins are read
 only on power-on and RTC watchdog resets; esptool-js has no watchdog reset
 for the C3), so the page says to replug it.
 The same files for flashing by hand, with checksums, are on `/downloads/`
-(`downloads_page()` in the same script; [manual-flashing.md](manual-flashing.md)).
+(`downloads_page()` in the same script; [manual-flashing.md](manual-flashing.md)),
+with the STL and STEP files of the Raspberry Pi Zero enclosure
+(`hardware/rpi0-enclosure/`, `PARTS` in `tools/pages/build_enclosure.py`;
+the 3D view links to them too).
 The development boards `devkit-c3` and `devkit-c6` appear on the page only if a build of them
 is published: the dev builds include them, the release builds do not.
 
 **The documentation** is on the same site
-(`https://bseibold.github.io/openebus/docs/`): the `README`, `docs/*.md` and
-the READMEs of the daemon, the device library, the keys and the hardware as
-one book (`tools/pages/build_docs.py`, [mdBook](https://rust-lang.github.io/mdBook/)
+(`https://bseibold.github.io/openebus/docs/`): the user documentation
+(`docs/introduction.md` as its start page, the user guides in `docs/` and
+the READMEs of the daemon and the device library) as one book (`tools/pages/build_docs.py`, [mdBook](https://rust-lang.github.io/mdBook/)
 with mdbook-mermaid for the diagrams, mermaid.js served from the site). It is
 rebuilt with the site, so it follows `main`: a documentation change is
 online once CI passed. Links between the files become links between the

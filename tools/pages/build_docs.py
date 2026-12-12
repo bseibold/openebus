@@ -8,7 +8,8 @@ usage: tools/pages/build_docs.py <out-dir> <repository>
 
 Needs `mdbook` and `mdbook-mermaid` in PATH (the versions of
 .github/workflows/pages.yml). The book is assembled in a temporary directory
-from README.md, docs/*.md and the READMEs of some directories (CHAPTERS);
+from the user documentation in docs/*.md and the READMEs of some
+directories (CHAPTERS; the developer documentation stays on GitHub);
 links between them are rewritten to the book's pages, links to anything else
 in the repository go to GitHub. Mermaid diagrams are rendered in the browser
 by mermaid.js, served from the site itself (no CDN). See docs/releases.md.
@@ -25,48 +26,48 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# (part title or None, [(repository path, page name in the book)])
+# (part title or None, [(repository path, page name in the book)]). The book
+# is for users; developers get the source on GitHub (links to files that are
+# not in the book go there) and the Rust API documentation (rust/).
 CHAPTERS = [
-    (None, [("README.md", "index.md")]),
+    (None, [("docs/introduction.md", "index.md")]),
     (
-        "Using openebus",
+        "Getting started",
         [
             ("docs/getting-started.md", "getting-started.md"),
+            ("docs/home-assistant.md", "home-assistant.md"),
             ("docs/manual-flashing.md", "manual-flashing.md"),
+        ],
+    ),
+    (
+        "The adapter",
+        [
             ("docs/adapter.md", "adapter.md"),
             ("docs/updates.md", "updates.md"),
             ("docs/firmware-signing.md", "firmware-signing.md"),
-            ("docs/standalone.md", "standalone.md"),
+        ],
+    ),
+    (
+        "Host software and definitions",
+        [
             ("openebus-daemon/README.md", "daemon.md"),
             ("definitions/FORMAT.md", "definitions.md"),
             ("definitions/README.md", "device-library.md"),
-            ("docs/selling-devices.md", "selling-devices.md"),
         ],
     ),
     (
-        "How it works",
+        "Background",
         [
             ("docs/ebus-basics.md", "ebus-basics.md"),
-            ("docs/architecture.md", "architecture.md"),
-            ("docs/websocket-api.md", "websocket-api.md"),
-        ],
-    ),
-    (
-        "Development",
-        [
-            ("docs/development.md", "development.md"),
-            ("docs/releases.md", "releases.md"),
-            ("firmware/keys/README.md", "firmware-keys.md"),
-            ("hardware/README.md", "hardware.md"),
-            ("CONTRIBUTING.md", "contributing.md"),
-            ("docs/todo.md", "todo.md"),
+            ("docs/faq.md", "faq.md"),
+            ("docs/selling-devices.md", "selling-devices.md"),
         ],
     ),
 ]
 
 PAGES = {src: page for _, chapters in CHAPTERS for src, page in chapters}
 # titles in the table of contents other than the file's first heading
-TITLES = {"definitions/README.md": "Device library"}
+TITLES = {"definitions/README.md": "Device library", "docs/introduction.md": "Introduction"}
 
 # [text](target) and [label]: target, outside code
 INLINE_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)\)")
@@ -160,6 +161,7 @@ command = "mdbook-mermaid"
 git-repository-url = "https://github.com/{repository}"
 site-url = "/{name}/docs/"
 additional-css = ["openebus.css"]
+additional-js = ["openebus.js"]
 default-theme = "light"
 preferred-dark-theme = "navy"
 """
@@ -167,6 +169,20 @@ preferred-dark-theme = "navy"
 # the accent of the adapter's web interface (firmware-ui/src/app.css)
 CSS = """:root { --links: #0b6bcb; --sidebar-active: #0b6bcb; }
 .navy, .coal, .ayu { --links: #5aa6f5; --sidebar-active: #5aa6f5; }
+"""
+
+# the book's title links to the site's homepage
+JS = """(() => {
+  const title = document.querySelector(".menu-title");
+  if (!title || title.closest("a")) return;
+  const a = document.createElement("a");
+  a.href = path_to_root + "../";
+  a.title = "openebus homepage";
+  a.style.color = "inherit";
+  a.style.textDecoration = "none";
+  title.replaceWith(a);
+  a.appendChild(title);
+})();
 """
 
 
@@ -187,6 +203,7 @@ def main() -> None:
         name = repository.split("/")[-1]
         (book / "book.toml").write_text(BOOK_TOML.format(repository=repository, name=name))
         (book / "openebus.css").write_text(CSS)
+        (book / "openebus.js").write_text(JS)
         # mermaid.js and its init script into the book, registered in book.toml
         subprocess.run(["mdbook-mermaid", "install", str(book)], check=True)
         if out.exists():
