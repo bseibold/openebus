@@ -24,6 +24,8 @@ See docs/releases.md.
 
 import hashlib
 import html
+import time
+from collections import Counter
 import json
 import re
 import shutil
@@ -44,10 +46,13 @@ BOARDS = {
     "ebus-c6": ("eBUS Adapter C6 Shield / C6 Stick", "ESP32-C6", False),
     "ebus-c5": ("eBUS Adapter C5 Shield", "ESP32-C5", False),
     # development boards: shown only if a build of them is published
-    "devkit-c3": ("ESP32-C3 development board (no eBUS hardware)", "ESP32-C3", True),
-    "devkit-c6": ("ESP32-C6 development board (no eBUS hardware)", "ESP32-C6", True),
+    "devkit-c3": ("ESP32-C3 development board", "ESP32-C3", True),
+    "devkit-c6": ("ESP32-C6 development board", "ESP32-C6", True),
 }
 CHANNELS = ("release", "beta", "dev")
+# the downloads page's preselected tab (if it has builds, else the first);
+# beta until the first release, then switch to release by hand
+DEFAULT_CHANNEL = "beta"
 
 
 def main() -> None:
@@ -100,7 +105,8 @@ def main() -> None:
             }
             file = f"{board}-{channel}.json"
             (flash / file).write_text(json.dumps(manifest, indent=2) + "\n")
-            entries.append((board, channel, version, m["commit"], file, m["file"], boot_name))
+            entries.append((board, channel, version, m["commit"], file, m["file"], boot_name,
+                            m.get("build_time", 0)))
             print(f"flasher: {board} {channel} {version}")
     if not entries:
         print("flasher: no published images (the page says so)")
@@ -266,58 +272,145 @@ def size_text(path: Path) -> str:
     return f"{n / 1024 / 1024:.2f} MB" if n >= 1024 * 1024 else f"{n / 1024:.0f} KB"
 
 
+# the board groups of the downloads page, by the start of the board id; the
+# last one (development boards) is folded away
+BOARD_GROUPS = (
+    ("", t("openebus adapters", "openebus-Adapter")),
+    ("ebus-", t("eBUS Adapter (third party, adapter.ebusd.eu)", "eBUS Adapter (Drittanbieter, adapter.ebusd.eu)")),
+    ("devkit-", t("Development boards (no eBUS hardware)", "Entwicklungsboards (ohne eBUS-Hardware)")),
+)
+
+CHANNEL_TEXTS = {
+    "release": t(
+        "The stable firmware, signed offline with a release key. Use this one.",
+        "Die stabile Firmware, offline mit einem Release-Schlüssel signiert. Die richtige Wahl.",
+    ),
+    "beta": t(
+        "Pre-releases and every stable release, signed offline with a release key.",
+        "Vorabversionen und jede stabile Version, offline mit einem Release-Schlüssel signiert.",
+    ),
+    "dev": t(
+        "Built from every change that passes the automatic tests, signed with the development key: untested, for trying out new things. An adapter on dev also takes release images; one on release or beta never takes dev images.",
+        "Aus jeder Änderung gebaut, die die automatischen Tests besteht, mit dem Entwicklungsschlüssel signiert: ungetestet, zum Ausprobieren. Ein Adapter auf dev nimmt auch Release-Images; einer auf release oder beta nie Dev-Images.",
+    ),
+}
+
+
+def board_group(board: str) -> int:
+    """Index in BOARD_GROUPS: the first whose prefix matches, else the catch-all."""
+    for i, (prefix, _) in enumerate(BOARD_GROUPS):
+        if prefix and board.startswith(prefix):
+            return i
+    return next(i for i, (prefix, _) in enumerate(BOARD_GROUPS) if not prefix)
+
+
+# stands for the site's address in the commands: the build writes the GitHub
+# Pages address; the page's script puts in the one it is served from
+SITE_PLACEHOLDER = "\x00SITE\x00"
+
+
+def command_box(command: str, site_url: str) -> str:
+    """A command line with a copy button (shown by the page's script)."""
+    text = html.escape(command).replace(SITE_PLACEHOLDER, f'<span class="site">{html.escape(site_url)}</span>')
+    return (
+        f'<div class="cmd"><pre><code>{text}</code></pre>'
+        f'<button type="button" class="copy" hidden>{t("Copy", "Kopieren")}</button></div>'
+    )
+
+
 def downloads_page(site: Path, entries, repository: str) -> str:
-    """The files of every published build, for flashing by hand (docs/manual-flashing.md)."""
-    rows = []
-    for board, (name, family, tested) in BOARDS.items():
-        chip = family.lower().replace("-", "")
-        for channel in CHANNELS:
-            found = [e for e in entries if e[0] == board and e[1] == channel]
-            if not found:
+    """The files of every published build, for flashing by hand
+    (docs/manual-flashing.md): a tab per channel, a row per board."""
+    owner, _, name = repository.partition("/")
+    site_url = f"https://{owner}.github.io/{name}/"
+    channels = [c for c in CHANNELS if any(e[1] == c for e in entries)]
+    tabs, panels = [], []
+    for channel in channels:
+        found = {e[0]: e for e in entries if e[1] == channel}
+        # the channel's version: what most boards have (normally all)
+        version, _ = Counter(e[2] for e in found.values()).most_common(1)[0]
+        ref = next(e for e in found.values() if e[2] == version)
+        built = time.strftime("%Y-%m-%d", time.gmtime(ref[7])) if ref[7] else ""
+        default = DEFAULT_CHANNEL if DEFAULT_CHANNEL in channels else channels[0]
+        checked = " checked" if channel == default else ""
+        tabs.append(
+            f'<input type="radio" name="channel" id="ch-{channel}" value="{channel}"{checked}>'
+            f'<label for="ch-{channel}">{channel} <span class="num muted">{html.escape(version)}</span></label>'
+        )
+        groups = [[] for _ in BOARD_GROUPS]
+        for board, (name, family, tested) in BOARDS.items():
+            if board not in found:
                 continue
-            _, _, version, commit, _, app_name, boot_name = found[0]
-            files = [
-                (f"../updates/{board}/{channel}/{app_name}", app_name, site / "updates" / board / channel / app_name, "0x10000",
-                 t("the signed firmware", "die signierte Firmware")),
-                (f"../flash/{boot_name}", boot_name, site / "flash" / boot_name, "0x0",
-                 t("bootloader and partition table", "Bootloader und Partitionstabelle")),
-                ("../flash/otadata-empty.bin", "otadata-empty.bin", site / "flash" / "otadata-empty.bin", "0x200000",
-                 t("empty otadata, so the chip starts the new firmware", "leere otadata, damit der Chip die neue Firmware startet")),
-            ]
-            items = []
-            for href, label, path, offset, what in files:
-                items.append(
-                    f'<li><a href="{html.escape(href)}" download>{html.escape(label)}</a> '
-                    f'<span class="muted num">{size_text(path)} · {offset}</span>'
-                    f'<div class="muted">{what}</div>'
-                    f'<div class="sha"><code>sha256 {sha256(path)}</code></div></li>'
-                )
-            command = (
+            _, _, ver, commit, _, app_name, boot_name, _ = found[board]
+            chip = family.lower().replace("-", "")
+            app = (f"../updates/{board}/{channel}/{app_name}", site / "updates" / board / channel / app_name)
+            boot = (f"../flash/{boot_name}", site / "flash" / boot_name)
+            badges = f'<span class="badge">{family}</span>'
+            if not tested:
+                badges += f' <span class="badge warn">{t("untested board file", "ungetestete Board-Datei")}</span>'
+            if ver != version:
+                badges += f' <span class="badge num">{html.escape(ver)}</span>'
+            otadata = ("../flash/otadata-empty.bin", site / "flash" / "otadata-empty.bin")
+            files = (
+                (app, app_name, "0x10000", t("Firmware", "Firmware")),
+                (boot, boot_name, "0x0", t("Bootloader and partition table", "Bootloader und Partitionstabelle")),
+                (otadata, "otadata-empty.bin", "0x200000",
+                 t("Empty otadata, so the chip starts the new firmware", "Leere otadata, damit der Chip die neue Firmware startet")),
+            )
+            items = "".join(
+                f'<li>{what}: <a href="{html.escape(href)}" download>{html.escape(label)}</a> '
+                f'<span class="muted num">{size_text(path)} · {offset}</span>'
+                f'<div class="sha"><code>sha256 {sha256(path)}</code></div></li>'
+                for (href, path), label, offset, what in files
+            )
+            fetch = "curl -fL" + "".join(
+                f" \\\n  -O {SITE_PLACEHOLDER}{href[3:]}" for (href, _), *_ in files
+            )
+            fetch += "\nsha256sum -c <<'EOF'\n" + "".join(
+                f"{sha256(path)}  {label}\n" for (_, path), label, *_ in files
+            ) + "EOF"
+            flash_cmd = (
                 f"esptool --chip {chip} --port /dev/ttyUSB0 write_flash \\\n"
                 f"  0x0 {boot_name} \\\n"
                 f"  0x10000 {app_name} \\\n"
                 f"  0x200000 otadata-empty.bin"
             )
-            badges = f'<span class="badge">{family}</span>'
-            if not tested:
-                badges += f' <span class="badge warn">{t("untested board file", "ungetestete Board-Datei")}</span>'
-            rows.append(
-                f'<tr><th scope="row">{html.escape(name)}<div class="badges">{badges}</div></th>'
-                f'<td data-col="channel">{channel}</td>'
-                f'<td class="num" data-col="version">{html.escape(version)}'
-                f'<div class="muted"><code>{html.escape(commit[:8])}</code></div></td>'
-                f'<td><ul class="files">{"".join(items)}</ul>'
-                f'<details><summary>{t("esptool command", "esptool-Befehl")}</summary>'
-                f"<pre><code>{html.escape(command)}</code></pre></details></td></tr>"
+            groups[board_group(board)].append(
+                f'<details class="board"><summary>'
+                f'<span class="name">{html.escape(name)}<span class="badges">{badges}</span></span>'
+                f'<span class="more muted">{t("Files, commands", "Dateien, Befehle")}</span>'
+                f'</summary><div class="body"><ul class="sums">{items}</ul>'
+                f'<h4>{t("Download and check (Linux, macOS)", "Herunterladen und prüfen (Linux, macOS)")}</h4>'
+                f"{command_box(fetch, site_url)}"
+                f'<h4>{t("Flash (in download mode; your serial port)", "Flashen (im Download-Modus; eigener serieller Port)")}</h4>'
+                f"{command_box(flash_cmd, site_url)}</div></details>"
             )
-    if not rows:
-        rows.append(
-            '<tr><td colspan="4" class="muted">'
-            + t("No firmware is published yet.", "Noch keine Firmware veröffentlicht.")
-            + "</td></tr>"
+        body = []
+        for i, ((_, title), rows) in enumerate(zip(BOARD_GROUPS, groups)):
+            if not rows:
+                continue
+            if i == len(BOARD_GROUPS) - 1:
+                body.append(f'<details class="group"><summary><h3>{title} <span class="muted num">{len(rows)}</span></h3></summary>'
+                            f'{"".join(rows)}</details>')
+            else:
+                body.append(f'<div class="group"><h3>{title}</h3>{"".join(rows)}</div>')
+        meta = " · ".join(x for x in (
+            f'<b class="num">{html.escape(version)}</b>',
+            built and f'<span class="num">{built}</span>',
+            f'<a href="https://github.com/{html.escape(repository)}/commit/{html.escape(ref[3])}"><code>{html.escape(ref[3][:8])}</code></a>',
+        ) if x)
+        panels.append(
+            f'<div class="panel" data-channel="{channel}"><p class="meta">{meta}</p>'
+            f'<p class="muted">{CHANNEL_TEXTS.get(channel, "")}</p>{"".join(body)}</div>'
         )
+    if not panels:
+        firmware = '<p class="muted">' + t("No firmware is published yet.", "Noch keine Firmware veröffentlicht.") + "</p>"
+    else:
+        firmware = f'<div class="tabs" role="radiogroup">{"".join(tabs)}{"".join(panels)}</div>'
     out = (
-        DOWNLOADS_TEMPLATE.replace("{{rows}}", "\n".join(rows))
+        DOWNLOADS_TEMPLATE.replace("{{firmware}}", firmware)
+        .replace("{{tab_css}}", "\n".join(
+            f'  #ch-{c}:checked ~ .panel[data-channel="{c}"] {{ display: block; }}' for c in channels))
         .replace("{{enclosure_files}}", file_links("../enclosure/files/"))
         .replace("{{header}}", header("downloads", "../", repository))
         .replace("{{footer}}", footer("../", repository))
@@ -335,26 +428,57 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
 <title>openebus downloads</title>
 {{style}}
 <style>
-  .files { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .group { margin-top: 18px; }
+  .group h3 { margin: 0 0 2px; padding: 6px 12px; font-size: 0.95rem; background: var(--surface-2);
+    border-left: 3px solid var(--accent); border-radius: 4px 8px 8px 4px; }
+  .group details.board { margin-left: 14px; }
+  .group h3 + details.board, .group > summary + details.board { border-top: 0; }
+  .tabs > input { position: absolute; opacity: 0; pointer-events: none; }
+  .tabs > label { display: inline-flex; gap: 6px; align-items: baseline; padding: 6px 14px;
+    margin: 0 4px 0 0; border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+    font-weight: 600; }
+  .tabs > label:hover { border-color: var(--accent); }
+  .tabs > input:checked + label { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .tabs > input:checked + label .muted { color: inherit; opacity: 0.8; }
+  .tabs > input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .panel { display: none; margin-top: 12px; }
+{{tab_css}}
+  .meta { margin: 0 0 2px; }
+  details.board { border-top: 1px solid var(--border); }
+  details.board > summary { list-style: none; display: grid; align-items: center; gap: 4px 18px;
+    grid-template-columns: minmax(0, 1fr) auto; padding: 9px 4px; cursor: pointer; }
+  details.board > summary::-webkit-details-marker { display: none; }
+  details.board > summary:hover { background: var(--surface-2); }
+  .name { font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .name .badges { margin: 0; font-weight: 400; }
+  .more { font-size: 0.85rem; white-space: nowrap; }
+  .more::after { content: " ▸"; }
+  details.board[open] .more::after { content: " ▾"; }
+  .body { padding: 2px 4px 14px; }
+  .body h4 { margin: 12px 0 0; font-size: 0.85rem; color: var(--text-muted); }
+  .sums { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .sums a { overflow-wrap: anywhere; }
+  .cmd { position: relative; }
+  .cmd pre { padding-right: 84px; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: 0.8rem; padding: 3px 10px; }
   .sha { font-size: 0.75rem; word-break: break-all; }
-  .files .num { white-space: nowrap; }
-  .files li > a { overflow-wrap: anywhere; }
-  details { margin-top: 10px; }
+  details.group > summary { list-style: none; cursor: pointer; }
+  details.group > summary::-webkit-details-marker { display: none; }
+  details.group > summary h3::after { content: " ▸"; }
+  details.group[open] > summary h3::after { content: " ▾"; }
   .parts-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
   .parts-files li { font-weight: 600; }
   .parts-files div { font-weight: 400; }
   .parts-files .size { color: var(--text-muted); font-size: 0.85rem; }
-  summary { cursor: pointer; font-weight: 600; }
   pre { margin: 6px 0 0; padding: 10px 12px; overflow-x: auto; background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 8px; }
-  @media (max-width: 560px) {
-    td[data-col] { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
-    td[data-col]::before { min-width: 4.5rem; font-size: 0.85rem; font-weight: 600; color: var(--text-muted); }
-    td[data-col="channel"]::before { content: "channel"; }
-    td[data-col="version"]::before { content: "version"; }
-    html[data-ui="de"] td[data-col="channel"]::before { content: "Kanal"; }
-    html[data-ui="de"] td[data-col="version"]::before { content: "Version"; }
+  @media (max-width: 640px) {
+    details.board > summary { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+    .name, .more { flex-basis: 100%; }
+    .cmd { display: flex; flex-direction: column; }
+    .cmd pre { padding-right: 12px; }
+    .copy { position: static; order: -1; align-self: flex-end; margin-top: 6px; }
   }
 </style>
 </head>
@@ -362,15 +486,16 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
 {{header}}
 
 <main>
+  <section class="card" id="enclosure">
+    <h2>{{enc_title}}</h2>
+    <p class="muted" style="margin-bottom:10px">{{enc_intro}}</p>
+    {{enclosure_files}}
+  </section>
+
   <section class="card">
     <h2>{{dl_title}}</h2>
     <p class="muted" style="margin-bottom:10px">{{dl_intro}}</p>
-    <table>
-      <thead><tr><th>{{board}}</th><th>{{channel}}</th><th>{{version}}</th><th>{{files}}</th></tr></thead>
-      <tbody>
-{{rows}}
-      </tbody>
-    </table>
+    {{firmware}}
   </section>
 
   <div class="grid">
@@ -389,37 +514,66 @@ DOWNLOADS_TEMPLATE = """<!doctype html>
     </section>
   </div>
 
-  <section class="card" id="enclosure">
-    <h2>{{enc_title}}</h2>
-    <p class="muted" style="margin-bottom:10px">{{enc_intro}}</p>
-    {{enclosure_files}}
-  </section>
 </main>
 
 {{footer}}
 
 {{script}}
+<script>
+  // a link to downloads/#dev opens that channel's tab
+  (() => {
+    const tab = document.getElementById("ch-" + location.hash.slice(1));
+    if (tab) tab.checked = true;
+    document.querySelectorAll('.tabs > input').forEach((input) =>
+      input.addEventListener("change", () => history.replaceState(null, "", "#" + input.value)));
+    // the commands use the address this page is served from
+    const site = new URL("../", location.href).href;
+    document.querySelectorAll(".cmd .site").forEach((el) => { el.textContent = site; });
+    // copy buttons (the clipboard API needs https; else select and copy)
+    document.querySelectorAll(".cmd").forEach((box) => {
+      const button = box.querySelector(".copy");
+      const code = box.querySelector("code");
+      button.hidden = false;
+      const done = () => {
+        button.classList.add("primary");
+        setTimeout(() => button.classList.remove("primary"), 1200);
+      };
+      button.addEventListener("click", () => {
+        const text = code.textContent;
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(done);
+          return;
+        }
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        if (document.execCommand("copy")) done();
+        area.remove();
+      });
+    });
+  })();
+</script>
 </body>
 </html>
 """
 
 DOWNLOAD_TEXTS = {
-    "channel": t("Channel", "Kanal"),
-    "version": t("Version", "Version"),
-    "files": t("Files", "Dateien"),
     "dl_title": t("Firmware files for flashing by hand", "Firmware-Dateien zum manuellen Flashen"),
     "dl_intro": t(
-        "The same files the web flasher writes. Use them when your browser has no Web Serial or you prefer the command line.",
-        "Dieselben Dateien, die auch der Web-Flasher schreibt – für Browser ohne Web Serial oder für die Kommandozeile.",
+        "The same files the web flasher writes. Use them when your browser has no Web Serial or you prefer the command line. Pick a channel, then open your board.",
+        "Dieselben Dateien, die auch der Web-Flasher schreibt – für Browser ohne Web Serial oder für die Kommandozeile. Kanal wählen, dann das Board aufklappen.",
     ),
     "dl_how_title": t("Flashing by hand", "Manuell flashen"),
     "dl_how_1": t(
-        "Download the three files of one row into one folder.",
-        "Die drei Dateien einer Zeile in einen Ordner herunterladen.",
+        "Pick the channel and open your board: download its three files into one folder (or use the download command, which also checks them).",
+        "Kanal wählen und das Board aufklappen: seine drei Dateien in einen Ordner herunterladen (oder mit dem Download-Befehl, der sie auch prüft).",
     ),
     "dl_how_2": t(
-        "Put the chip into download mode and run the <code>esptool</code> command of that row with your serial port. It writes the bootloader at 0x0, the firmware at 0x10000 and an empty <code>otadata</code> at 0x200000; the settings (WiFi, password) are kept.",
-        "Chip in den Download-Modus versetzen und den <code>esptool</code>-Befehl der Zeile ausführen (den seriellen Port anpassen). Er schreibt den Bootloader nach 0x0, die Firmware nach 0x10000 und eine leere <code>otadata</code> nach 0x200000; die Einstellungen (WLAN, Passwort) bleiben erhalten.",
+        "Put the chip into download mode and run the board's <code>esptool</code> command with your serial port. It writes the bootloader at 0x0, the firmware at 0x10000 and an empty <code>otadata</code> at 0x200000; the settings (WiFi, password) are kept.",
+        "Chip in den Download-Modus versetzen und den <code>esptool</code>-Befehl des Boards ausführen (den seriellen Port anpassen). Er schreibt den Bootloader nach 0x0, die Firmware nach 0x10000 und eine leere <code>otadata</code> nach 0x200000; die Einstellungen (WLAN, Passwort) bleiben erhalten.",
     ),
     "dl_how_3": t(
         "Reset the chip, open the serial console and set up the WiFi (<code>wifi \"name\" \"password\"</code>), or join the access point <code>openebus-…</code>.",
