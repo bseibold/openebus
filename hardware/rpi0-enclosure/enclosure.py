@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """3D-printable snap-fit enclosures for the Raspberry Pi Zero boards
-(basic-rpi0, plus-rpi0): two bases shared by both, one lid for each board.
+(basic-rpi0, plus-rpi0): two bases and a lid, all shared by both.
 
 Run: uv run --with build123d --with shapely --with numpy python enclosure.py [--check] [--assembly]
      [--explode] [--web]   (--web needs npx: gltf-transform)
@@ -10,8 +10,7 @@ Reads the board outlines, footprint positions and 3D model sizes from
   openebus-rpi0-base.step / .stl        standalone: the board alone
   openebus-rpi0-base-pi.step / .stl     with a Raspberry Pi Zero below it
   openebus-rpi0-plate.step / .stl       mounting plate, for either base
-  openebus-plus-rpi0-lid.step / .stl    lids; the STL is flipped for printing
-  openebus-basic-rpi0-lid.step / .stl
+  openebus-rpi0-lid.step / .stl         lid; the STL is flipped for printing
   openebus-plus-rpi0-assembly.step      --assembly: board, Pi Zero, standoffs,
   openebus-basic-rpi0-assembly.step     Pi base and lid (for viewing)
   openebus-rpi0-base-pi-assembly.step   --assembly: Pi base, Pi Zero and plate
@@ -24,16 +23,19 @@ bounding boxes, the Pi Zero's outline and connectors) that would collide,
 for each board in each base with its lid.
 
 Both boards have the same outline, holes, USB-C (left edge), terminal block
-(front edge) and Pi socket, so the bases fit both; they differ above the
-board, hence the two lids. The tongue (the inner part of the base's wall)
-rises above the board and the lid's skirt slides over it and snaps onto bumps
-on its outer face. The lid holds the board down through ridges along the free
-stretches of its edges and posts on the ESP32's shield and on free spots of
-the board; it leaves room for the screw heads on the four holes. Left wall:
-USB-C. Front (bottom edge in KiCad): terminal block, open at the front and
-top. Light cells over the LEDs (print the lid in a translucent material);
-levers in the top for the buttons (plus: RESET and BOOT, basic: BOOT),
-labelled.
+(front edge) and Pi socket, so the bases fit both; the buttons (SW1 RESET,
+SW2 BOOT) and the light guides' keepout zones (around the LEDs, plus three,
+basic one) are at the same places too, so one lid fits both (the script
+stops if they differ). The tongue (the inner part of the base's wall) rises
+above the board and the lid's skirt slides over it and snaps onto bumps on
+its outer face. The lid holds the board down through ridges along the free
+stretches of its edges; it leaves room for the screw heads on the four
+holes. Left wall: USB-C. Front (bottom edge in KiCad): terminal block, open
+at the front and top. Light guides over the LEDs (print the lid in a
+translucent material): walls down to the board on the keepout zones named
+"light guide ..." of the boards, the top thinned over each cell. Levers in
+the top over the buttons, running front to back (hinge towards the front),
+labelled behind their tips.
 
 Both bases: ribs on the inner walls (opposite pairs, two on each long side,
 one on each end) centre the board; they press 0.05 mm against its edge.
@@ -81,20 +83,10 @@ from sexpr import parse  # noqa: E402
 # What differs between the boards: the module's height, where the lid's posts
 # press, the buttons (reference, lever hinge left -1 or right 1), the LEDs
 # (a row at the right edge, or single ones).
-VARIANTS = {
-    "plus-rpi0": dict(
-        u5_top=2.51,                                  # ESP32-C6-MINI-1
-        u5_posts=[(119.5, 86.5), (126.5, 86.5)],      # on the module's shield
-        posts=[(143.0, 83.5), (152.0, 79.5)],         # on free spots of the board
-        buttons={"RESET": ("SW1", -1), "BOOT": ("SW2", 1)},
-        led_row=("D10", "D9", "D8"), leds=()),
-    "basic-rpi0": dict(
-        u5_top=3.2,                                   # ESP32-C3-WROOM-02
-        u5_posts=[(119.5, 86.5), (126.5, 86.5)],
-        posts=[(134.0, 79.0), (145.5, 91.0), (110.5, 82.0)],
-        buttons={"BOOT": ("SW2", 1)},
-        led_row=(), leds=("D9",)),
-}
+VARIANTS = ("plus-rpi0", "basic-rpi0")
+# the buttons, at the same place on both boards: label -> reference
+BUTTONS = {"RESET": "SW1", "BOOT": "SW2"}
+GUIDE_ZONES = "light guide"   # the boards' keepout zones under the light guides' walls
 
 # ------------------------------------------------------------------- parameters
 CLR = 0.3          # board edge to inner wall
@@ -189,7 +181,16 @@ class Board:
             self.fp[ref] = (float(a[1]), float(a[2]), float(a[3]) if len(a) > 3 else 0.0, fp)
         self.outline = self._outline()
         self._boxes = None
-        self.__dict__.update(VARIANTS[name])
+
+    def guide_walls(self):
+        """The light guides' walls: the union of the rule areas (keepout
+        zones) named GUIDE_ZONES..., as a shapely polygon."""
+        polys = []
+        for z in items(self.tree, "zone"):
+            name = item(z, "name")
+            if name and name[1].startswith(GUIDE_ZONES):
+                polys.append(SPoly([xy(p) for p in items(item(item(z, "polygon"), "pts"), "xy")]))
+        return unary_union(polys)
 
     def at(self, ref, dx=0.0, dy=0.0):
         """KiCad position of a point given relative to a footprint (its own axes)."""
@@ -278,14 +279,14 @@ USB_SHELL_Z0 = 0.04  # its shell's bottom at the mouth (its legs reach 0.85 mm
 SW_TOP = 2.0
 LEVER_L = 11.0     # lid levers over the buttons: length (hinge to tip)
 LEVER_OVER = 2.0   # ... tip past the button's centre
-LEVER_W = 5.0
+LEVER_W = 4.6
 LEVER_T = 1.0      # thickness (the lid top is TOP)
 LEVER_SLOT = 0.6
 LEVER_PLUNGER = 2.0
 LEVER_GAP = 0.2    # plunger to button top, at rest
-LABEL_SIZE = 2.5   # engraved labels next to the levers: font size
+LABEL_SIZE = 1.8   # engraved labels behind the levers: font size (the levers are 7 mm apart)
 LABEL_DEPTH = 0.4
-LED_WALL = 0.5     # single LEDs: light cell wall
+GUIDE_TOP = 0.6    # the lid's top over the light guides
 
 # The antenna notch: the area between the board and the front wall below the
 # module; nothing of the base goes there (no ledge under the antenna).
@@ -553,89 +554,67 @@ def ridges(b, keep_extra):
     return unary_union([g for g in getattr(r, "geoms", [r]) if g.area >= 1.0])
 
 
-def led_row(lid, b):
-    """Light cells over a row of LEDs at the right edge: a wall around them,
-    dividers between them; the top above them is thinned to 0.6 mm."""
-    leds = [b.at(r) for r in b.led_row]
-    ly = sorted(p[1] for p in leds)
-    cx0 = min(p[0] for p in leds) - 0.45
-    w, div = 0.4, 0.5                       # outer wall, divider
-    half = ((ly[1] - ly[0]) - div) / 2      # cells of equal size, centred on the LEDs
-    cy0, cy1 = min(ly) - half, max(ly) + half
-    cells = sbox(cx0 - w, cy0 - w, IX1 + 0.01, cy1 + w).difference(sbox(cx0, cy0, IX1 + 1, cy1))
-    lid += prism(cells, FIT + 0.5, Z_CEIL + 0.01)
-    for a, c in zip(ly, ly[1:]):
-        ym = (a + c) / 2
-        lid += kbox(cx0 - 0.01, ym - div / 2, IX1 + 0.01, ym + div / 2, FIT + 0.5, Z_CEIL + 0.01)
-    lid -= kbox(cx0, cy0, IX1, cy1, Z_CEIL - 0.01, Z_TOP - 0.6)
-    return lid, sbox(cx0 - w, cy0 - w, IX1, cy1 + w)
+def shared(what, values):
+    """The one value all boards share (positions, outlines), or stop."""
+    first = values[0]
+    for v in values[1:]:
+        same = v.symmetric_difference(first).area < 0.01 if hasattr(v, "area") else math.dist(v, first) < 0.01
+        if not same:
+            raise SystemExit(f"{what} differs between the boards: one lid does not fit both")
+    return first
 
 
-def led_cell(lid, b, ref):
-    """Light cell over a single LED: a tube from the ceiling down to just above
-    the tallest part under its wall; the top above it is thinned to 0.6 mm."""
-    x0, y0, x1, y1 = Point(b.at(ref)).buffer(0.01).bounds
-    for name, *bx in b.model_boxes():   # the LED's own box: the one around its centre
-        if bx[0] < x0 and bx[2] > x1 and bx[1] < y0 and bx[3] > y1 and name.startswith("LED"):
-            x0, y0, x1, y1 = bx[:4]
-    inner = sbox(x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5)
-    wall = inner.buffer(LED_WALL, join_style=2).difference(inner)
-    under = max([FIT + 0.5] + [m[6] + FIT for m in b.model_boxes()
-                               if m[6] > 0.05 and sbox(*m[1:5]).intersects(wall)])
-    lid += prism(wall, under, Z_CEIL + 0.01)
-    lid -= prism(inner, Z_CEIL - 0.01, Z_TOP - 0.6)
-    return lid, inner.buffer(LED_WALL, join_style=2)
-
-
-def make_lid(b):
+def make_lid():
+    """The lid, for both boards: levers over the buttons, light guides over
+    the LEDs (their walls on the boards' keepout zones), ridges along the
+    board's edges that hold it down."""
     lid = prism(OUTER, Z_JOINT, Z_TOP)
     lid += prism(OUTER.difference(SKIRT_IN), Z_SKIRT, Z_JOINT)
     lid -= prism(INNER, Z_JOINT - 0.01, Z_CEIL)
+    boards = list(BOARDS.values())
 
-    keep = []                                # no ridges here
-    if b.led_row:
-        lid, k = led_row(lid, b)
-        keep.append(k)
-    for ref in b.leds:
-        lid, k = led_cell(lid, b, ref)
-        keep.append(k)
+    # light guides (print the lid translucent): walls from FIT above the
+    # board up to the ceiling, exactly on the keepout zones; the top over the
+    # cells thinned to GUIDE_TOP
+    walls = shared("the light guides' keepout zones", [b.guide_walls() for b in boards])
+    block = walls.envelope
+    cells = block.difference(walls)
+    lid += prism(walls, FIT, Z_CEIL + 0.01)
+    lid -= prism(cells, Z_CEIL - 0.01, Z_TOP - GUIDE_TOP)
+    keep = [block]                           # no ridges here
 
     # levers for the buttons: tongues cut free from the top by a U-shaped
-    # slot, hinged at their outer end (b.buttons), thinned to LEVER_T from
-    # below, with a plunger under the tip that stops LEVER_GAP above the
-    # button; a dimple on top marks where to press, the label is engraved
-    # behind the lever
-    for name, (ref, side) in b.buttons.items():
-        x, y = b.at(ref)
-        tip, hinge = x - side * LEVER_OVER, x + side * (LEVER_L - LEVER_OVER)
-        x0, x1 = min(tip, hinge), max(tip, hinge)
-        y0, y1 = y - LEVER_W / 2, y + LEVER_W / 2
-        s = LEVER_SLOT
-        slot = sbox(x0 - (s if side == 1 else 0), y0 - s, x1 + (s if side == -1 else 0), y1 + s) \
-            .difference(sbox(x0, y0, x1, y1))
+    # slot, from the back (the tip, LEVER_OVER past the button) to the hinge
+    # towards the front, thinned to LEVER_T from below, with a plunger under
+    # the button that stops LEVER_GAP above it; a dimple on top marks where
+    # to press, the label is engraved behind the tip
+    s = LEVER_SLOT
+    for name, ref in BUTTONS.items():
+        x, y = shared(ref, [b.at(ref) for b in boards])
+        tip, hinge = y - LEVER_OVER, y + LEVER_L - LEVER_OVER
+        x0, x1 = x - LEVER_W / 2, x + LEVER_W / 2
+        slot = sbox(x0 - s, tip - s, x1 + s, hinge).difference(sbox(x0, tip, x1, hinge))
         lid -= prism(slot, Z_CEIL - 0.01, Z_TOP + 1)
-        lid -= kbox(x0 - s, y0 - s, x1 + s, y1 + s, Z_CEIL - 0.01, Z_TOP - LEVER_T)
+        lid -= kbox(x0 - s, tip - s, x1 + s, hinge, Z_CEIL - 0.01, Z_TOP - LEVER_T)
         lid += kcyl(x, y, LEVER_PLUNGER, SW_TOP + LEVER_GAP, Z_TOP - LEVER_T + 0.01)
         lid -= Pos(x, -y, Z_TOP + 1.2) * Sphere(1.5)
         label = Text(name, LABEL_SIZE, font_style=FontStyle.BOLD, align=(Align.CENTER, Align.CENTER))
-        lid -= Pos((x0 + x1) / 2, -(y0 - s - LABEL_SIZE / 2 - 0.8), Z_TOP - LABEL_DEPTH) * \
-            extrude(label, LABEL_DEPTH + 1)
-
-    # hold-down posts
-    for x, y in b.u5_posts:
-        lid += kcyl(x, y, 2.5, b.u5_top + FIT, Z_CEIL + 0.01)
-    for x, y in b.posts:
-        lid += kcyl(x, y, 2.0, FIT, Z_CEIL + 0.01)
+        lid -= Pos(x, -(tip - s - 0.6 - LABEL_SIZE / 2), Z_TOP - LABEL_DEPTH) * extrude(label, LABEL_DEPTH + 1)
+        keep.append(sbox(x0 - s, tip - s, x1 + s, hinge))
 
     heads = unary_union([Point(p).buffer(SCREW_HEAD / 2) for p in HOLES])
-    lid += prism(ridges(b, unary_union(keep + [heads])), FIT, Z_CEIL + 0.01)
+    rid = [ridges(b, unary_union(keep + [heads])) for b in boards]
+    for r in rid[1:]:                        # where they are free on every board
+        rid[0] = rid[0].intersection(r)
+    lid += prism(unary_union([g for g in getattr(rid[0], "geoms", [rid[0]]) if g.area >= 1.0]),
+                 FIT, Z_CEIL + 0.01)
 
     # terminal block: open front and top
     lid -= kbox(J1_CUT[0], J1_CUT[1], J1_CUT[2], IY1 + WALL + 1, Z_SKIRT - 1, Z_TOP + 1)
     for c in board_cuts(Z_TOP):
         lid -= c
-    for s in snaps(SNAP_D + 0.2, extra_len=0.6):
-        lid -= s
+    for sn in snaps(SNAP_D + 0.2, extra_len=0.6):
+        lid -= sn
     return lid
 
 
@@ -828,7 +807,7 @@ def assembly(b, base_pi, lid, plate, explode=False):
     pi = pi_parts(True, connectors_only=not explode)
     groups += [("pi", [p for p in pi if not p.label.startswith("standoff")]),
                ("standoffs", [p for p in pi if p.label.startswith("standoff")])]
-    for g, label, part in (("base", "openebus-rpi0-base-pi", base_pi), ("lid", f"openebus-{b.name}-lid", lid),
+    for g, label, part in (("base", "openebus-rpi0-base-pi", base_pi), ("lid", "openebus-rpi0-lid", lid),
                            ("plate", "openebus-rpi0-plate", plate)):
         c = copy.copy(part)           # the originals stay free of the assembly
         c.label, c.color = label, part.color
@@ -914,7 +893,7 @@ def metallic(rgb):
     return (s < 0.12 and 0.55 < v < 0.97) or (0.08 < h < 0.17 and 0.3 < s < 0.9 and v > 0.6)
 
 
-def web(base, base_pi, lids, plate_s, plate):
+def web(base, base_pi, lid, plate_s, plate):
     import json
     from build123d import Compound, export_gltf
     WEB.mkdir(exist_ok=True)
@@ -931,13 +910,13 @@ def web(base, base_pi, lids, plate_s, plate):
     gltf("base", [base])
     gltf("plate-pi", [plate])
     gltf("base-pi", [base_pi])
+    # one lid for both boards; light grey: its near-white shows as white on the page
+    gltf("lid", [lid], colour=Color(0.62, 0.63, 0.65))
     pi = pi_parts(True, connectors_only=False)
     gltf("pi", [p for p in pi if not p.label.startswith("standoff")], metallic)
     gltf("standoffs", [p for p in pi if p.label.startswith("standoff")], lambda rgb: True)
     variants = {}
     for b in BOARDS.values():
-        # light grey: the lid's near-white shows as white on the page
-        gltf(f"lid-{b.name}", [lids[b.name]], colour=Color(0.62, 0.63, 0.65))
         # the board, and for the standalone enclosure without the socket J3
         for glb, only in ((f"pcb-{b.name}.glb", []),
                           (f"pcb-{b.name}-nosocket.glb", ["--component-filter", ",".join(r for r in b.fp if r != "J3")])):
@@ -947,7 +926,7 @@ def web(base, base_pi, lids, plate_s, plate):
                            check=True, capture_output=True)
             # KiCad's ESP module: its shield can pure white
             pbr(raw / glb, lambda rgb: metallic(rgb) or min(rgb) > 0.97)
-        variants[b.name] = {"pcb": f"pcb-{b.name}.glb", "lid": f"lid-{b.name}.glb",
+        variants[b.name] = {"pcb": f"pcb-{b.name}.glb", "lid": "lid.glb",
                             "kinds": {"standalone": {"pcb": f"pcb-{b.name}-nosocket.glb"}}}
     for f in sorted(raw.glob("*.glb")):
         subprocess.run(GLTF_TRANSFORM + ["optimize", str(f), str(WEB / f.name), "--compress", "draco",
@@ -993,26 +972,25 @@ def main():
                 print(f"  plate hits the {name}: {v:.2f} mm3")
     if "--assembly" in sys.argv:
         base_pi_assembly(base_pi, plate)
-    bad, lids = 0, {}
+    bad = 0
+    lid = make_lid()
+    lid.color = Color(0.92, 0.92, 0.88)
+    export(lid, "rpi0-lid", flip=True)
+    for name, bs in (("standalone", base), ("with Pi", base_pi)):
+        bb = (bs + lid).bounding_box()
+        print(f"{name}: {bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f} mm")
     for b in BOARDS.values():
-        lid = make_lid(b)
-        lid.color = Color(0.92, 0.92, 0.88)
-        export(lid, f"{b.name}-lid", flip=True)
-        for name, bs in (("standalone", base), ("with Pi", base_pi)):
-            bb = (bs + lid).bounding_box()
-            print(f"{b.name}, {name}: {bb.size.X:.1f} x {bb.size.Y:.1f} x {bb.size.Z:.1f} mm")
         if "--assembly" in sys.argv:
             assembly(b, base_pi, lid, plate)
         if "--explode" in sys.argv:
             assembly(b, base_pi, lid, plate, explode=True)
-        lids[b.name] = lid
         if "--check" in sys.argv:
             bad += check(b, [("base", base), ("lid", lid)], False)
             bad += check(b, [("Pi base", base_pi), ("lid", lid)], True)
     if "--web" in sys.argv:
         plate_s = make_plate(Z_BOT_S)         # under the standalone base
         plate_s.color = plate.color
-        web(base, base_pi, lids, plate_s, plate)
+        web(base, base_pi, lid, plate_s, plate)
     if "--check" in sys.argv:
         print("check: no collisions (model bounding boxes)" if not bad else f"check: {bad} collisions")
         sys.exit(1 if bad else 0)
