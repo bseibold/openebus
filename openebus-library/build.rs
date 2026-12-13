@@ -1,8 +1,9 @@
-//! Compiles the definition library: `$OUT_DIR/base.rs` (the general files of
+//! Compiles the definition library into definition images
+//! (`ebus_decode::image`): `$OUT_DIR/base.oedi` (the general files of
 //! `adapter.toml` only), `catalog.rs` (name, title and description of every
 //! device file, `definitions/<maker>/*.toml`, in sorted order) and, with the
-//! feature `full`, `library.rs` (general files plus every device file as a
-//! device type).
+//! feature `full`, `library.oedi` (general files plus every device file as
+//! a device type).
 
 use std::path::{Path, PathBuf};
 
@@ -43,31 +44,31 @@ fn main() {
     }
     let refs: Vec<&str> = types.iter().map(String::as_str).collect();
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let image = |defs: &ebus_decode::Definitions| {
+        ebus_decode::image::write(defs.model(), ebus_decode::image::Select::All)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
     // the general definitions only: what the adapter has built in
     let general =
         ebus_decode::Definitions::load_with_types(&base, &[]).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(
-        out_dir.join("base.rs"),
-        ebus_decode::codegen::module(general.library(), "BASE"),
-    )
-    .unwrap();
+    std::fs::write(out_dir.join("base.oedi"), image(&general)).unwrap();
     let defs =
         ebus_decode::Definitions::load_with_types(&base, &refs).unwrap_or_else(|e| panic!("{e}"));
     // the catalog: every device type the definitions offer
     let mut catalog = String::from("pub static CATALOG: &[crate::CatalogEntry] = &[\n");
-    for t in defs.library().types.iter() {
+    for t in defs.model().types.iter() {
         catalog.push_str(&format!(
             "    crate::CatalogEntry {{ name: {:?}, title: {:?}, description: {:?} }},\n",
-            &*t.name, &*t.title, &*t.description
+            t.name, t.title, t.description
         ));
     }
     catalog.push_str("];\n");
     std::fs::write(out_dir.join("catalog.rs"), catalog).unwrap();
-    // the whole library as one table (feature `full`)
+    // the whole library as one image (feature `full`)
     let full = if std::env::var_os("CARGO_FEATURE_FULL").is_some() {
-        ebus_decode::codegen::module(defs.library(), "LIBRARY")
+        image(&defs)
     } else {
-        String::new()
+        Vec::new()
     };
-    std::fs::write(out_dir.join("library.rs"), full).unwrap();
+    std::fs::write(out_dir.join("library.oedi"), full).unwrap();
 }

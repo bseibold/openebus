@@ -1,4 +1,4 @@
-//! Stable insertion sort for the short lists of the adapter (device tables,
+//! Stable insertion sort for the short lists of the adapter (definitions,
 //! definition records, bound types: at most a few dozen items).
 //!
 //! `slice::sort` (driftsort) is fast on long slices but is compiled anew for

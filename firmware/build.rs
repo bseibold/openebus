@@ -1,5 +1,4 @@
 fn main() {
-    rustc_version();
     version_info();
     trusted_keys();
     web_interface();
@@ -508,16 +507,4 @@ fn update_settings() {
         }
         println!("cargo:rustc-env={name}={value}");
     }
-}
-
-/// The compiler version as `OPENEBUS_RUSTC`: part of the layout key of the
-/// device tables generated at run time (`src/defs.rs`).
-fn rustc_version() {
-    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-    let out = std::process::Command::new(rustc)
-        .arg("-V")
-        .output()
-        .expect("rustc -V");
-    let version = String::from_utf8_lossy(&out.stdout);
-    println!("cargo:rustc-env=OPENEBUS_RUSTC={}", version.trim());
 }

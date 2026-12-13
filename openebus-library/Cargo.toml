@@ -1,6 +1,6 @@
 [package]
 name        = "openebus-library"
-description = "The device definition library (definitions/) compiled into a static table, for the adapter firmware"
+description = "The device definition library (definitions/) as definition images, for the adapter firmware"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
@@ -9,16 +9,14 @@ build                  = "build.rs"
 
 [features]
 default = ["full"]
-# The whole library as one static table (`LIBRARY`): tests and host tools.
+# The whole library as one image (`LIBRARY`): tests and host tools.
 # The firmware leaves it out (default-features = false).
 full = []
 
-# no_std + alloc: the table is a `static` (in flash on the adapter).
-[dependencies]
-ebus-decode = { path = "../ebus-decode", default-features = false }
-
+# no_std: the images are `static` bytes (in flash on the adapter), read with
+# `ebus_decode::image`.
 [build-dependencies]
-ebus-decode = { path = "../ebus-decode", features = ["codegen"] }
+ebus-decode = { path = "../ebus-decode" }
 
 [dev-dependencies]
 ebus-decode = { path = "../ebus-decode" }

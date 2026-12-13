@@ -1,5 +1,5 @@
 //! `openebus definitions ...`: build, sign and check device definition files
-//! for adapters (portable format, `ebus_decode::portable`; signature as for
+//! for adapters (definition images, `ebus_decode::image`; signature as for
 //! firmware images, `openebus_image::blob`). See docs/definitions.md.
 
 use std::fs;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use ebus_decode::Definitions;
-use ebus_decode::portable;
+use ebus_decode::image::{self, Image, Select};
 use openebus_image::Outcome;
 use openebus_image::keys;
 use serde_json::json;
@@ -72,12 +72,15 @@ pub fn device_types(dir: &Path) -> Result<Vec<String>> {
     Ok(types)
 }
 
-/// The unsigned portable file of type `name`.
-pub fn portable_of(base: &Path, name: &str) -> Result<Vec<u8>> {
+/// The definition image of type `name` (its own definitions, without the
+/// general ones of `base`, which the adapter has built in).
+pub fn image_of(base: &Path, name: &str) -> Result<Vec<u8>> {
     let defs = Definitions::load_with_types(base, &[name])
         .map_err(|e| anyhow::anyhow!("{e}"))
         .with_context(|| format!("loading {name}"))?;
-    Ok(portable::to_portable(defs.library(), 0))
+    image::write(defs.model(), Select::Type(0))
+        .map_err(|e| anyhow::anyhow!("{e}"))
+        .with_context(|| format!("writing the image of {name}"))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -108,10 +111,11 @@ pub fn run(command: DefinitionsCommand) -> Result<i32> {
                 if !all.contains(name) {
                     bail!("no device file {name}.toml in {}", definitions.display());
                 }
-                let data = portable_of(&base, name)?;
-                let header = portable::header(&data).map_err(|e| anyhow::anyhow!("{e}"))?;
-                let (title, description) =
-                    (header.title.to_string(), header.description.to_string());
+                let data = image_of(&base, name)?;
+                let parsed = Image::new(data.as_slice()).map_err(|e| anyhow::anyhow!("{e}"))?;
+                parsed.check().map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+                let (_, title, description) = parsed.device_type(0);
+                let (title, description) = (title.to_string(), description.to_string());
                 let (file, signed) = openebus_image::sign::sign_blob(&data, &private)
                     .map_err(|e| anyhow::anyhow!("{e:?}"))?;
                 let path = out_dir.join(format!("{name}.oedf"));
@@ -144,13 +148,19 @@ pub fn run(command: DefinitionsCommand) -> Result<i32> {
             let Some((data, report)) = openebus_image::blob::verify(&bytes, &ids) else {
                 bail!("{}: not a signed definition file", file.display());
             };
-            let header = portable::header(data).map_err(|e| anyhow::anyhow!("{e}"))?;
-            println!("type:        {}", header.name);
-            println!("title:       {}", header.title);
+            let parsed = Image::new(data).map_err(|e| anyhow::anyhow!("{e}"))?;
+            parsed.check().map_err(|e| anyhow::anyhow!("{e}"))?;
+            if parsed.types() != 1 {
+                bail!("{}: not one device type", file.display());
+            }
+            let (name, title, _) = parsed.device_type(0);
+            println!("type:        {name}");
+            println!("title:       {title}");
             println!(
-                "data:        {} bytes, {} strings",
+                "data:        {} bytes, {} fields, {} strings",
                 data.len(),
-                header.strings.len()
+                parsed.fields(),
+                parsed.strings()
             );
             println!("sha256:      {}", hex(&openebus_image::blob::digest(data)));
             for k in report.signed_by() {
