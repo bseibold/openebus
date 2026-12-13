@@ -177,3 +177,13 @@ fn value_names_are_unique_per_device_type() {
         clashes.join("\n")
     );
 }
+
+#[test]
+fn base_and_catalog() {
+    assert!(crate::BASE.types.is_empty());
+    assert_eq!(crate::BASE.categories, LIBRARY.categories);
+    assert_eq!(crate::CATALOG.len(), LIBRARY.types.len());
+    let cha = crate::catalog("wolf/cha").unwrap();
+    assert_eq!(cha.title, "Wolf CHA");
+    assert!(crate::catalog("wolf/none").is_none());
+}

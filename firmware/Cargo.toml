@@ -145,7 +145,7 @@ edge-ws = { version = "0.8.0", features = ["io", "log"] }
 openebus-device = { version = "0.1.0", path = "../openebus-device" }
 openebus-image = { path = "../openebus-image" }
 ebus-decode = { path = "../ebus-decode", default-features = false }
-openebus-library = { path = "../openebus-library" }
+openebus-library = { path = "../openebus-library", default-features = false }
 openebus-mqtt = { path = "../openebus-mqtt" }
 
 

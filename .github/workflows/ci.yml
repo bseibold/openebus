@@ -222,6 +222,13 @@ jobs:
           done
           cp unsigned/boot-*.bin signed/
           (cd signed && sha256sum -- *.bin | tee SHA256SUMS)
+          # the device definitions the adapters download, signed with the
+          # dev key (docs/definitions.md); each checked like the images
+          target/release/openebus definitions build --key "$key" --out-dir signed/definitions/v1 >/dev/null
+          for file in signed/definitions/v1/*/*.oedf; do
+            target/release/openebus definitions verify "${trust[@]}" "$file" >/dev/null
+          done
+          echo "signed $(ls signed/definitions/v1/*/*.oedf | wc -l) definition files"
       - uses: actions/upload-artifact@v7
         with:
           name: dev-images

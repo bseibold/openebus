@@ -31,6 +31,8 @@ pub async fn reset(keep_wifi: bool) -> Result<usize, &'static str> {
         }
         deleted += 1;
     }
+    // the definitions are marked obsolete and erased at the restart
+    crate::defs::forget_all();
     warn!(
         "factory reset: {deleted} settings deleted{}",
         if keep_wifi { ", WiFi network kept" } else { "" }

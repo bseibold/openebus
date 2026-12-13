@@ -302,11 +302,17 @@ check passed; until then a restart switches it off again.
 |---|---|---|---|
 | bootloader, partition table | 0x0 | | |
 | `nvs` | 0x9000 | 24 KB | WiFi network and all other settings (see above) |
-| `ota_0` | 0x10000 | 1984 KB | app slot 1 |
-| `otadata` | 0x200000 | 8 KB | which slot boots |
-| `ota_1` | 0x210000 | 1984 KB | app slot 2 |
+| `ota_0` | 0x10000 | 1920 KB | app slot 1 |
+| `ota_1` | 0x1F0000 | 1920 KB | app slot 2 |
+| `otadata` | 0x3D0000 | 8 KB | which slot boots |
+| `defs` | 0x3D2000 | 184 KB | downloaded device definitions (data, subtype `undefined`, found by name) |
 
-The firmware with the embedded web interface is about 0.9 MB (OTA slots are 1.94 MB each).
+The firmware with the embedded web interface is about 1.57 MB (OTA slots
+are 1.88 MB each); device definitions are not built in but downloaded into
+`defs` ([definitions.md](definitions.md)). Adapters with the older table
+(slots of 1984 KB, `otadata` at 0x200000, no `defs`) are converted by the
+firmware itself after an OTA update to it (see definitions.md, *Partition
+table*).
 
 ## The host side
 

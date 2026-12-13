@@ -10,7 +10,7 @@ use the same decoding code and definitions.
 flowchart LR
     bus(["eBUS"]) --> drv["bus driver"] --> ev["EVENTS"]
     ev --> ws["WebSocket API<br/>(daemon, monitor)"]
-    ev --> dec["decoder<br/>compiled-in definitions"] --> store["latest values"]
+    ev --> dec["decoder<br/>built-in + downloaded definitions"] --> store["latest values"]
     store --> page["web page Values<br/>GET /api/values"]
     store --> mqtt["MQTT client"] --> broker["MQTT broker"] --> ha["Home Assistant"]
     poll["polling (step 3)"] -.-> drv
@@ -21,6 +21,7 @@ flowchart LR
 | Step | What | State |
 |---|---|---|
 | 1 | Decoder without `std`, compiled-in definitions, device bindings, values page, replay test | done |
+| 1b | Device definitions downloaded per type into the `defs` partition ([definitions.md](definitions.md)) | done |
 | 2 | MQTT client, retained value topics, Home Assistant discovery | done (with TLS) |
 | 3 | Polling (read list as a setting) | open |
 
@@ -36,18 +37,22 @@ flowchart LR
   `Message::device_type`); which type is at which address is given at decode
   time (`table::Device`). Register entries are looked up by address (`dst` in
   the installation file), then by the address's type, then for any address.
-- `openebus-library` compiles the library at build time (`build.rs`): the
-  general files of `openebus-library/adapter.toml` (`categories`,
-  `standard/ebus`) and every device file of `definitions/<maker>/` as a type.
-  A test checks that the generated table equals what the TOML loader builds.
+- `openebus-library` compiles at build time (`build.rs`) the general files
+  of `openebus-library/adapter.toml` (`categories`, `standard/ebus`) as
+  `BASE`, which the firmware has built in, and the catalog of device types
+  (`CATALOG`: name, title, description). The device types themselves are
+  downloaded ([definitions.md](definitions.md)). With the feature `full`
+  (default, not in the firmware) it also builds every device file of
+  `definitions/<maker>/` into one table (`LIBRARY`); a test checks that it
+  equals what the TOML loader builds.
 - Unknown register keys are not stored on the adapter (no `unknown` pattern
   in `adapter.toml`): only defined values take memory.
 
 Size (flash): the Wolf library (39 device files, 2075 register entries,
-texts in English and German) takes about 175 KB (389 KB before the steps
-below); the image is 1.59 MB of the 1.94 MB app slot (TLS included). To
-keep it small the generated code shares what device variants have in
-common:
+texts in English and German) took about 175 KB compiled in (389 KB before
+the steps below); now the device types are downloaded instead and take
+4–48 KB each in `defs`. The compiled form shares what device variants have
+in common:
 
 - register fields are relative to their register set (`Field::read_in`
   with the set's part and base), so the commands of a register (Wolf: reads
@@ -77,8 +82,11 @@ Further steps if more manufacturers are added:
   `[{"address": "08", "name": "heatpump", "type": "wolf/cha"}, ...]`; a name
   without type only names the address. Names: 1–32 characters `A-Z a-z 0-9 _
   -` (they will be MQTT topic levels). At most 16 devices. Saved in NVS
-  (`oe_devices`, JSON); a change empties the store.
-- `GET /api/library`: the device types (`name`, `title`, `description`).
+  (`oe_devices`, JSON); a change empties the store. A type of the catalog
+  that is not installed is accepted and downloaded; the device has no type
+  until it is there.
+- `GET /api/library`: the device types (`name`, `title`, `description`,
+  `installed`).
 - The decoder task reads the telegrams from `bus::EVENTS` (one more
   subscriber than API clients) and stores the latest value of every field:
   device, a reference to the field in the library, label index, time and

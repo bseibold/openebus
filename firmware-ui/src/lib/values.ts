@@ -13,6 +13,8 @@ export interface LibraryType {
   name: string;
   title: string;
   description: string;
+  /** The definition is on the adapter (else it is downloaded when bound). */
+  installed?: boolean;
 }
 
 export interface ValueItem {

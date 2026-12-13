@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace      = true
 build                  = "build.rs"
 
+[features]
+default = ["full"]
+# The whole library as one static table (`LIBRARY`): tests and host tools.
+# The firmware leaves it out (default-features = false).
+full = []
+
 # no_std + alloc: the table is a `static` (in flash on the adapter).
 [dependencies]
 ebus-decode = { path = "../ebus-decode", default-features = false }

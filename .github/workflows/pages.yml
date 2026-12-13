@@ -150,6 +150,15 @@ jobs:
           }
           publish "$RELEASE_TRUST" "release beta" release/*.bin
           publish "$DEV_TRUST" "dev" dev/openebus-*.bin
+          # device definitions (docs/definitions.md) of the dev build, each
+          # signed by a dev key; adapters fetch <server>/definitions/v1/...
+          if [[ -n $DEV_TRUST && -d dev/definitions/v1 ]]; then
+            for file in dev/definitions/v1/*/*.oedf; do
+              $openebus definitions verify $DEV_TRUST "$file" >/dev/null
+            done
+            mkdir -p site/updates/definitions
+            cp -r dev/definitions/v1 site/updates/definitions/
+          fi
           cp dev/boot-*.bin boot/ 2>/dev/null || true
           mkdir -p site
           find site -type f | sort

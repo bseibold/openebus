@@ -171,3 +171,42 @@ pub fn sign(file: &[u8], key: &RsaPrivateKey) -> Result<(Vec<u8>, Signed), SignE
         },
     ))
 }
+
+/// Signs a data file that is not a firmware image (a device definition):
+/// the file is the data followed by a signature sector over its SHA-256
+/// (no padding). A file that already ends in a signature sector over the
+/// same data gets the new block after the present ones. See
+/// [`crate::blob::split`].
+pub fn sign_blob(file: &[u8], key: &RsaPrivateKey) -> Result<(Vec<u8>, Signed), SignError> {
+    let (data, mut sector) = match crate::blob::split(file) {
+        Some((data, sector)) => (data, sector.to_vec()),
+        None => (file, vec![0xff; SECTOR_SIZE]),
+    };
+    let digest = crate::blob::digest(data);
+    let present: Vec<SigBlock<'_>> = (0..BLOCK_COUNT)
+        .map_while(|i| SigBlock::parse(&sector[i * SIG_BLOCK_SIZE..]))
+        .collect();
+    let id = keys::key_id(&key.to_public_key())?;
+    if present.iter().any(|b| b.key_id() == id) {
+        return Err(SignError::DuplicateKey);
+    }
+    if present.iter().any(|b| b.digest() != &digest) {
+        return Err(SignError::DigestMismatch);
+    }
+    let index = present.len();
+    if index == BLOCK_COUNT {
+        return Err(SignError::Full);
+    }
+    let block = make_block(key, &digest)?;
+    sector[index * SIG_BLOCK_SIZE..(index + 1) * SIG_BLOCK_SIZE].copy_from_slice(&block);
+    let mut out = data.to_vec();
+    out.extend_from_slice(&sector);
+    Ok((
+        out,
+        Signed {
+            index,
+            key_id: id,
+            digest,
+        },
+    ))
+}

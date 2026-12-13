@@ -411,6 +411,95 @@ pub struct Library {
     pub registers: List<RegisterSet>,
 }
 
+/// The tables of one device type, generated at run time into flash at the
+/// place they are mapped to (`layout`): its messages and register sets
+/// (only its own groups), merged into a [`Library`] by
+/// [`Library::combine`].
+#[derive(Debug)]
+pub struct DeviceTable {
+    pub device_type: DeviceType,
+    /// Index of the type in the combined library (baked into
+    /// [`Message::device_type`] and [`Scope::Type`] of the tables).
+    pub type_index: u16,
+    pub messages: List<Message>,
+    pub registers: List<RegisterSet>,
+}
+
+impl Library {
+    /// `base` with the device tables merged in: the types at their
+    /// [`DeviceTable::type_index`] (gaps get an unnamed placeholder), their
+    /// messages before those of `base` (as the loader orders device files
+    /// before included files), their register groups added to the
+    /// set of the same command (or a set of their own). Borrows the tables
+    /// (nothing is copied but the list headers).
+    ///
+    /// Errors: a table whose type index is taken by `base`.
+    pub fn combine(base: &Library, tables: &[&DeviceTable]) -> Result<Library, &'static str> {
+        let mut types: Vec<DeviceType> = base.types.to_vec();
+        // like the loader: the messages of device files before the general
+        // (included) ones, so a device's own definition wins
+        let mut messages: Vec<Message> = Vec::new();
+        let mut registers: Vec<RegisterSet> = base.registers.to_vec();
+        let mut groups: Vec<Vec<EntryGroup>> =
+            base.registers.iter().map(|r| r.groups.to_vec()).collect();
+        let mut sorted: Vec<&DeviceTable> = tables.to_vec();
+        crate::sort::sort_by_key(&mut sorted, |t| t.type_index);
+        for t in sorted {
+            let i = usize::from(t.type_index);
+            if i < base.types.len() {
+                return Err("device table index taken by a built-in type");
+            }
+            while types.len() <= i {
+                types.push(DeviceType {
+                    name: Str::from_static(""),
+                    title: Str::from_static(""),
+                    description: Str::from_static(""),
+                });
+            }
+            if !types[i].name.is_empty() {
+                return Err("two device tables with the same index");
+            }
+            types[i] = t.device_type.clone();
+            messages.extend(t.messages.iter().cloned());
+            for r in t.registers.iter() {
+                let same = registers.iter().position(|s| {
+                    s.pb == r.pb
+                        && s.sb == r.sb
+                        && *s.prefix == *r.prefix
+                        && s.key == r.key
+                        && s.part == r.part
+                });
+                match same {
+                    Some(k) => {
+                        if registers[k].unknown.is_none() && r.unknown.is_some() {
+                            registers[k].unknown = r.unknown.clone();
+                            registers[k].default = r.default.clone();
+                        }
+                        groups[k].extend(r.groups.iter().cloned());
+                    }
+                    None => {
+                        registers.push(r.clone());
+                        groups.push(r.groups.to_vec());
+                    }
+                }
+            }
+        }
+        messages.extend(base.messages.iter().cloned());
+        for (set, mut g) in registers.iter_mut().zip(groups) {
+            crate::sort::sort_by(&mut g, |a, b| {
+                (a.scope, a.device.as_deref()) < (b.scope, b.device.as_deref())
+            });
+            set.groups = g.into();
+        }
+        Ok(Library {
+            types: types.into(),
+            categories: base.categories.clone(),
+            messages: messages.into(),
+            registers: registers.into(),
+        })
+    }
+}
+
 /// A device on the bus: its address, name and type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {

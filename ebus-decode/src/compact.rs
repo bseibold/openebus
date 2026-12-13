@@ -36,6 +36,23 @@ impl Str {
         }
     }
 
+    /// A borrowed string at an address that is not readable yet: a table
+    /// being written to flash at the place it will be mapped to
+    /// (`layout`).
+    ///
+    /// # Safety
+    ///
+    /// Once the `Str` is read, `ptr..ptr + len` must hold UTF-8 for the rest
+    /// of the program; `ptr` is not null.
+    pub const unsafe fn from_raw_parts(ptr: *const u8, len: usize) -> Self {
+        assert!(len & OWNED == 0);
+        Self {
+            // SAFETY: not null (the caller's promise)
+            ptr: unsafe { NonNull::new_unchecked(ptr.cast_mut()) },
+            len,
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         // SAFETY: `ptr` and the length come from a `str` that lives as long
         // as `self` (static, or owned by it)
@@ -173,6 +190,28 @@ impl<T> List<T> {
             len: items.len(),
             _owns: PhantomData,
         }
+    }
+
+    /// A borrowed list at an address that is not readable yet (see
+    /// [`Str::from_raw_parts`]).
+    ///
+    /// # Safety
+    ///
+    /// Once the `List` is read, `ptr` must point to `len` valid, aligned
+    /// `T`s for the rest of the program; `ptr` is not null.
+    pub const unsafe fn from_raw_parts(ptr: *const T, len: usize) -> Self {
+        assert!(len & OWNED == 0);
+        Self {
+            // SAFETY: not null (the caller's promise)
+            ptr: unsafe { NonNull::new_unchecked(ptr.cast_mut()) },
+            len,
+            _owns: PhantomData,
+        }
+    }
+
+    /// The address of the items (without reading them).
+    pub fn addr(&self) -> usize {
+        self.ptr.as_ptr() as usize
     }
 
     pub fn as_slice(&self) -> &[T] {

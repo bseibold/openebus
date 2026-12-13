@@ -52,6 +52,8 @@ const MAX_BODY: usize = 512;
 /// Longest body of the requests that carry lists or certificates
 /// (`/api/devices`, `/api/mqtt` with a CA certificate in PEM).
 const MAX_LARGE_BODY: usize = 8192;
+/// Largest definition file (`POST /api/definitions`).
+const MAX_DEFINITION_BODY: usize = 128 * 1024;
 
 const JSON: &str = "application/json";
 
@@ -476,8 +478,77 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             send_values(socket, &language).await;
         }
         Route::Library => {
-            let json = openebus_device::values::types_json(&openebus_library::LIBRARY);
+            let json = crate::defs::library_json();
             let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::Definitions => {
+            let json = crate::defs::status_json();
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::DefinitionsUpload => {
+            let Some(body) = read_body(socket, &request, MAX_DEFINITION_BODY).await else {
+                error(socket, "400 Bad Request", "missing or too large body").await;
+                return;
+            };
+            drop(buf);
+            match crate::defs::install(&body).await {
+                Ok(outcome) => {
+                    drop(body);
+                    let json = match outcome {
+                        crate::defs::InstallOutcome::Installed { name, bytes } => alloc::format!(
+                            r#"{{"ok":true,"name":{},"bytes":{bytes}}}"#,
+                            serde_json::to_string(&name).unwrap_or_default()
+                        ),
+                        crate::defs::InstallOutcome::Unchanged { name } => alloc::format!(
+                            r#"{{"ok":true,"name":{},"unchanged":true}}"#,
+                            serde_json::to_string(&name).unwrap_or_default()
+                        ),
+                    };
+                    let _ = respond_json(socket, "200 OK", &json).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", &e).await,
+            }
+        }
+        Route::DefinitionsDownload => {
+            #[derive(serde::Deserialize)]
+            struct Body {
+                types: Vec<String>,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            if let Some(bad) = body
+                .types
+                .iter()
+                .find(|t| !openebus_device::defs::valid_type_name(t))
+            {
+                let message = alloc::format!("invalid type name {bad:?}");
+                error(socket, "400 Bad Request", &message).await;
+                return;
+            }
+            match updates::definitions_now(body.types) {
+                Ok(()) => {
+                    let _ =
+                        respond_json(socket, "202 Accepted", r#"{"ok":true,"started":true}"#).await;
+                }
+                Err(e) => error(socket, e.status(), &e.message()).await,
+            }
+        }
+        Route::DefinitionsRemove => {
+            #[derive(serde::Deserialize)]
+            struct Body {
+                #[serde(rename = "type")]
+                name: String,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            match crate::defs::remove(&body.name) {
+                Ok(()) => {
+                    let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", &e).await,
+            }
         }
         Route::Devices => {
             let json = serde_json::to_string(&values::settings()).unwrap_or_default();
@@ -945,7 +1016,35 @@ pub fn running_firmware<'a>(
     }
 }
 
+static OTA_UPLOAD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// A firmware upload is being written.
+pub fn ota_in_progress() -> bool {
+    OTA_UPLOAD.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Clears [`OTA_UPLOAD`] when the upload ends, however it ends.
+struct UploadGuard;
+
+impl Drop for UploadGuard {
+    fn drop(&mut self) {
+        OTA_UPLOAD.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
 async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: &[u8]) {
+    if crate::migrate::busy() {
+        let _ = respond(
+            socket,
+            "409 Conflict",
+            "text/plain",
+            b"ERROR:the partition table is being migrated, try again in a minute\n",
+        )
+        .await;
+        return;
+    }
+    OTA_UPLOAD.store(true, core::sync::atomic::Ordering::Release);
+    let _guard = UploadGuard;
     let Some(params) = params else {
         let _ = respond(
             socket,

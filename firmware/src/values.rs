@@ -1,10 +1,13 @@
 //! Decoded values (standalone adapter): decodes every telegram with the
-//! compiled-in definitions (`openebus_library::LIBRARY`) for the devices the
-//! user bound to addresses, and keeps the latest value of each field. Logic:
+//! library (`crate::defs::library`: the built-in general definitions and the
+//! installed device definitions) for the devices the user bound to
+//! addresses, and keeps the latest value of each field. Logic:
 //! `openebus_device::values`.
 //!
 //! The bindings are saved in NVS as JSON (`oe_devices`). Without bindings
-//! only the general definitions apply (standard eBUS messages).
+//! only the general definitions apply (standard eBUS messages). A binding may
+//! name a type of the catalog that is not installed yet: the device decodes
+//! without a type until its definition is installed ([`library_changed`]).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -16,7 +19,6 @@ use esp_hal_wifimanager::Key;
 use log::{info, warn};
 use openebus_api::FromDevice;
 use openebus_device::values::{self, DeviceSetting, Values};
-use openebus_library::LIBRARY;
 
 use crate::bus;
 
@@ -42,10 +44,50 @@ fn now_s() -> u32 {
     Instant::now().as_secs() as u32
 }
 
+/// The bindings as the user set them (with types not installed yet).
+static SETTINGS: TaskCell<Vec<DeviceSetting>> = TaskCell(RefCell::new(Vec::new()));
+
 /// Runs `f` with the store (created empty if not loaded).
 pub fn with<R>(f: impl FnOnce(&mut Values<'static>) -> R) -> R {
     let mut store = STORE.0.borrow_mut();
-    f(store.get_or_insert_with(|| Values::new(&LIBRARY, Vec::new())))
+    f(store.get_or_insert_with(|| Values::new(crate::defs::library(), Vec::new())))
+}
+
+/// A type the adapter knows: installed, or in the catalog (downloadable).
+fn known(name: &str) -> bool {
+    crate::defs::is_installed(name) || openebus_library::catalog(name).is_some()
+}
+
+fn bind(
+    settings: &[DeviceSetting],
+) -> Result<Vec<ebus_decode::table::Device>, values::DevicesError> {
+    values::bind_known(crate::defs::library(), settings, known)
+}
+
+/// The library changed (definition installed or removed): the devices are
+/// bound again and the store starts empty (its values point into the old
+/// library).
+pub fn library_changed() {
+    let settings = SETTINGS.0.borrow().clone();
+    let devices = bind(&settings).unwrap_or_else(|e| {
+        warn!("values: devices refused by the new library ({e})");
+        Vec::new()
+    });
+    *STORE.0.borrow_mut() = Some(Values::new(crate::defs::library(), devices));
+}
+
+/// Types bound to devices but not installed.
+pub fn missing_types() -> Vec<String> {
+    let mut out: Vec<String> = SETTINGS
+        .0
+        .borrow()
+        .iter()
+        .filter_map(|s| s.device_type.clone())
+        .filter(|t| !crate::defs::is_installed(t))
+        .collect();
+    ebus_decode::sort::sort(&mut out);
+    out.dedup();
+    out
 }
 
 /// Loads the device bindings from NVS.
@@ -63,9 +105,10 @@ pub async fn load() {
             return;
         }
     };
-    match values::bind(&LIBRARY, &settings) {
+    match bind(&settings) {
         Ok(devices) => {
             info!("values: {} devices bound", devices.len());
+            *SETTINGS.0.borrow_mut() = settings;
             with(|v| v.set_devices(devices));
         }
         Err(e) => warn!("values: saved devices refused ({e}), ignored"),
@@ -74,7 +117,7 @@ pub async fn load() {
 
 /// The current bindings.
 pub fn settings() -> Vec<DeviceSetting> {
-    with(|v| values::settings_of(&LIBRARY, v.devices()))
+    SETTINGS.0.borrow().clone()
 }
 
 /// Why new bindings were not taken.
@@ -85,7 +128,7 @@ pub enum SetError {
 
 /// Binds devices to addresses, saves them, and empties the store.
 pub async fn set(settings: &[DeviceSetting]) -> Result<(), SetError> {
-    let devices = values::bind(&LIBRARY, settings).map_err(SetError::Invalid)?;
+    let devices = bind(settings).map_err(SetError::Invalid)?;
     let json = serde_json::to_string(settings).map_err(|_| SetError::Storage)?;
     if let Some(nvs) = crate::config::nvs() {
         nvs.set(&KEY_DEVICES, json.as_str())
@@ -93,7 +136,9 @@ pub async fn set(settings: &[DeviceSetting]) -> Result<(), SetError> {
             .map_err(|_| SetError::Storage)?;
     }
     info!("values: {} devices bound", devices.len());
+    *SETTINGS.0.borrow_mut() = settings.to_vec();
     with(|v| v.set_devices(devices));
+    crate::defs::request_missing();
     Ok(())
 }
 

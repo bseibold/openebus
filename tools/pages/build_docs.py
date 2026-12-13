@@ -44,6 +44,7 @@ CHAPTERS = [
         [
             ("docs/adapter.md", "adapter.md"),
             ("docs/updates.md", "updates.md"),
+            ("docs/definitions.md", "adapter-definitions.md"),
             ("docs/firmware-signing.md", "firmware-signing.md"),
         ],
     ),

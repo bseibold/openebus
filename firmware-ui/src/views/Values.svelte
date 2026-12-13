@@ -104,7 +104,8 @@
 
   function typeTitle(name: string): string {
     const type = types.find((x) => x.name === name);
-    return type?.title || name;
+    const title = type?.title || name;
+    return type?.installed === false ? `${title} ${t("values.not_installed")}` : title;
   }
 </script>
 

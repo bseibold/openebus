@@ -1,6 +1,8 @@
-//! Compiles the definition library into `$OUT_DIR/library.rs`: the general
-//! files of `adapter.toml` plus every device file (`definitions/<maker>/*.toml`)
-//! as a device type, in sorted order.
+//! Compiles the definition library: `$OUT_DIR/base.rs` (the general files of
+//! `adapter.toml` only), `catalog.rs` (name, title and description of every
+//! device file, `definitions/<maker>/*.toml`, in sorted order) and, with the
+//! feature `full`, `library.rs` (general files plus every device file as a
+//! device type).
 
 use std::path::{Path, PathBuf};
 
@@ -40,12 +42,32 @@ fn main() {
         );
     }
     let refs: Vec<&str> = types.iter().map(String::as_str).collect();
-    let defs =
-        ebus_decode::Definitions::load_with_types(&base, &refs).unwrap_or_else(|e| panic!("{e}"));
-    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("library.rs");
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // the general definitions only: what the adapter has built in
+    let general =
+        ebus_decode::Definitions::load_with_types(&base, &[]).unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(
-        &out,
-        ebus_decode::codegen::module(defs.library(), "LIBRARY"),
+        out_dir.join("base.rs"),
+        ebus_decode::codegen::module(general.library(), "BASE"),
     )
     .unwrap();
+    let defs =
+        ebus_decode::Definitions::load_with_types(&base, &refs).unwrap_or_else(|e| panic!("{e}"));
+    // the catalog: every device type the definitions offer
+    let mut catalog = String::from("pub static CATALOG: &[crate::CatalogEntry] = &[\n");
+    for t in defs.library().types.iter() {
+        catalog.push_str(&format!(
+            "    crate::CatalogEntry {{ name: {:?}, title: {:?}, description: {:?} }},\n",
+            &*t.name, &*t.title, &*t.description
+        ));
+    }
+    catalog.push_str("];\n");
+    std::fs::write(out_dir.join("catalog.rs"), catalog).unwrap();
+    // the whole library as one table (feature `full`)
+    let full = if std::env::var_os("CARGO_FEATURE_FULL").is_some() {
+        ebus_decode::codegen::module(defs.library(), "LIBRARY")
+    } else {
+        String::new()
+    };
+    std::fs::write(out_dir.join("library.rs"), full).unwrap();
 }

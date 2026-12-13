@@ -13,11 +13,14 @@ pub mod board;
 pub mod bus;
 pub mod config;
 pub mod console;
+pub mod defs;
 pub mod factory;
+pub mod flashmap;
 pub mod http;
 pub mod hwsha;
 pub mod image;
 pub mod leds;
+pub mod migrate;
 pub mod mqtt;
 pub mod netlog;
 #[cfg(feature = "test-replay")]
@@ -91,6 +94,19 @@ impl Flash {
             Some(storage) => f(storage),
             None => Err(FlashStorageError::NotSupported),
         })
+    }
+}
+
+impl Flash {
+    /// Writes `bytes` at `offset` without erasing (bits only go from 1 to 0);
+    /// `offset` and the length are multiples of 4.
+    pub fn write_nor(&mut self, offset: u32, bytes: &[u8]) -> Result<(), FlashStorageError> {
+        Self::with(|s| s.write_nor(offset, bytes))
+    }
+
+    /// Erases `from..to` (both multiples of 4096).
+    pub fn erase(&mut self, from: u32, to: u32) -> Result<(), FlashStorageError> {
+        Self::with(|s| s.erase(from, to))
     }
 }
 

@@ -27,7 +27,7 @@ pub fn app_slots(table: &[u8]) -> Vec<Slot> {
             (e[3], (word(4), word(8)))
         })
         .collect();
-    slots.sort_by_key(|(subtype, _)| *subtype);
+    ebus_decode::sort::sort_by_key(&mut slots, |(subtype, _)| *subtype);
     slots.into_iter().map(|(_, slot)| slot).collect()
 }
 
@@ -41,6 +41,25 @@ pub fn otadata_offset(table: &[u8]) -> Option<u32> {
         .take_while(|e| e[0] == 0xaa && e[1] == 0x50)
         .find(|e| e[2] == 0x01 && e[3] == 0x00)
         .map(|e| u32::from_le_bytes([e[4], e[5], e[6], e[7]]))
+}
+
+/// `(offset, size)` of the partition called `name` in a raw partition table.
+pub fn partition_by_name(table: &[u8], name: &str) -> Option<(u32, u32)> {
+    table
+        .as_chunks::<ENTRY>()
+        .0
+        .iter()
+        .take(MAX_ENTRIES)
+        .take_while(|e| e[0] == 0xaa && e[1] == 0x50)
+        .find(|e| {
+            let label = &e[12..28];
+            let end = label.iter().position(|&b| b == 0).unwrap_or(label.len());
+            &label[..end] == name.as_bytes()
+        })
+        .map(|e| {
+            let word = |i: usize| u32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
+            (word(4), word(8))
+        })
 }
 
 /// Size in bytes of the app image starting at `offset`, read through
@@ -110,6 +129,31 @@ mod tests {
         assert!(app_slots(&[0xff; 64]).is_empty());
         assert_eq!(otadata_offset(&table), Some(0x200000));
         assert_eq!(otadata_offset(&[0xff; 64]), None);
+        assert_eq!(partition_by_name(&table, "defs"), None);
+    }
+
+    #[test]
+    fn slots_from_the_new_table() {
+        // the firmware's partitions.csv: otadata behind the slots, `defs`
+        let mut table = Vec::new();
+        for e in [
+            entry(0x01, 0x02, 0x9000, 0x6000, "nvs"),
+            entry(0x00, 0x10, 0x10000, 0x1e0000, "ota_0"),
+            entry(0x00, 0x11, 0x1f0000, 0x1e0000, "ota_1"),
+            entry(0x01, 0x00, 0x3d0000, 0x2000, "otadata"),
+            entry(0x01, 0x06, 0x3d2000, 0x2e000, "defs"),
+        ] {
+            table.extend_from_slice(&e);
+        }
+        table.extend_from_slice(&[0xff; 32]);
+        assert_eq!(
+            app_slots(&table),
+            [(0x10000, 0x1e0000), (0x1f0000, 0x1e0000)]
+        );
+        assert_eq!(otadata_offset(&table), Some(0x3d0000));
+        assert_eq!(partition_by_name(&table, "defs"), Some((0x3d2000, 0x2e000)));
+        assert_eq!(partition_by_name(&table, "def"), None);
+        assert_eq!(partition_by_name(&table, "nvs"), Some((0x9000, 0x6000)));
     }
 
     #[test]

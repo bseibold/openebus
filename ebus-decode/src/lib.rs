@@ -122,8 +122,11 @@ extern crate alloc;
 #[cfg(feature = "codegen")]
 pub mod codegen;
 mod compact;
+pub mod layout;
 #[cfg(feature = "std")]
 mod load;
+pub mod portable;
+pub mod sort;
 pub mod table;
 mod types;
 

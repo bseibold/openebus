@@ -15,7 +15,7 @@ The web flasher writes three files, and so do you:
 |---|---|---|
 | `boot-<board>-<version>.bin` | `0x0` | bootloader and partition table (36 864 bytes) |
 | `openebus-<board>-<version>-<channel>.bin` | `0x10000` | the signed firmware, into the first app slot `ota_0` |
-| `otadata-empty.bin` | `0x200000` | an empty `otadata` (8 192 bytes of `0xff`), so the bootloader starts `ota_0` even if an update had switched the chip to `ota_1` |
+| `otadata-empty.bin` | `0x3d0000` | an empty `otadata` (8 192 bytes of `0xff`), so the bootloader starts `ota_0` even if an update had switched the chip to `ota_1` |
 
 These files do not touch the settings (NVS at `0x9000`: WiFi, password, eBUS
 address), so an install over a working adapter keeps them. The flash layout
@@ -82,7 +82,7 @@ for each board:
 esptool --chip esp32c3 --port /dev/ttyACM0 write_flash \
   0x0 boot-ebus-v5-0.1.0.bin \
   0x10000 openebus-ebus-v5-0.1.0-release.bin \
-  0x200000 otadata-empty.bin
+  0x3d0000 otadata-empty.bin
 ```
 
 `esptool` writes the three files, checks the hash of each and resets the chip
@@ -99,7 +99,7 @@ With `espflash` (what `tools/flash.sh` uses) the same three writes are:
 ```sh
 espflash write-bin --chip esp32c3 --after no-reset 0x0 boot-ebus-v5-0.1.0.bin
 espflash write-bin --chip esp32c3 --after no-reset 0x10000 openebus-ebus-v5-0.1.0-release.bin
-espflash write-bin --chip esp32c3 0x200000 otadata-empty.bin
+espflash write-bin --chip esp32c3 0x3d0000 otadata-empty.bin
 ```
 
 ## After the flash

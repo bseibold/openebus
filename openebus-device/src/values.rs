@@ -72,6 +72,17 @@ pub fn valid_name(name: &str) -> bool {
 
 /// Checks device settings and binds them to the library's types.
 pub fn bind(library: &Library, settings: &[DeviceSetting]) -> Result<Vec<Device>, DevicesError> {
+    bind_known(library, settings, |_| false)
+}
+
+/// [`bind`], where a type that is not in the library but `known` (e.g. a
+/// downloadable definition not installed yet) is accepted: the device is
+/// bound without a type until the definition is there.
+pub fn bind_known(
+    library: &Library,
+    settings: &[DeviceSetting],
+    known: impl Fn(&str) -> bool,
+) -> Result<Vec<Device>, DevicesError> {
     if settings.len() > MAX_DEVICES {
         return Err(DevicesError::TooMany);
     }
@@ -84,11 +95,11 @@ pub fn bind(library: &Library, settings: &[DeviceSetting]) -> Result<Vec<Device>
             return Err(DevicesError::Duplicate(s.address.0));
         }
         let device_type = match &s.device_type {
-            Some(t) => Some(
-                library
-                    .type_index(t)
-                    .ok_or_else(|| DevicesError::UnknownType(t.clone()))?,
-            ),
+            Some(t) => match library.type_index(t) {
+                Some(i) => Some(i),
+                None if known(t) => None,
+                None => return Err(DevicesError::UnknownType(t.clone())),
+            },
             None => None,
         };
         devices.push(Device {
