@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embedded_io_async::Write;
 use embedded_storage::{ReadStorage, Storage};
 use esp_hal_wifimanager::WifiManager;
@@ -46,6 +46,10 @@ use crate::{auth, board, bus, config, mqtt, netlog, rollback, ui, updates, value
 /// Number of HTTP workers (each serves one connection at a time; a WebSocket
 /// client occupies one for as long as it is connected).
 pub const WORKERS: usize = bus::MAX_CLIENTS;
+
+/// Time for a new connection to send its request head; the body (uploads)
+/// has the socket's 20 s per read.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Largest accepted JSON request body.
 const MAX_BODY: usize = 512;
@@ -80,6 +84,8 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
     crate::leds::network_activity();
     let mut buf = vec![0u8; MAX_HEAD];
     let mut len = 0;
+    // idle or half-sent requests must not hold a worker for long
+    let head_deadline = Instant::now() + HEAD_TIMEOUT;
     let request = loop {
         if len == buf.len() {
             let _ = respond(
@@ -91,9 +97,9 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             .await;
             return;
         }
-        match socket.read(&mut buf[len..]).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => len += n,
+        match with_deadline(head_deadline, socket.read(&mut buf[len..])).await {
+            Ok(Ok(0) | Err(_)) | Err(_) => return,
+            Ok(Ok(n)) => len += n,
         }
         if let Some(request) = http::parse(&buf[..len]) {
             break request;
@@ -624,6 +630,17 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let session = caller.active_session();
             let basic = caller.basic;
             drop(buf);
+            let Some(_slot) = ws::Slot::take(bus::MAX_API_CLIENTS) else {
+                warn!("API: too many WebSocket clients");
+                let _ = respond(
+                    socket,
+                    "503 Service Unavailable",
+                    JSON,
+                    br#"{"error":"too many WebSocket clients"}"#,
+                )
+                .await;
+                return;
+            };
             ws::session(socket, &key, basic, session).await;
         }
         Route::UpgradeRequired => {

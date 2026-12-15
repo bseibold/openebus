@@ -46,9 +46,14 @@ const RX_ERROR_LOG_INTERVAL_US: u64 = 60_000_000;
 /// (static) plus about 2 KB of heap while busy.
 pub const MAX_CLIENTS: usize = 8;
 
+/// Simultaneous WebSocket API clients: fewer than [`MAX_CLIENTS`], so page
+/// loads and API calls always find a free HTTP worker (a browser loads the
+/// interface over several connections). More get HTTP 503.
+pub const MAX_API_CLIENTS: usize = MAX_CLIENTS - 3;
+
 /// Subscribers of [`EVENTS`]: the API connections and the decoder
 /// (`values`).
-const SUBSCRIBERS: usize = MAX_CLIENTS + 1;
+const SUBSCRIBERS: usize = MAX_API_CLIENTS + 1;
 
 /// Slots in [`EVENTS`] (each about 64 bytes).
 const EVENT_RING: usize = 32;
@@ -81,12 +86,12 @@ pub struct Mailbox {
     queue: Channel<CriticalSectionRawMutex, FromDevice, PENDING_PER_CLIENT>,
 }
 
-static MAILBOXES: [Mailbox; MAX_CLIENTS] = [const {
+static MAILBOXES: [Mailbox; MAX_API_CLIENTS] = [const {
     Mailbox {
         owner: Mutex::new(Cell::new(0)),
         queue: Channel::new(),
     }
-}; MAX_CLIENTS];
+}; MAX_API_CLIENTS];
 
 impl Mailbox {
     /// Takes a free mailbox for connection `conn` (not 0), released on drop.

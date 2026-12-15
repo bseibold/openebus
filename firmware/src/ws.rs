@@ -39,6 +39,34 @@ pub fn last_client_send_secs() -> Option<u64> {
         .map(u64::from)
 }
 
+/// Open WebSocket sessions.
+static SESSIONS: critical_section::Mutex<core::cell::Cell<usize>> =
+    critical_section::Mutex::new(core::cell::Cell::new(0));
+
+/// A WebSocket session's place among at most `max`; freed on drop.
+pub struct Slot(());
+
+impl Slot {
+    pub fn take(max: usize) -> Option<Slot> {
+        critical_section::with(|cs| {
+            let n = SESSIONS.borrow(cs);
+            (n.get() < max).then(|| {
+                n.set(n.get() + 1);
+                Slot(())
+            })
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        critical_section::with(|cs| {
+            let n = SESSIONS.borrow(cs);
+            n.set(n.get().saturating_sub(1));
+        });
+    }
+}
+
 static NEXT_CONN: AtomicU32 = AtomicU32::new(1);
 
 fn next_conn() -> u32 {
@@ -90,7 +118,7 @@ pub async fn session(
     };
     let conn = next_conn();
     let Some(mailbox) = bus::Mailbox::claim(conn) else {
-        // cannot happen: one mailbox per HTTP worker
+        // cannot happen: one mailbox per Slot
         warn!("API: no mailbox free");
         return;
     };

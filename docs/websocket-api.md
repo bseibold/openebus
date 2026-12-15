@@ -13,7 +13,10 @@ Endpoint: `ws://<adapter>/ws`, protocol version **1**.
 - Bus bytes are lowercase hex strings: a single byte as two digits (`"08"`),
   byte sequences as consecutive pairs (`"0d0100"`; empty: `""`).
 - Timestamps (`ts`) are milliseconds since the adapter started.
-- Up to 8 connections at a time (shared with HTTP requests).
+- Up to 5 WebSocket clients at a time; another gets HTTP 503. The adapter
+  serves 8 HTTP connections at once (WebSocket clients included), so 3 are
+  always left for the web interface and API calls. A connection must send
+  its request head within 5 s.
 - WebSocket pings are answered. Clients should ping regularly (the host
   library does every 10 s) and treat 30 s without any message as a dead
   connection: an adapter that restarts or loses WiFi cannot send a close.
