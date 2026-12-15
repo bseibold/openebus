@@ -77,6 +77,7 @@ plain passwords are allowed). Otherwise they are answered with
 | `result` | `id`, `ok`, `response`?, `error`? | outcome of a `send` |
 | `config` | `address`, `tx_enabled`, `lockout`, `retries` | answer to `get_config`, `set_config`, `login`; also when settings change |
 | `status` | `signal` | after `hello`, and when the bus signal appears or disappears |
+| `missed` | `events` | the connection fell behind (a slow client, or the adapter was busy) and missed this many messages sent to all clients (`telegram`, `bus_error`, `status`, `config`); never a `result`: every accepted `send` gets exactly one |
 | `error` | `error`, `message` | a client message could not be processed |
 
 Fields marked `?` are left out when empty or false.
@@ -121,7 +122,7 @@ Used in `result.error` and `error.error`:
 | `invalid_response` | malformed slave response |
 | `response_crc` | CRC error in the slave response |
 | `tx_disabled` | sending is disabled in the settings |
-| `queue_full` | more than 8 requests waiting |
+| `queue_full` | this connection already waits for 4 results, or 8 requests from all connections are waiting |
 | `own_address` | the destination is the adapter's own address |
 | `invalid` | malformed message or invalid value |
 | `unauthorized` | needs a login |
@@ -277,11 +278,13 @@ and (at debug level) bus telegrams.
   "board": "eBUS Adapter Shield v5 (ESP32-C3)",
   "uptime_secs": 86400,
   "wifi": {"ssid": "home", "ip": "192.168.1.50", "rssi": -61},
-  "memory": {"heap_free": 41210, "heap_total": 140048, "ram_total": 327680,
-             "image_size": 1240000, "slot_size": 2031616, "flash_size": 4194304},
+  "memory": {"heap_free": 79944, "heap_total": 139264, "heap_peak": 83712,
+             "stack_total": 85040, "stack_peak": 16404, "ram_total": 409600,
+             "image_size": 1566448, "slot_size": 1966080, "flash_size": 4194304},
   "config": {"address": "ff", "tx_enabled": true, "lockout": 3, "retries": 3},
   "bus": {"bytes": 4810233, "decoded": 182311, "unanswered": 20517, "rejected": 12,
-          "failed": 3, "rx_errors": 0, "sent_ok": 412, "sent_failed": 0, "signal": true,
+          "failed": 3, "rx_errors": 0, "sent_ok": 412, "sent_failed": 0,
+          "rx_dropped": 0, "decoder_missed": 0, "api_missed": 0, "signal": true,
           "arbitrations": 415, "syn_missed": 0,
           "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360],
           "arbitration_histogram": {"start_us": 4290, "width_us": 2,

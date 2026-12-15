@@ -133,6 +133,11 @@ export interface Status {
   memory: {
     heap_free: number;
     heap_total: number;
+    /** Heap bytes in use at most since boot. */
+    heap_peak: number;
+    /** Main stack: size and bytes used at most since boot. */
+    stack_total: number;
+    stack_peak: number;
     ram_total: number;
     image_size: number | null;
     slot_size: number | null;
@@ -146,6 +151,12 @@ export interface Status {
     rejected: number;
     failed: number;
     rx_errors: number;
+    /** Received bytes dropped (the driver's input queue was full). */
+    rx_dropped: number;
+    /** Telegrams the decoder missed. */
+    decoder_missed: number;
+    /** Events API clients missed (summed). */
+    api_missed: number;
     sent_ok: number;
     sent_failed: number;
     /** Bus signal present (stable SYNs). */

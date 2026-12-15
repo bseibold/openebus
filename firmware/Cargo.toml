@@ -111,7 +111,7 @@ esp-rtos = { version = "0.4.0", features = [
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["log-04"] }
 log                    = "0.4.27"
 
-esp-alloc = { version = "0.11.0" }
+esp-alloc = { version = "0.11.0", features = ["internal-heap-stats"] }  # peak use (memstats)
 esp-backtrace = { version = "0.20.0", features = [
   "panic-handler",
   "println",

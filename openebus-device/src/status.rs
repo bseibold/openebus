@@ -50,6 +50,11 @@ pub struct StatusInfo<'a> {
     pub free_heap: usize,
     /// Heap size (all regions).
     pub heap_total: usize,
+    /// Heap bytes in use at most since boot.
+    pub heap_peak: usize,
+    /// Main stack: size and bytes used at most since boot.
+    pub stack_total: usize,
+    pub stack_peak: usize,
     /// RAM of the chip.
     pub ram_total: usize,
     /// Size of the running firmware image and of its app slot.
@@ -61,6 +66,7 @@ pub struct StatusInfo<'a> {
     pub tx_rest_ok: Option<bool>,
     pub config: Config,
     pub bus: DriverStats,
+    pub losses: Losses,
     pub arbitration: ArbitrationStats,
     pub log_port: u16,
     /// Automatic updates: settings and last result.
@@ -107,7 +113,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          uptime:     {d}d {h:02}:{m:02}:{sec:02}\n\
          ip:         {ip}\n\
          rssi:       {rssi}\n\
-         heap:       {heap_used} of {heap_total} bytes used (RAM {ram_kb} KB)\n\
+         heap:       {heap_used} of {heap_total} bytes used, at most {heap_peak} (RAM {ram_kb} KB)\n\
+         stack:      at most {stack_peak} of {stack_total} bytes used\n\
          firmware:   {image} of {slot} (flash {flash_kb} KB)\n\
          updates:    {updates}\n\
          {rollback}\
@@ -125,6 +132,7 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          telegrams rejected:    {rejected}\n\
          telegrams failed:      {failed}\n\
          receive errors:        {rx_errors}\n\
+         lost: bytes / decoder / API: {rx_dropped} / {decoder_missed} / {api_missed}\n\
          sent ok / failed:      {sent_ok} / {sent_failed}\n\
          arbitrations:          {attempts} ({missed} SYNs missed)\n\
          arbitration delay:     {delay}\n\
@@ -154,6 +162,9 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         ip = info.ip,
         heap_used = info.heap_total.saturating_sub(info.free_heap),
         heap_total = info.heap_total,
+        heap_peak = info.heap_peak,
+        stack_peak = info.stack_peak,
+        stack_total = info.stack_total,
         ram_kb = info.ram_total / 1024,
         image = kb(info.image_size),
         slot = kb(info.slot_size),
@@ -180,6 +191,9 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         rejected = bus.rejected,
         failed = bus.failed,
         rx_errors = bus.rx_errors,
+        rx_dropped = info.losses.rx_dropped,
+        decoder_missed = info.losses.decoder_missed,
+        api_missed = info.losses.api_missed,
         sent_ok = bus.sent_ok,
         sent_failed = bus.sent_failed,
         attempts = info.arbitration.attempts,
@@ -280,6 +294,9 @@ struct Json<'a> {
 struct JsonMemory {
     heap_free: usize,
     heap_total: usize,
+    heap_peak: usize,
+    stack_total: usize,
+    stack_peak: usize,
     ram_total: usize,
     image_size: Option<u32>,
     slot_size: Option<u32>,
@@ -373,6 +390,12 @@ struct JsonBus<'a> {
     rx_errors: u32,
     sent_ok: u32,
     sent_failed: u32,
+    /// Received bytes dropped (the driver's input queue was full).
+    rx_dropped: u32,
+    /// Telegrams the decoder missed (it fell behind the event queue).
+    decoder_missed: u32,
+    /// Events API clients missed, summed over all clients.
+    api_missed: u32,
     /// Bus signal present (stable SYNs).
     signal: bool,
     arbitrations: u32,
@@ -469,6 +492,9 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
         memory: JsonMemory {
             heap_free: info.free_heap,
             heap_total: info.heap_total,
+            heap_peak: info.heap_peak,
+            stack_total: info.stack_total,
+            stack_peak: info.stack_peak,
             ram_total: info.ram_total,
             image_size: info.image_size,
             slot_size: info.slot_size,
@@ -484,6 +510,9 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             rx_errors: bus.rx_errors,
             sent_ok: bus.sent_ok,
             sent_failed: bus.sent_failed,
+            rx_dropped: info.losses.rx_dropped,
+            decoder_missed: info.losses.decoder_missed,
+            api_missed: info.losses.api_missed,
             signal: bus.signal,
             arbitrations: info.arbitration.attempts,
             syn_missed: info.arbitration.missed,
@@ -518,6 +547,7 @@ pub struct StatusLine {
     pub rssi: Option<i8>,
     pub free_heap: usize,
     pub bus: DriverStats,
+    pub losses: Losses,
     /// eBUS bytes received since the previous line.
     pub new_bytes: u32,
 }
@@ -542,7 +572,7 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
     format!(
         "status: up {d}d {h:02}:{m:02}:{sec:02}, {wifi}, heap {heap} B, {signal}, \
          {decoded} telegrams, {unanswered} unanswered, {failed} failed, {rx_errors} rx errors, \
-         sent {sent_ok} ok / {sent_failed} failed",
+         sent {sent_ok} ok / {sent_failed} failed{lost}",
         d = uptime / 86400,
         h = uptime / 3600 % 24,
         m = uptime / 60 % 60,
@@ -554,7 +584,34 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
         rx_errors = bus.rx_errors,
         sent_ok = bus.sent_ok,
         sent_failed = bus.sent_failed,
+        lost = info.losses.summary(),
     )
+}
+
+/// Events lost between the parts of the firmware: received bytes before the
+/// driver, events (telegrams, results) before the decoder and the API
+/// clients. All 0 unless something fell behind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Losses {
+    /// Received bytes dropped: the driver's input queue was full.
+    pub rx_dropped: u32,
+    /// Telegrams the decoder missed (it fell behind the event queue).
+    pub decoder_missed: u32,
+    /// Events API clients missed, summed over all clients.
+    pub api_missed: u32,
+}
+
+impl Losses {
+    /// `, lost: ...` for the status line, empty if nothing was lost.
+    pub fn summary(&self) -> String {
+        if *self == Self::default() {
+            return String::new();
+        }
+        format!(
+            ", lost: {} bytes, {} decoder, {} API",
+            self.rx_dropped, self.decoder_missed, self.api_missed
+        )
+    }
 }
 
 #[cfg(test)]
@@ -587,6 +644,9 @@ mod tests {
             rssi: Some(-61),
             free_heap: 1234,
             heap_total: 4000,
+            heap_peak: 3100,
+            stack_total: 85_040,
+            stack_peak: 9_200,
             ram_total: 400 * 1024,
             image_size: Some(831_000),
             slot_size: Some(0x1f0000),
@@ -596,6 +656,11 @@ mod tests {
             bus: DriverStats {
                 decoded: 5,
                 ..Default::default()
+            },
+            losses: Losses {
+                rx_dropped: 2,
+                decoder_missed: 3,
+                api_missed: 4,
             },
             arbitration,
             log_port: 3333,
@@ -610,13 +675,15 @@ mod tests {
             "signature:  checking\n",
             "uptime:     1d 01:01:01\n",
             "rssi:       -61 dBm\n",
-            "heap:       2766 of 4000 bytes used (RAM 400 KB)\n",
+            "heap:       2766 of 4000 bytes used, at most 3100 (RAM 400 KB)\n",
+            "stack:      at most 9200 of 85040 bytes used\n",
             "firmware:   812 KB of 1984 KB (flash 4096 KB)\n",
             "address:    ff\n",
             "sending:    disabled\n",
             "TX at rest: ok (transmitter off)\n",
             "telegrams decoded:     5\n",
             "arbitration delay:     4320 … 4320 µs (target 4300 … 4360)\n",
+            "lost: bytes / decoder / API: 2 / 3 / 4\n",
             "api:    ws://192.168.1.50/ws\n",
             "log:    nc 192.168.1.50 3333\n",
         ] {
@@ -646,6 +713,9 @@ mod tests {
             rssi: None,
             free_heap: 0,
             heap_total: 0,
+            heap_peak: 0,
+            stack_total: 0,
+            stack_peak: 0,
             ram_total: 0,
             image_size: None,
             slot_size: None,
@@ -653,6 +723,7 @@ mod tests {
             tx_rest_ok: None,
             config: DEFAULT,
             bus: DriverStats::default(),
+            losses: Losses::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 1,
             updates: Default::default(),
@@ -677,6 +748,7 @@ mod tests {
                 signal: true,
                 ..Default::default()
             },
+            losses: Losses::default(),
             new_bytes: 1520,
         };
         assert_eq!(
@@ -690,6 +762,12 @@ mod tests {
         let text = status_line(&info, 60);
         assert!(text.contains("wifi not connected, "), "{text}");
         assert!(text.contains("eBUS no signal, "), "{text}");
+        info.losses.decoder_missed = 5;
+        let text = status_line(&info, 60);
+        assert!(
+            text.ends_with("sent 0 ok / 0 failed, lost: 0 bytes, 5 decoder, 0 API"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -714,6 +792,9 @@ mod tests {
             rssi: Some(-50),
             free_heap: 1000,
             heap_total: 3000,
+            heap_peak: 0,
+            stack_total: 0,
+            stack_peak: 0,
             ram_total: 400 * 1024,
             image_size: Some(1000),
             slot_size: Some(2000),
@@ -724,6 +805,7 @@ mod tests {
                 unanswered: 4,
                 ..Default::default()
             },
+            losses: Losses::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 3333,
             updates: Default::default(),
@@ -779,6 +861,9 @@ mod tests {
             rssi: None,
             free_heap: 0,
             heap_total: 0,
+            heap_peak: 0,
+            stack_total: 0,
+            stack_peak: 0,
             ram_total: 0,
             image_size: None,
             slot_size: None,
@@ -786,6 +871,7 @@ mod tests {
             tx_rest_ok: None,
             config: DEFAULT,
             bus: DriverStats::default(),
+            losses: Losses::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 1,
             updates: Default::default(),
@@ -859,6 +945,9 @@ mod tests {
             rssi: None,
             free_heap: 0,
             heap_total: 0,
+            heap_peak: 0,
+            stack_total: 0,
+            stack_peak: 0,
             ram_total: 0,
             image_size: None,
             slot_size: None,
@@ -866,6 +955,7 @@ mod tests {
             tx_rest_ok: None,
             config: DEFAULT,
             bus: DriverStats::default(),
+            losses: Losses::default(),
             arbitration: ArbitrationStats::new(),
             log_port: 1,
             updates: Default::default(),

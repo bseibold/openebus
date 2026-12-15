@@ -30,6 +30,7 @@ use log::{error, info, warn};
 use openebus_api::FromDevice;
 use openebus_device::api::SendRequest;
 use openebus_device::driver::{Driver, DriverStats, Input, Output as DriverOutput};
+use openebus_device::status::Losses;
 use openebus_device::timing::{self, ArbitrationPlan, ArbitrationStats};
 
 use crate::{board, config};
@@ -45,26 +46,124 @@ const RX_ERROR_LOG_INTERVAL_US: u64 = 60_000_000;
 /// (static) plus about 2 KB of heap while busy.
 pub const MAX_CLIENTS: usize = 8;
 
-/// A message for one API connection (`to`) or all of them.
-#[derive(Debug, Clone)]
-pub struct Event {
-    pub to: Option<u32>,
-    pub msg: FromDevice,
-}
-
 /// Subscribers of [`EVENTS`]: the API connections and the decoder
 /// (`values`).
 const SUBSCRIBERS: usize = MAX_CLIENTS + 1;
 
-/// Telegrams, results, status and settings for the API connections.
-pub static EVENTS: PubSubChannel<CriticalSectionRawMutex, Event, 16, SUBSCRIBERS, 1> =
+/// Slots in [`EVENTS`] (each about 64 bytes).
+const EVENT_RING: usize = 32;
+
+/// Messages for all API connections: telegrams, status, settings. One ring
+/// shared by all subscribers; a subscriber that falls more than its size
+/// behind loses the oldest (reported to the client as `missed`).
+pub static EVENTS: PubSubChannel<CriticalSectionRawMutex, FromDevice, EVENT_RING, SUBSCRIBERS, 1> =
     PubSubChannel::new();
 
-/// Publishes an event to the API connections (dropped if a client is too slow).
+/// A connection's subscription to [`EVENTS`].
+pub type EventSubscriber = embassy_sync::pubsub::Subscriber<
+    'static,
+    CriticalSectionRawMutex,
+    FromDevice,
+    EVENT_RING,
+    SUBSCRIBERS,
+    1,
+>;
+
+/// Results a connection may wait for at once: more sends are refused
+/// (`queue_full`), so its [`Mailbox`] never overflows and no result is lost.
+pub const PENDING_PER_CLIENT: usize = 4;
+
+/// Results for one API connection, apart from [`EVENTS`] so that bus traffic
+/// cannot push them out.
+pub struct Mailbox {
+    /// The connection's id, 0 = free.
+    owner: Mutex<Cell<u32>>,
+    queue: Channel<CriticalSectionRawMutex, FromDevice, PENDING_PER_CLIENT>,
+}
+
+static MAILBOXES: [Mailbox; MAX_CLIENTS] = [const {
+    Mailbox {
+        owner: Mutex::new(Cell::new(0)),
+        queue: Channel::new(),
+    }
+}; MAX_CLIENTS];
+
+impl Mailbox {
+    /// Takes a free mailbox for connection `conn` (not 0), released on drop.
+    pub fn claim(conn: u32) -> Option<&'static Mailbox> {
+        critical_section::with(|cs| {
+            let mailbox = MAILBOXES.iter().find(|m| m.owner.borrow(cs).get() == 0)?;
+            mailbox.owner.borrow(cs).set(conn);
+            Some(mailbox)
+        })
+    }
+
+    pub async fn receive(&self) -> FromDevice {
+        self.queue.receive().await
+    }
+
+    /// Frees the mailbox; results still arriving for the connection are dropped.
+    pub fn release(&self) {
+        critical_section::with(|cs| {
+            self.owner.borrow(cs).set(0);
+            while self.queue.try_receive().is_ok() {}
+        });
+    }
+}
+
+/// Publishes a message to one API connection (`to`) or all of them. A
+/// broadcast is dropped for a client that is too slow; a message for a
+/// connection that has gone is dropped.
 pub fn publish(to: Option<u32>, msg: FromDevice) {
-    EVENTS
-        .immediate_publisher()
-        .publish_immediate(Event { to, msg });
+    let Some(conn) = to else {
+        EVENTS.immediate_publisher().publish_immediate(msg);
+        return;
+    };
+    critical_section::with(|cs| {
+        let Some(mailbox) = MAILBOXES.iter().find(|m| m.owner.borrow(cs).get() == conn) else {
+            return;
+        };
+        if mailbox.queue.try_send(msg).is_err() {
+            // cannot happen while the client keeps to PENDING_PER_CLIENT
+            let cell = LOSSES.borrow(cs);
+            let mut l = cell.get();
+            l.api_missed = l.api_missed.wrapping_add(1);
+            cell.set(l);
+        }
+    });
+}
+
+/// Events lost on the way (see [`Losses`]).
+static LOSSES: Mutex<Cell<Losses>> = Mutex::new(Cell::new(Losses {
+    rx_dropped: 0,
+    decoder_missed: 0,
+    api_missed: 0,
+}));
+
+/// Events lost so far.
+pub fn losses() -> Losses {
+    critical_section::with(|cs| LOSSES.borrow(cs).get())
+}
+
+/// Counts lost events (no atomic add on the ESP32-C3).
+pub fn count_loss(f: impl FnOnce(&mut Losses)) {
+    critical_section::with(|cs| {
+        let cell = LOSSES.borrow(cs);
+        let mut l = cell.get();
+        f(&mut l);
+        cell.set(l);
+    });
+}
+
+/// Queues a received byte (or error) for the driver; counts it if the queue
+/// is full.
+fn queue_input(cs: CriticalSection<'_>, input: Input) {
+    if RX.try_send(input).is_err() {
+        let cell = LOSSES.borrow(cs);
+        let mut l = cell.get();
+        l.rx_dropped = l.rx_dropped.wrapping_add(1);
+        cell.set(l);
+    }
 }
 
 /// Requests waiting to be sent.
@@ -182,7 +281,7 @@ fn on_uart() {
             let len = match hw.uart.read_buffered(&mut buf) {
                 Ok(len) => len,
                 Err(_) => {
-                    let _ = RX.try_send(Input::RxError);
+                    queue_input(cs, Input::RxError);
                     0
                 }
             };
@@ -206,7 +305,7 @@ fn on_uart() {
                     // another master starts a telegram
                     update_arbitration_stats(cs, |s| s.others.record(syn_start, start));
                 }
-                let _ = RX.try_send(Input::Byte { byte, at });
+                queue_input(cs, Input::Byte { byte, at });
 
                 if byte == SYN
                     && let Some(address) = ARMED.borrow(cs).get()
@@ -240,7 +339,7 @@ fn arbitrate(cs: CriticalSection<'_>, address: u8, syn_start: Option<u64>, handl
                     s.written.record(syn_start, at);
                 }
             });
-            let _ = RX.try_send(Input::ArbitrationSent { at });
+            queue_input(cs, Input::ArbitrationSent { at });
         }
     }
 }

@@ -445,6 +445,11 @@ impl Reader {
             FromDevice::Challenge(challenge) => {
                 let _ = self.challenges.send(challenge);
             }
+            FromDevice::Missed { events } => {
+                // telegrams lost for this client; a waiting send runs into
+                // its reply timeout if its result was among them
+                log::warn!("openebus adapter: {events} messages missed (connection too slow)");
+            }
             FromDevice::Hello { .. } => {}
         }
     }

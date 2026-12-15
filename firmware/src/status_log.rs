@@ -28,6 +28,7 @@ impl StatusLog {
                 rssi: wifi.and_then(|w| w.rssi()),
                 free_heap: esp_alloc::HEAP.free(),
                 bus: stats,
+                losses: bus::losses(),
                 new_bytes: stats.bytes.wrapping_sub(self.last_bytes),
             },
             INTERVAL.as_secs(),

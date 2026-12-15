@@ -20,6 +20,7 @@ pub mod http;
 pub mod hwsha;
 pub mod image;
 pub mod leds;
+pub mod memstats;
 pub mod migrate;
 pub mod mqtt;
 pub mod netlog;
@@ -128,8 +129,13 @@ impl Storage for Flash {
     }
 }
 
-/// RAM of the chip (ESP32-C3: 400 KB SRAM).
+/// RAM of the chip (internal SRAM).
+#[cfg(feature = "esp32c3")]
 pub const RAM_TOTAL: usize = 400 * 1024;
+#[cfg(feature = "esp32c6")]
+pub const RAM_TOTAL: usize = 512 * 1024;
+#[cfg(feature = "esp32c5")]
+pub const RAM_TOTAL: usize = 384 * 1024;
 
 static IMAGE_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SLOT_SIZE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);

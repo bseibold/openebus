@@ -245,6 +245,10 @@ pub enum FromDevice {
     Config(Config),
     /// Bus signal (SYN symbols) present or lost.
     Status { signal: bool },
+    /// This connection fell behind and missed `events` broadcast messages
+    /// (telegrams, bus errors, status, settings). Results are never missed:
+    /// each accepted [`ToDevice::Send`] gets exactly one [`FromDevice::Result`].
+    Missed { events: u32 },
     /// A client message could not be processed.
     Error { error: ErrorCode, message: String },
 }

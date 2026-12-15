@@ -130,7 +130,16 @@
             used: bytes(s.memory.heap_total - s.memory.heap_free, i18n.lang),
             total: bytes(s.memory.heap_total, i18n.lang),
           })}
-          <span class="muted">({t("status.ram", { total: bytes(s.memory.ram_total, i18n.lang) })})</span>
+          <span class="muted">({t("status.peak", { peak: bytes(s.memory.heap_peak, i18n.lang) })},
+            {t("status.ram", { total: bytes(s.memory.ram_total, i18n.lang) })})</span>
+        </dd>
+        <dt>{t("status.stack")}</dt>
+        <dd class="num">
+          {t("status.of", {
+            used: bytes(s.memory.stack_peak, i18n.lang),
+            total: bytes(s.memory.stack_total, i18n.lang),
+          })}
+          <span class="muted">({t("status.stack_note")})</span>
         </dd>
         <dt>{t("status.flash")}</dt>
         <dd class="num">
@@ -183,6 +192,8 @@
         <dd class="num">{s.bus.failed}</dd>
         <dt>{t("status.rx_errors")}</dt>
         <dd class="num">{s.bus.rx_errors}</dd>
+        <dt title={t("status.lost_hint")}>{t("status.lost")}</dt>
+        <dd class="num">{s.bus.rx_dropped} / {s.bus.decoder_missed} / {s.bus.api_missed}</dd>
         <dt>{t("status.sent")}</dt>
         <dd class="num">{s.bus.sent_ok} / {s.bus.sent_failed}</dd>
         <dt>{t("status.arbitrations")}</dt>

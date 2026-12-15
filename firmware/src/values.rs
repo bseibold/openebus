@@ -165,15 +165,15 @@ pub async fn run() {
         match events.next_message().await {
             WaitResult::Lagged(n) => {
                 lagged += n;
+                crate::bus::count_loss(|l| {
+                    l.decoder_missed = l.decoder_missed.wrapping_add(n as u32);
+                });
                 if lagged == n || lagged.is_multiple_of(100) {
                     warn!("values: {lagged} telegrams missed (decoding too slow)");
                 }
             }
-            WaitResult::Message(event) => {
-                if event.to.is_some() {
-                    continue;
-                }
-                if let FromDevice::Telegram(t) = &event.msg {
+            WaitResult::Message(msg) => {
+                if let FromDevice::Telegram(t) = &msg {
                     if t.unanswered || t.rejected {
                         continue;
                     }

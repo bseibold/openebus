@@ -48,6 +48,7 @@ async fn main(spawner: Spawner) -> ! {
     #[cfg(any(feature = "esp32c6", feature = "esp32c5"))]
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65536);
     esp_alloc::heap_allocator!(size: 72 * 1024);
+    openebus_firmware::memstats::paint();
     netlog::init();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
