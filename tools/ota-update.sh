@@ -12,6 +12,8 @@
 #                           unless SIGNING_KEY=none (then it is uploaded unsigned);
 #                           an image not signed by a key the adapter trusts then
 #                           needs a press of the adapter's button (within 60 s);
+#   PROFILE=release-debug-log  build with debug and trace log lines (see
+#                           docs/development.md); default release;
 #   DRY_RUN=1               build, sign and verify, but do not upload;
 #   OPENEBUS_PASSWORD: the adapter's password, once one is set: the script
 #                           logs in with the challenge (the password is not
@@ -44,8 +46,9 @@ openebus() {
 
 cd "$root/firmware"
 # shellcheck disable=SC2086
-cargo build --release ${CARGO_ARGS:-}
-elf=$(ls -t target/*/release/openebus-firmware | head -1)
+profile=${PROFILE:-release}
+cargo build --profile "$profile" ${CARGO_ARGS:-}
+elf=$(ls -t target/*/"$profile"/openebus-firmware | head -1)
 
 img=$(mktemp --suffix .bin)
 trap 'rm -f "$img"' EXIT

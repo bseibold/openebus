@@ -1,10 +1,25 @@
 fn main() {
+    log_level_warning();
     version_info();
     trusted_keys();
     web_interface();
     linker_be_nice();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+}
+
+/// Release builds compile out debug and trace lines (`log` feature
+/// `release_max_level_info`), so `ESP_LOG=debug` needs debug assertions
+/// (profile `release-debug-log`).
+fn log_level_warning() {
+    println!("cargo:rerun-if-env-changed=ESP_LOG");
+    let level = std::env::var("ESP_LOG").unwrap_or_default().to_lowercase();
+    let debug_assertions = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    if matches!(level.as_str(), "debug" | "trace") && !debug_assertions {
+        println!(
+            "cargo:warning=ESP_LOG={level}, but release builds only contain info and above: build with --profile release-debug-log"
+        );
+    }
 }
 
 fn linker_be_nice() {

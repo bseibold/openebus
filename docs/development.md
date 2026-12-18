@@ -112,7 +112,14 @@ stops reading at the `DONE:`/`ERROR:` line.
   `bench-pbkdf2` logs software, esp-hal `ShaDigest` and register timings at
   boot. ESP32-C3: 67, 28 and 17 µs per iteration.
 - Log level: `ESP_LOG` in `firmware/.cargo/esp-config.toml` (`debug` also
-  shows arbitration-only frames).
+  shows arbitration-only frames). Release builds contain only `info` and
+  above (`log` feature `release_max_level_info`, 30 KB less flash): for
+  `debug` or `trace`, build with `--profile release-debug-log` (release
+  with debug assertions; `PROFILE=release-debug-log tools/ota-update.sh`).
+  A debug build does not fit the C3's slot.
+- The crypto crates (TLS, signature checks) are optimised for size
+  (`opt-level = "z"` in `firmware/Cargo.toml`, 42 KB less flash on the C3);
+  everything else, the bus code included, keeps `"s"`.
 - `firmware/build.rs` embeds the version (`OPENEBUS_VERSION` from `git
   describe --tags --match 'v[0-9]*'`: `0.2.0` on the tagged commit,
   `0.2.0-5-g34cad8f3` after it, `<Cargo version>-g<commit>` before the first
