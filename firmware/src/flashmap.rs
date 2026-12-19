@@ -22,6 +22,7 @@ use openebus_device::image::{PARTITION_TABLE, partition_by_name};
 /// Name of the partition in `partitions.csv`.
 pub const PARTITION: &str = "defs";
 
+#[cfg(any(feature = "esp32c3", feature = "esp32c6"))]
 const PAGE: u32 = 0x10000;
 
 static ADDR: AtomicU32 = AtomicU32::new(0);
@@ -94,6 +95,7 @@ pub fn invalidate() {
 
 /// The highest run of `pages` free MMU entries below `entries`: the first
 /// entry of it.
+#[cfg(any(feature = "esp32c3", feature = "esp32c6"))]
 fn free_run(entries: u32, pages: u32, free: impl Fn(u32) -> bool) -> Option<u32> {
     let mut run = 0;
     for i in (0..entries).rev() {
