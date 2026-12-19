@@ -148,7 +148,9 @@
         </div>
       </form>
     {/if}
-    {#if message}<p class="banner {message.ok ? 'ok' : 'bad'}" role={message.ok ? "status" : "alert"}>{message.text}</p>{/if}
+    {#if message}<p class="banner {message.ok ? 'ok' : 'bad'}" role={message.ok ? "status" : "alert"}>
+        {message.text}
+      </p>{/if}
   </div>
 </Card>
 

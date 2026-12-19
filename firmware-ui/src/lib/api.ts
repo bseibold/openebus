@@ -32,13 +32,7 @@ export type ConfigUpdate = Partial<Config>;
 
 /** `signed_by`: names of the trusted keys that signed the running image. */
 export type Signature =
-  | "pending"
-  | "unsigned"
-  | "untrusted"
-  | "invalid"
-  | "mismatch"
-  | "error"
-  | { signed_by: string[] };
+  "pending" | "unsigned" | "untrusted" | "invalid" | "mismatch" | "error" | { signed_by: string[] };
 
 /** A Secure Boot key digest in the eFuses. */
 export interface ChipKey {
@@ -116,7 +110,10 @@ export interface Mqtt {
 
 /** `password: ""` removes the password; leave it out to keep it. */
 export type MqttUpdate = Partial<
-  Pick<Mqtt, "enabled" | "host" | "port" | "username" | "base_topic" | "discovery" | "discovery_prefix" | "client_id" | "tls">
+  Pick<
+    Mqtt,
+    "enabled" | "host" | "port" | "username" | "base_topic" | "discovery" | "discovery_prefix" | "client_id" | "tls"
+  >
 > & { password?: string; /** PEM; `""` removes the stored one, absent keeps it. */ ca_cert?: string };
 
 export interface Status {

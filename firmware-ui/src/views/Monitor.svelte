@@ -36,7 +36,9 @@
     <button type="button" onclick={() => (paused = !paused)}>{t(paused ? "monitor.resume" : "monitor.pause")}</button>
     <button type="button" onclick={() => monitor.clear()}>{t("monitor.clear")}</button>
     {#if monitor.state !== "open"}
-      <span class="muted" aria-live="polite">{t(monitor.state === "connecting" ? "monitor.connecting" : "monitor.closed")}</span>
+      <span class="muted" aria-live="polite"
+        >{t(monitor.state === "connecting" ? "monitor.connecting" : "monitor.closed")}</span
+      >
     {/if}
   </div>
 </section>
@@ -60,10 +62,12 @@
             <td class="mono">{e.src} → {e.dst}</td>
             <td class="mono">{e.pb}{e.sb}</td>
             <td class="mono">
-              {spacedHex(e.data ?? "")}{#if e.response != null}<br /><span class="muted">/ {spacedHex(e.response)}</span>{/if}
+              {spacedHex(e.data ?? "")}{#if e.response != null}<br /><span class="muted">/ {spacedHex(e.response)}</span
+                >{/if}
             </td>
             <td>
-              {#if e.unanswered}<span class="muted" title={t("status.unanswered_hint")}>{t("monitor.unanswered")}</span>{/if}
+              {#if e.unanswered}<span class="muted" title={t("status.unanswered_hint")}>{t("monitor.unanswered")}</span
+                >{/if}
               {#if e.rejected}<span class="muted" title={t("status.rejected_hint")}>{t("monitor.rejected")}</span>{/if}
             </td>
           {:else}

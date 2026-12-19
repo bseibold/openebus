@@ -10,7 +10,16 @@
   import { i18n } from "../lib/i18n.svelte";
   import { device } from "../lib/device.svelte";
   import { keyFor, proofFor } from "../lib/session.svelte";
-  import { DEFAULT_ITERATIONS, changeMac, derive, hex, randomBytes, sealKey, unhex, validatePassword } from "../lib/auth";
+  import {
+    DEFAULT_ITERATIONS,
+    changeMac,
+    derive,
+    hex,
+    randomBytes,
+    sealKey,
+    unhex,
+    validatePassword,
+  } from "../lib/auth";
   import { isMasterAddress, parseHexByte } from "../lib/format";
   import { t } from "../lib/i18n.svelte";
 
@@ -344,7 +353,15 @@
         <p class="muted hint">{t("mqtt.hint")}</p>
         {#if mqtt}
           <p class="hint" role="status">
-            <Badge kind={mqtt.state === "connected" ? "ok" : mqtt.state === "error" ? "bad" : mqtt.state === "connecting" ? "warn" : "neutral"}>
+            <Badge
+              kind={mqtt.state === "connected"
+                ? "ok"
+                : mqtt.state === "error"
+                  ? "bad"
+                  : mqtt.state === "connecting"
+                    ? "warn"
+                    : "neutral"}
+            >
               {t(`mqtt.state.${mqtt.state}`)}
             </Badge>
             {#if mqtt.state === "connected" && mqtt.connected_s !== undefined}
@@ -364,7 +381,14 @@
         </label>
         <label>
           {t("mqtt.host")}
-          <input bind:value={mqttHost} maxlength="64" spellcheck="false" autocapitalize="none" autocomplete="off" aria-invalid={!mqttHostOk} />
+          <input
+            bind:value={mqttHost}
+            maxlength="64"
+            spellcheck="false"
+            autocapitalize="none"
+            autocomplete="off"
+            aria-invalid={!mqttHostOk}
+          />
         </label>
         <label>
           {t("mqtt.port")}
@@ -394,7 +418,13 @@
         {/if}
         <label>
           {t("mqtt.base_topic")}
-          <input bind:value={mqttBase} maxlength="64" spellcheck="false" autocapitalize="none" aria-invalid={!mqttBaseOk} />
+          <input
+            bind:value={mqttBase}
+            maxlength="64"
+            spellcheck="false"
+            autocapitalize="none"
+            aria-invalid={!mqttBaseOk}
+          />
         </label>
         <label class="check">
           <input type="checkbox" bind:checked={mqttDiscovery} />
@@ -402,7 +432,13 @@
         </label>
         <label>
           {t("mqtt.discovery_prefix")}
-          <input bind:value={mqttPrefix} maxlength="64" spellcheck="false" autocapitalize="none" aria-invalid={!mqttPrefixOk} />
+          <input
+            bind:value={mqttPrefix}
+            maxlength="64"
+            spellcheck="false"
+            autocapitalize="none"
+            aria-invalid={!mqttPrefixOk}
+          />
         </label>
         <label>
           {t("mqtt.client_id")}
@@ -432,14 +468,24 @@
             <p class="muted hint">
               {t("mqtt.ca_stored")} <span class="mono" style="overflow-wrap: anywhere">{mqtt.ca_fingerprint}</span>
             </p>
-            <div><button type="button" class="danger" disabled={mqttBusy} onclick={removeMqttCa}>{t("mqtt.ca_remove")}</button></div>
+            <div>
+              <button type="button" class="danger" disabled={mqttBusy} onclick={removeMqttCa}
+                >{t("mqtt.ca_remove")}</button
+              >
+            </div>
           {/if}
           <p class="muted hint">{t("mqtt.ca_hint")}</p>
-          {#if !mqtt?.ca_fingerprint && mqttCa.trim() === ""}<p class="banner" role="status">{t("mqtt.ca_none")}</p>{/if}
+          {#if !mqtt?.ca_fingerprint && mqttCa.trim() === ""}<p class="banner" role="status">
+              {t("mqtt.ca_none")}
+            </p>{/if}
         {/if}
         {#if !mqttCaOk}<p class="muted hint" role="status">{t("mqtt.ca_invalid")}</p>{/if}
-        {#if !mqttOk && mqttCaOk}<p class="muted hint" role="status">{mqttEnabled && mqttHost === "" ? t("mqtt.need_host") : t("mqtt.invalid")}</p>{/if}
-        <div><button type="submit" class="primary" disabled={!mqtt || mqttBusy || !mqttOk}>{t("settings.save")}</button></div>
+        {#if !mqttOk && mqttCaOk}<p class="muted hint" role="status">
+            {mqttEnabled && mqttHost === "" ? t("mqtt.need_host") : t("mqtt.invalid")}
+          </p>{/if}
+        <div>
+          <button type="submit" class="primary" disabled={!mqtt || mqttBusy || !mqttOk}>{t("settings.save")}</button>
+        </div>
         {@render message(mqttMessage)}
       </form>
     </Card>

@@ -42,7 +42,8 @@
       const text = err instanceof Error ? err.message : String(err);
       message = {
         ok: false,
-        text: err instanceof WaitError ? t("auth.button_busy", { wait: err.wait_s }) : t("keys.failed", { error: text }),
+        text:
+          err instanceof WaitError ? t("auth.button_busy", { wait: err.wait_s }) : t("keys.failed", { error: text }),
       };
     } finally {
       pressing = false;
@@ -86,7 +87,14 @@
       <form class="stack" onsubmit={add}>
         <label>
           {t("keys.id")}
-          <input class="mono" bind:value={id} placeholder="openebus image key-id key.pem" disabled={busy} autocomplete="off" spellcheck="false" />
+          <input
+            class="mono"
+            bind:value={id}
+            placeholder="openebus image key-id key.pem"
+            disabled={busy}
+            autocomplete="off"
+            spellcheck="false"
+          />
         </label>
         <label>
           {t("keys.name")}
@@ -96,7 +104,9 @@
       </form>
     {/if}
     {#if pressing}<p class="banner" role="alert">{t("keys.press_button")}</p>{/if}
-    {#if message}<p class="banner {message.ok ? 'ok' : 'bad'}" role={message.ok ? "status" : "alert"}>{message.text}</p>{/if}
+    {#if message}<p class="banner {message.ok ? 'ok' : 'bad'}" role={message.ok ? "status" : "alert"}>
+        {message.text}
+      </p>{/if}
   </div>
 </Card>
 

@@ -60,7 +60,14 @@
   }
 </script>
 
-<a class="skip" href="#content" onclick={(e) => { e.preventDefault(); main.focus(); }}>{t("app.skip")}</a>
+<a
+  class="skip"
+  href="#content"
+  onclick={(e) => {
+    e.preventDefault();
+    main.focus();
+  }}>{t("app.skip")}</a
+>
 
 <header class="top">
   <div class="inner">

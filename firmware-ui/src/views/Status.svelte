@@ -35,9 +35,15 @@
       const only = sig.signed_by.length === 1 && sig.signed_by[0] === "test";
       return only
         ? { badge: t("status.sig_test"), note: t("status.sig_test_note"), cls: "warn" }
-        : { badge: t("status.sig_signed"), note: t("status.sig_signed_by", { keys: sig.signed_by.join(", ") }), cls: "ok" };
+        : {
+            badge: t("status.sig_signed"),
+            note: t("status.sig_signed_by", { keys: sig.signed_by.join(", ") }),
+            cls: "ok",
+          };
     }
-    const cls = { pending: "", unsigned: "warn", untrusted: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[sig];
+    const cls = { pending: "", unsigned: "warn", untrusted: "warn", invalid: "bad", mismatch: "warn", error: "warn" }[
+      sig
+    ];
     const notes: Record<string, string> = {
       untrusted: t("status.sig_untrusted_note"),
       invalid: t("status.sig_invalid_note"),
@@ -66,7 +72,12 @@
 {#if s}
   {#if s.firmware.last_rollback}
     <div class="banner dismissable" role="alert">
-      <span>{t("status.rolled_back", { build: s.firmware.last_rollback.build, reason: s.firmware.last_rollback.reason })}</span>
+      <span
+        >{t("status.rolled_back", {
+          build: s.firmware.last_rollback.build,
+          reason: s.firmware.last_rollback.reason,
+        })}</span
+      >
       {#if !device.locked}
         <button type="button" onclick={dismissRollback} disabled={dismissing}>{t("status.dismiss")}</button>
       {/if}
@@ -138,8 +149,10 @@
             used: bytes(s.memory.heap_total - s.memory.heap_free, i18n.lang),
             total: bytes(s.memory.heap_total, i18n.lang),
           })}
-          <span class="muted">({t("status.peak", { peak: bytes(s.memory.heap_peak, i18n.lang) })},
-            {t("status.ram", { total: bytes(s.memory.ram_total, i18n.lang) })})</span>
+          <span class="muted"
+            >({t("status.peak", { peak: bytes(s.memory.heap_peak, i18n.lang) })},
+            {t("status.ram", { total: bytes(s.memory.ram_total, i18n.lang) })})</span
+          >
         </dd>
         <dt>{t("status.stack")}</dt>
         <dd class="num">

@@ -29,10 +29,16 @@
       const image = new Uint8Array(await file.arrayBuffer());
       total = image.length;
       sent = 0;
-      const outcome = await upload(image, crc32(image), (s, n) => {
-        sent = s;
-        total = n;
-      }, skipSignature, () => (confirming = true));
+      const outcome = await upload(
+        image,
+        crc32(image),
+        (s, n) => {
+          sent = s;
+          total = n;
+        },
+        skipSignature,
+        () => (confirming = true),
+      );
       result = outcome.ok
         ? { ok: true, text: t("update.done") }
         : { ok: false, text: t("update.failed", { error: outcome.message }) };
@@ -182,11 +188,15 @@
       {#if busy || sent > 0}
         <div>
           <progress max={total || 1} value={sent}></progress>
-          <span class="num muted">{t("update.progress", { done: Math.round(sent / 1024), total: Math.round(total / 1024) })}</span>
+          <span class="num muted"
+            >{t("update.progress", { done: Math.round(sent / 1024), total: Math.round(total / 1024) })}</span
+          >
         </div>
       {/if}
       {#if confirming}<p class="banner" role="alert">{t("update.press_button")}</p>{/if}
-      {#if result}<p class="banner {result.ok ? 'ok' : 'bad'}" role={result.ok ? "status" : "alert"}>{result.text}</p>{/if}
+      {#if result}<p class="banner {result.ok ? 'ok' : 'bad'}" role={result.ok ? "status" : "alert"}>
+          {result.text}
+        </p>{/if}
     </form>
   </Card>
 
@@ -239,7 +249,15 @@
         </label>
         <label>
           {t("updates.interval")}
-          <input type="number" min="1" max="168" step="1" bind:value={intervalH} aria-invalid={!intervalOk} disabled={working} />
+          <input
+            type="number"
+            min="1"
+            max="168"
+            step="1"
+            bind:value={intervalH}
+            aria-invalid={!intervalOk}
+            disabled={working}
+          />
         </label>
         <div class="row">
           <button type="submit" class="primary" disabled={working || !channelOk || !serverOk || !intervalOk}>
@@ -257,7 +275,9 @@
             {up.busy === "downloading" ? t("updates.downloading") : t("updates.checking")}
           </p>
         {/if}
-        {#if updMessage}<p class="banner {updMessage.ok ? 'ok' : 'bad'}" role={updMessage.ok ? "status" : "alert"}>{updMessage.text}</p>{/if}
+        {#if updMessage}<p class="banner {updMessage.ok ? 'ok' : 'bad'}" role={updMessage.ok ? "status" : "alert"}>
+            {updMessage.text}
+          </p>{/if}
         <dl class="kv">
           <dt>{t("updates.last_check")}</dt>
           <dd>{lastCheck(up)}</dd>

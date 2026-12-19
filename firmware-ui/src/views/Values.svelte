@@ -159,7 +159,10 @@
                         {/each}
                       </select>
                     </td>
-                    <td><button type="button" class="small" onclick={() => removeRow(i)}>{t("values.remove")}</button></td>
+                    <td
+                      ><button type="button" class="small" onclick={() => removeRow(i)}>{t("values.remove")}</button
+                      ></td
+                    >
                   </tr>
                 {/each}
               </tbody>
@@ -173,7 +176,9 @@
           <button type="button" onclick={addRow}>{t("values.add")}</button>
           <button type="submit" disabled={!editing || !rowsValid}>{t("values.save")}</button>
         </div>
-        {#if message}<p class="banner {message.ok ? 'ok' : 'bad'}" role={message.ok ? "status" : "alert"}>{message.text}</p>{/if}
+        {#if message}<p class="banner {message.ok ? 'ok' : 'bad'}" role={message.ok ? "status" : "alert"}>
+            {message.text}
+          </p>{/if}
       </form>
     {/if}
   </Card>
@@ -188,7 +193,9 @@
       <Card title={bound?.type ? `${group.device} · ${typeTitle(bound.type)}` : group.device}>
         {#each group.categories as cat (cat.category?.name ?? "")}
           <details open={!cat.category?.collapsed}>
-            <summary>{cat.category?.title ?? t("values.other")} <span class="muted">({cat.values.length})</span></summary>
+            <summary
+              >{cat.category?.title ?? t("values.other")} <span class="muted">({cat.values.length})</span></summary
+            >
             <div class="table-wrap">
               <table class="values">
                 <colgroup><col /><col class="value" /><col class="seen" /></colgroup>

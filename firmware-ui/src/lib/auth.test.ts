@@ -34,7 +34,9 @@ describe("auth", () => {
       "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
     );
     const h = new Hmac(enc("Jefe"));
-    expect(hex(h.mac(enc("what do ya want for nothing?")))).toBe(hex(h.mac(enc("what do ya want "), enc("for nothing?"))));
+    expect(hex(h.mac(enc("what do ya want for nothing?")))).toBe(
+      hex(h.mac(enc("what do ya want "), enc("for nothing?"))),
+    );
   });
 
   it("pbkdf2 known values (RFC 7914)", async () => {

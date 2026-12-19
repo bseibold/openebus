@@ -71,7 +71,9 @@ describe("monitor", () => {
       raw: "30ff",
     });
     expect(entryOf({ type: "hello" }, 1)).toBeNull();
-    expect(entryOf({ type: "telegram", src: "30", dst: "03", pb: "50", sb: "23", data: "4f", rejected: true }, 1)).toMatchObject({
+    expect(
+      entryOf({ type: "telegram", src: "30", dst: "03", pb: "50", sb: "23", data: "4f", rejected: true }, 1),
+    ).toMatchObject({
       rejected: true,
       unanswered: false,
     });
