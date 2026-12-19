@@ -99,9 +99,9 @@ signatures and publishes `openebus-definitions-<version>.tar.gz`
 (`v1/<maker>/<type>.oedf`, `v1/index.json`). Unlike the firmware release
 key, the definitions key is kept on GitHub: a definition file holds no
 code, so a stolen key could at worst make adapters decode wrongly, which an
-upload can as well. The release then starts this repository's update server
-workflow (`repository_dispatch`), which takes the newest definitions
-release, checks every signature against `OPENEBUS_DEFINITIONS_KEYS` and
+upload can as well. This repository's update server workflow runs daily
+(also after every CI run on main, or by hand: `gh workflow run pages.yml
+--ref main`); it takes the newest definitions release, checks every signature against `OPENEBUS_DEFINITIONS_KEYS` and
 serves it below `definitions/`.
 
 The contract between the two repositories is the image format (`OEDI`

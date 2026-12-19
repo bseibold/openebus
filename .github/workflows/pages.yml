@@ -9,8 +9,8 @@
 # passed on main (new dev images) and by hand on main: tools/release.sh starts
 # it after publishing a release (docs/releases.md). Always from main: GitHub
 # Pages marks a deployment made from a tag (the ref of a release event) as
-# active but keeps serving the previous one from main. A definitions release
-# starts it too (repository_dispatch "definitions-release", always on main).
+# active but keeps serving the previous one from main. Daily (04:17 UTC) too,
+# so a new definitions release is served within a day.
 #
 # Channel release: the newest stable release. Channel beta: the newest
 # release of all, stable or pre-release (a stable release has beta images
@@ -34,8 +34,8 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
-  repository_dispatch:
-    types: [definitions-release]
+  schedule:
+    - cron: "17 4 * * *"
 
 permissions:
   contents: read
@@ -49,10 +49,11 @@ concurrency:
 
 jobs:
   publish:
-    # after CI: only a passed run of a push to main; by hand: only on main
+    # after CI: only a passed run of a push to main; by hand: only on main;
+    # scheduled runs are always on main
     if: >
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'repository_dispatch' ||
+      github.event_name == 'schedule' ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
