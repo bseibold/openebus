@@ -147,7 +147,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ vars.OPENEBUS_DEFINITIONS_REPO || format('{0}/openebus-definitions', github.repository_owner) }}
         run: |
-          mkdir -p definitions
+          mkdir -p defs-release
           tag=$(gh api "repos/$REPO/releases?per_page=100" \
             --jq '[.[] | select(.draft or .prerelease | not)] | sort_by(.published_at) | reverse | .[0].tag_name // empty')
           if [[ -z $tag ]]; then
@@ -155,9 +155,10 @@ jobs:
             exit 0
           fi
           echo "definitions $tag of $REPO"
-          gh release download "$tag" -R "$REPO" -p 'openebus-definitions-*.tar.gz' -D definitions
-          tar -xzf definitions/openebus-definitions-*.tar.gz -C definitions
-          ls definitions      - name: Check the signatures and channels, lay out the server
+          gh release download "$tag" -R "$REPO" -p 'openebus-definitions-*.tar.gz' -D defs-release
+          tar -xzf defs-release/openebus-definitions-*.tar.gz -C defs-release
+          ls defs-release
+      - name: Check the signatures and channels, lay out the server
         env:
           RELEASE_TRUST: ${{ steps.keys.outputs.release }}
           DEV_TRUST: ${{ steps.keys.outputs.dev }}
@@ -185,14 +186,14 @@ jobs:
           publish "$DEV_TRUST" "dev" dev/openebus-*.bin
           # device definitions (docs/definitions.md), each signed by a
           # definitions key; adapters fetch <server>/definitions/v1/...
-          files=(definitions/v*/*/*.oedf)
+          files=(defs-release/v*/*/*.oedf)
           if [[ ${#files[@]} -gt 0 ]]; then
             [[ -n $DEFINITIONS_TRUST ]] || { echo "definitions, but no keys to check them" >&2; exit 1; }
             for file in "${files[@]}"; do
               $openebus definitions verify $DEFINITIONS_TRUST "$file" >/dev/null
             done
             mkdir -p site/updates/definitions
-            cp -r definitions/v* site/updates/definitions/
+            cp -r defs-release/v* site/updates/definitions/
             echo "published ${#files[@]} definition files"
           fi
           cp dev/boot-*.bin boot/ 2>/dev/null || true
