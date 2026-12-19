@@ -268,9 +268,12 @@ fn status() {
     let (image, slot) = crate::image_and_slot_size();
     let free = esp_alloc::HEAP.free();
     print!(
-        "memory:     heap {} of {} KB used (RAM {} KB), firmware {} of {} KB\r\n",
+        "memory:     heap {} of {} KB used (at most {} KB), stack at most {} of {} KB, RAM {} KB, firmware {} of {} KB\r\n",
         esp_alloc::HEAP.used() / 1024,
         (esp_alloc::HEAP.used() + free) / 1024,
+        crate::memstats::heap_peak() / 1024,
+        crate::memstats::stack().1 / 1024,
+        crate::memstats::stack().0 / 1024,
         crate::RAM_TOTAL / 1024,
         image.map_or(0, |b| b.div_ceil(1024)),
         slot.map_or(0, |b| b / 1024)

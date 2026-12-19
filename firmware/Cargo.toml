@@ -109,9 +109,11 @@ esp-rtos = { version = "0.4.0", features = [
 ] }
 
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["log-04"] }
-log                    = "0.4.27"
+# release builds: debug and trace lines compiled out (30 KB on the C3);
+# ESP_LOG=debug needs the release-debug-log profile (docs/development.md)
+log                    = { version = "0.4.27", features = ["release_max_level_info"] }
 
-esp-alloc = { version = "0.11.0" }
+esp-alloc = { version = "0.11.0", features = ["internal-heap-stats"] }  # peak use (memstats)
 esp-backtrace = { version = "0.20.0", features = [
   "panic-handler",
   "println",
@@ -145,7 +147,7 @@ edge-ws = { version = "0.8.0", features = ["io", "log"] }
 openebus-device = { version = "0.1.0", path = "../openebus-device" }
 openebus-image = { path = "../openebus-image" }
 ebus-decode = { path = "../ebus-decode", default-features = false }
-openebus-library = { path = "../openebus-library" }
+openebus-library = { path = "../openebus-library", default-features = false }
 openebus-mqtt = { path = "../openebus-mqtt" }
 
 
@@ -161,11 +163,46 @@ debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
 
-# The generated definition table (1 MB of source) needs no debug info.
-[profile.release.package.openebus-library]
-debug = 0
-[profile.dev.package.openebus-library]
-debug = 0
+# Crypto (TLS, signature checks) optimised for size: 42 KB smaller on the
+# C3; a TLS handshake takes about 0.15 s longer. The bus code keeps 's'.
+[profile.release.package.aes]
+opt-level = "z"
+
+[profile.release.package.der]
+opt-level = "z"
+
+[profile.release.package.ecdsa]
+opt-level = "z"
+
+[profile.release.package.elliptic-curve]
+opt-level = "z"
+
+[profile.release.package.embedded-tls]
+opt-level = "z"
+
+[profile.release.package.num-bigint-dig]
+opt-level = "z"
+
+[profile.release.package.p256]
+opt-level = "z"
+
+[profile.release.package.p384]
+opt-level = "z"
+
+[profile.release.package.primeorder]
+opt-level = "z"
+
+[profile.release.package.rsa]
+opt-level = "z"
+
+[profile.release.package.sha2]
+opt-level = "z"
+
+# Release build with debug assertions on, which lifts the log cap above:
+# for ESP_LOG=debug or trace (a debug build does not fit the slot).
+[profile.release-debug-log]
+inherits = "release"
+debug-assertions = true
 
 [build-dependencies]
 flate2 = "1.1"

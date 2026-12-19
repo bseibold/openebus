@@ -17,6 +17,7 @@ declare -A chip=([ebus-v5]=esp32c3 [ebus-c6]=esp32c6 [ebus-c5]=esp32c5 [devkit-c
   [devkit-c6]=esp32c6)
 
 [[ -n ${OPENEBUS_TRUSTED_KEYS:-} ]] || unset OPENEBUS_TRUSTED_KEYS
+[[ -n ${OPENEBUS_DEFINITIONS_KEYS:-} ]] || unset OPENEBUS_DEFINITIONS_KEYS
 version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' firmware/Cargo.toml | head -1)
 
 (cd firmware-ui && npm ci --no-audit --no-fund --loglevel=error && npm run build >/dev/null)

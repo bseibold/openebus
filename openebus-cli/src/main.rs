@@ -4,13 +4,14 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use openebus::{Byte, Client, ConfigUpdate, Event, Request};
 
+mod definitions;
 mod image;
 
 #[derive(Parser)]
 #[command(
     version,
     about,
-    after_help = "Offline tools (no adapter needed): openebus image --help"
+    after_help = "Offline tools (no adapter needed): openebus image --help, openebus definitions --help"
 )]
 struct Cli {
     /// Device: host name, IP address, or full URL (ws://host/ws)
@@ -25,6 +26,14 @@ struct Cli {
 struct ImageCli {
     #[command(subcommand)]
     command: image::ImageCommand,
+}
+
+/// `openebus definitions ...`: offline tools for device definition files.
+#[derive(Parser)]
+#[command(version, about = "Offline tools for device definition files")]
+struct DefinitionsCli {
+    #[command(subcommand)]
+    command: definitions::DefinitionsCommand,
 }
 
 #[derive(Subcommand)]
@@ -115,6 +124,17 @@ async fn main() -> Result<()> {
                 .chain(std::env::args_os().skip(2)),
         );
         std::process::exit(image::run(cli.command)?);
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "definitions")
+    {
+        let cli = DefinitionsCli::parse_from(
+            ["openebus definitions".into()]
+                .into_iter()
+                .chain(std::env::args_os().skip(2)),
+        );
+        std::process::exit(definitions::run(cli.command)?);
     }
     let cli = Cli::parse();
     let url = url(&cli.device);

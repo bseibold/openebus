@@ -5,6 +5,19 @@ import type { DeviceSetting, LibraryType, ValuesResponse } from "./values";
 export type TimeKind = "commit" | "build";
 
 /** Bin i: delays in start_us + i·width_us … start_us + (i+1)·width_us. */
+/** Failed sends by reason (the final error after retries). */
+export type SendFailures = {
+  arbitration_lost: number;
+  access_timeout: number;
+  collision: number;
+  echo_timeout: number;
+  no_ack: number;
+  nak: number;
+  invalid_ack: number;
+  no_response: number;
+  invalid_response: number;
+  response_crc: number;
+};
 export type Histogram = { start_us: number; width_us: number; counts: number[]; below: number; above: number };
 
 export interface Config {
@@ -133,6 +146,11 @@ export interface Status {
   memory: {
     heap_free: number;
     heap_total: number;
+    /** Heap bytes in use at most since boot. */
+    heap_peak: number;
+    /** Main stack: size and bytes used at most since boot. */
+    stack_total: number;
+    stack_peak: number;
     ram_total: number;
     image_size: number | null;
     slot_size: number | null;
@@ -146,8 +164,19 @@ export interface Status {
     rejected: number;
     failed: number;
     rx_errors: number;
+    /** Received bytes dropped (the driver's input queue was full). */
+    rx_dropped: number;
+    /** Telegrams the decoder missed. */
+    decoder_missed: number;
+    /** Events API clients missed (summed). */
+    api_missed: number;
     sent_ok: number;
     sent_failed: number;
+    /** sent_failed by reason; absent on older firmware. */
+    send_failures?: SendFailures;
+    /** Lost arbitration rounds (retries included); absent on older firmware. */
+    arbitration_lost_rounds?: number;
+    arbitration_unseen_rounds?: number;
     /** Bus signal present (stable SYNs). */
     signal: boolean;
     arbitrations: number;
@@ -273,7 +302,8 @@ export const api = {
   dismissRollback: () => request<unknown>("POST", "/api/rollback/dismiss", {}),
   factoryReset: (keepWifi: boolean) => request<unknown>("POST", "/api/factory-reset", { keep_wifi: keepWifi }),
   values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`),
-  library: () => request<{ types: LibraryType[] }>("GET", "/api/library"),
+  /** catalog: false while the update server's list of types is unknown (absent on older firmware). */
+  library: () => request<{ types: LibraryType[]; catalog?: boolean }>("GET", "/api/library"),
   devices: () => request<DeviceSetting[]>("GET", "/api/devices"),
   setDevices: (devices: DeviceSetting[]) => request<DeviceSetting[]>("POST", "/api/devices", devices),
 };

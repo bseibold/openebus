@@ -48,6 +48,7 @@ async fn main(spawner: Spawner) -> ! {
     #[cfg(any(feature = "esp32c6", feature = "esp32c5"))]
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65536);
     esp_alloc::heap_allocator!(size: 72 * 1024);
+    openebus_firmware::memstats::paint();
     netlog::init();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
@@ -64,6 +65,8 @@ async fn main(spawner: Spawner) -> ! {
     openebus_firmware::hwsha::init(peripherals.SHA).await;
     let flash_size = openebus_firmware::init_flash();
     openebus_firmware::measure_image();
+    openebus_firmware::flashmap::init();
+    openebus_firmware::defs::init();
     info!(
         "openebus-firmware {} on {}, flash {} KB",
         openebus_firmware::FULL_VERSION,
@@ -120,6 +123,7 @@ async fn main(spawner: Spawner) -> ! {
         .start(Priority::Priority1);
     bus_spawner.spawn(bus::run(Some(board.ebus_tx)).expect("spawn eBUS driver"));
     spawner.spawn(openebus_firmware::values::run().expect("spawn decoder"));
+    spawner.spawn(openebus_firmware::migrate::run().expect("spawn partition migration"));
     #[cfg(feature = "test-replay")]
     spawner.spawn(openebus_firmware::replay::run().expect("spawn replay"));
     spawner.spawn(

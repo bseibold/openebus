@@ -633,7 +633,7 @@ commands = [
 fn standard_identification() {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../definitions/standard/ebus.toml"
+        "/../testdata/definitions/standard/ebus.toml"
     ))
     .unwrap();
     let defs = Definitions::from_toml(&text).unwrap();
@@ -703,9 +703,8 @@ entries = [{ key = 12391, name = "mode", text = { en = "Mode", de = "Betriebsart
     assert!(err.contains("default language"), "{err}");
 }
 
-fn table_field(id: u16, name: &'static str) -> table::Field {
-    table::Field {
-        id,
+fn table_field(name: &'static str) -> model::Field {
+    model::Field {
         name: name.into(),
         kind: DataType::U8,
         at: 0,
@@ -716,7 +715,7 @@ fn table_field(id: u16, name: &'static str) -> table::Field {
         len: 0,
         invalid: None,
         category: None,
-        labels: Vec::new().into(),
+        labels: Vec::new(),
         text: None,
     }
 }
@@ -725,47 +724,51 @@ fn group(
     scope: table::Scope,
     device: Option<&'static str>,
     entries: &[(u16, &'static str)],
-) -> table::EntryGroup {
-    table::EntryGroup {
+) -> model::EntryGroup {
+    model::EntryGroup {
         scope,
         device: device.map(Into::into),
         entries: entries
             .iter()
-            .enumerate()
-            .map(|(i, (key, name))| table::RegisterEntry {
+            .map(|(key, name)| model::RegisterEntry {
                 key: *key,
-                fields: vec![table_field(i as u16, name)].into(),
+                fields: vec![table_field(name)],
             })
-            .collect::<Vec<_>>()
-            .into(),
+            .collect::<Vec<_>>(),
     }
 }
 
 #[test]
 fn groups_of_one_scope_are_all_searched() {
     use table::Scope;
-    let set = table::RegisterSet {
+    let set = model::RegisterSet {
         name: "r".into(),
         pb: 0x50,
         sb: 0x22,
-        prefix: Vec::new().into(),
+        prefix: Vec::new(),
         key: table::KeyType::U8,
         part: table::Part::Response,
         unknown: None,
-        default: table_field(99, "value"),
+        default: table_field("value"),
         groups: vec![
             group(Scope::Any, None, &[(5, "any5")]),
             group(Scope::Any, Some("a"), &[(1, "a1"), (3, "a3")]),
             group(Scope::Any, Some("b"), &[(2, "b2"), (3 + 4, "b7")]),
             group(Scope::Address(8), None, &[(3, "addr3")]),
             group(Scope::Type(0), Some("t"), &[(1, "t1")]),
-        ]
-        .into(),
+        ],
     };
-    let lib = table::Library {
-        registers: vec![set].into(),
-        ..table::Library::default()
+    let model = model::Library {
+        types: vec![model::DeviceType {
+            name: "t".into(),
+            title: String::new(),
+            description: String::new(),
+        }],
+        registers: vec![set],
+        ..model::Library::default()
     };
+    let image = crate::image::write(&model, crate::image::Select::All).unwrap();
+    let lib = table::Library::new(vec![crate::image::Image::new(image).unwrap()]).unwrap();
     let devices = [
         table::Device {
             address: 8,
@@ -825,7 +828,7 @@ entries = [
 "#,
     )
     .unwrap();
-    let set = &defs.library().registers[0];
+    let set = &defs.model().registers[0];
     let got: Vec<_> = set
         .groups
         .iter()
@@ -878,7 +881,7 @@ fn duplicate_keys_are_refused() {
 #[test]
 fn text_languages() {
     use table::Text;
-    let t = Text("Outside\u{1e}Außen".into());
+    let t = Text("Outside\u{1e}Außen");
     assert_eq!(
         t.iter().collect::<Vec<_>>(),
         [("en", "Outside"), ("de", "Außen")]
@@ -889,18 +892,18 @@ fn text_languages() {
     );
     // English only (trailing slot omitted or empty)
     for s in ["Outside", "Outside\u{1e}"] {
-        let t = Text(s.into());
+        let t = Text(s);
         assert_eq!(t.iter().collect::<Vec<_>>(), [("en", "Outside")]);
         assert_eq!((t.en(), t.get("de")), ("Outside", None));
     }
     // German only
-    let t = Text("\u{1e}Außen".into());
+    let t = Text("\u{1e}Außen");
     assert_eq!(t.iter().collect::<Vec<_>>(), [("de", "Außen")]);
     assert_eq!(
         (t.en(), t.get("en"), t.get("de")),
         ("", None, Some("Außen"))
     );
-    let t = Text("".into());
+    let t = Text("");
     assert_eq!((t.iter().count(), t.en(), t.get("de")), (0, "", None));
 }
 
@@ -931,7 +934,7 @@ fn loaded_texts_keep_languages() {
         "[[category]]\nname = \"x\"\ntitle = { en = \"X\", de = \"Ix\" }\n[[category]]\nname = \"y\"\ntitle = \"Y\"",
     )
     .unwrap();
-    let cats = &defs.library().categories;
+    let cats = &defs.model().categories;
     assert_eq!(cats[0].title.0, "X\u{1e}Ix");
     assert_eq!(cats[1].title.0, "Y");
 }

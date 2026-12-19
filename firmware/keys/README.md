@@ -104,3 +104,17 @@ needs to change. Commands from the repository root:
 
 For hardware-enforced Secure Boot the same key is used (its key id is the
 eFuse digest); see [docs/firmware-signing.md](../../docs/firmware-signing.md).
+
+## Definitions keys
+
+`definitions/` holds the keys trusted for **device definitions** downloaded
+from the update server (see [docs/definitions.md](../../docs/definitions.md)),
+separate from the firmware keys: a definitions key cannot sign firmware, a
+firmware key no definitions. `definitions/test.pem` is the definitions test
+key, public on purpose like `test.pem`. Release builds trust the keys named
+in `OPENEBUS_DEFINITIONS_KEYS` (the repository variable of that name, e.g.
+`defs-1,defs-2`), never the test key; without the variable a build trusts
+every `*.pub.pem` in `definitions/`. Owner keys are trusted for definitions
+too. `defs-1` signs the definitions releases in the CI of openebus-definitions
+(a GitHub secret there); `defs-2` is the backup. Files uploaded to the adapter (`POST /api/definitions`) need no
+signature at all.

@@ -77,6 +77,37 @@ impl DataType {
         }
     }
 
+    /// All types, in the order of their codes ([`Self::code`]).
+    pub const ALL: [DataType; 17] = [
+        DataType::U8,
+        DataType::I8,
+        DataType::U16,
+        DataType::I16,
+        DataType::U16be,
+        DataType::I16be,
+        DataType::U24,
+        DataType::U32,
+        DataType::I32,
+        DataType::Bcd,
+        DataType::Data1b,
+        DataType::Data1c,
+        DataType::Data2b,
+        DataType::Data2c,
+        DataType::Bit,
+        DataType::Hex,
+        DataType::Ascii,
+    ];
+
+    /// The type's number in definition images (`image`).
+    pub fn code(self) -> u8 {
+        Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as u8
+    }
+
+    /// The type of [`Self::code`].
+    pub fn from_code(code: u8) -> Option<DataType> {
+        Self::ALL.get(usize::from(code)).copied()
+    }
+
     /// Whether the type produces a number.
     pub fn is_numeric(self) -> bool {
         !matches!(self, DataType::Hex | DataType::Ascii)

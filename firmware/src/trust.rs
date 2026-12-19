@@ -1,5 +1,6 @@
 //! The keys this firmware trusts: the compiled-in keys
-//! ([`crate::image::TRUSTED_KEYS`]) and the owner keys from the settings
+//! ([`crate::image::TRUSTED_KEYS`], [`crate::image::DEFINITIONS_KEYS`] for
+//! device definitions) and the owner keys from the settings
 //! (`openebus_device::ownerkeys`), for uploads, server updates and the boot
 //! self-check. Adding an owner key over the network needs the button
 //! (`http.rs`); the console adds without (physical access already).
@@ -14,7 +15,7 @@ use log::{info, warn};
 use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, OwnerKeys};
 
 use crate::config;
-use crate::image::{TRUSTED_KEY_NAMES, TRUSTED_KEYS};
+use crate::image::{DEFINITIONS_KEYS, TRUSTED_KEY_NAMES, TRUSTED_KEYS};
 
 const KEY: Key = Key::from_str("oe_owner_keys");
 
@@ -62,6 +63,12 @@ pub fn owner_keys() -> Vec<(usize, OwnerKey)> {
 /// The trusted key ids: compiled-in, then one per owner slot.
 pub fn keys() -> Vec<[u8; 32]> {
     critical_section::with(|cs| OWNER.borrow_ref(cs).trusted(&TRUSTED_KEYS))
+}
+
+/// The key ids trusted for device definitions: the compiled-in definitions
+/// keys, then the owner keys (an owner may sign definitions of their own).
+pub fn definitions_keys() -> Vec<[u8; 32]> {
+    critical_section::with(|cs| OWNER.borrow_ref(cs).trusted(&DEFINITIONS_KEYS))
 }
 
 /// Names in the order of [`keys`].

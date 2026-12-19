@@ -1,10 +1,25 @@
 fn main() {
+    log_level_warning();
     version_info();
     trusted_keys();
     web_interface();
     linker_be_nice();
     // make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+}
+
+/// Release builds compile out debug and trace lines (`log` feature
+/// `release_max_level_info`), so `ESP_LOG=debug` needs debug assertions
+/// (profile `release-debug-log`).
+fn log_level_warning() {
+    println!("cargo:rerun-if-env-changed=ESP_LOG");
+    let level = std::env::var("ESP_LOG").unwrap_or_default().to_lowercase();
+    let debug_assertions = std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    if matches!(level.as_str(), "debug" | "trace") && !debug_assertions {
+        println!(
+            "cargo:warning=ESP_LOG={level}, but release builds only contain info and above: build with --profile release-debug-log"
+        );
+    }
 }
 
 fn linker_be_nice() {
@@ -382,15 +397,37 @@ fn build_ui(ui: &std::path::Path) {
 /// valid signature by any of them is enough), each an RSA-3072 public key
 /// with e = 65537.
 fn trusted_keys() {
+    write_keys(
+        "OPENEBUS_TRUSTED_KEYS",
+        "keys",
+        "firmware",
+        "trusted_keys.rs",
+        ("TRUSTED_KEYS", "TRUSTED_KEY_NAMES"),
+    );
+    // device definitions have keys of their own (docs/definitions.md): a
+    // definitions key cannot sign firmware, a firmware key no definitions
+    write_keys(
+        "OPENEBUS_DEFINITIONS_KEYS",
+        "keys/definitions",
+        "definitions",
+        "definitions_keys.rs",
+        ("DEFINITIONS_KEYS", "DEFINITIONS_KEY_NAMES"),
+    );
+}
+
+/// Embeds the public keys named in `$env` (names in `dir`, or absolute
+/// paths of `<name>.pub.pem` files), by default every key in `dir`, as the
+/// statics `consts` in `$OUT_DIR/<file>`.
+fn write_keys(env: &str, dir: &str, what: &str, file: &str, consts: (&str, &str)) {
     use std::path::{Path, PathBuf};
 
     // with the owner key slots (openebus_device::ownerkeys::SLOTS) within the
     // 32 keys a signature status can name (openebus_device::selfcheck::SignedBy)
     const MAX_KEYS: usize = 8;
-    println!("cargo:rerun-if-env-changed=OPENEBUS_TRUSTED_KEYS");
-    println!("cargo:rerun-if-changed=keys");
-    let dir = Path::new("keys");
-    let names: Vec<String> = match std::env::var("OPENEBUS_TRUSTED_KEYS") {
+    println!("cargo:rerun-if-env-changed={env}");
+    println!("cargo:rerun-if-changed={dir}");
+    let dir = Path::new(dir);
+    let names: Vec<String> = match std::env::var(env) {
         Ok(list) => list
             .split(',')
             .map(str::trim)
@@ -399,7 +436,7 @@ fn trusted_keys() {
             .collect(),
         Err(_) => {
             let mut names: Vec<String> = std::fs::read_dir(dir)
-                .expect("cannot read firmware/keys")
+                .unwrap_or_else(|e| panic!("cannot read firmware/{}: {e}", dir.display()))
                 .flatten()
                 .filter_map(|e| {
                     let file = e.file_name().into_string().ok()?;
@@ -412,12 +449,13 @@ fn trusted_keys() {
     };
     if names.is_empty() {
         panic!(
-            "no trusted firmware keys: put <name>.pub.pem files into firmware/keys/ or set OPENEBUS_TRUSTED_KEYS=name1,name2"
+            "no trusted {what} keys: put <name>.pub.pem files into firmware/{}/ or set {env}=name1,name2",
+            dir.display()
         );
     }
     if names.len() > MAX_KEYS {
         panic!(
-            "{} trusted firmware keys ({}), at most {MAX_KEYS} are supported",
+            "{} trusted {what} keys ({}), at most {MAX_KEYS} are supported",
             names.len(),
             names.join(", ")
         );
@@ -445,7 +483,7 @@ fn trusted_keys() {
         .collect();
     for (i, (name, path)) in entries.iter().enumerate() {
         if name.is_empty() || name.contains('.') {
-            panic!("invalid trusted key name {name:?} in OPENEBUS_TRUSTED_KEYS");
+            panic!("invalid trusted key name {name:?} in {env}");
         }
         if entries[..i].iter().any(|(n, _)| n == name) {
             panic!("trusted key {name:?} listed twice");
@@ -467,10 +505,11 @@ fn trusted_keys() {
     }
     let n = names.len();
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let (ids, id_names) = consts;
     std::fs::write(
-        out.join("trusted_keys.rs"),
+        out.join(file),
         format!(
-            "/// Key ids (SHA-256 of the Secure Boot V2 key material) whose signatures this firmware accepts.\npub static TRUSTED_KEYS: [[u8; 32]; {n}] = [\n{keys}];\n/// Names of [`TRUSTED_KEYS`] (the key file names), in the same order.\npub static TRUSTED_KEY_NAMES: [&str; {n}] = [\n{name_list}];\n"
+            "/// Key ids (SHA-256 of the Secure Boot V2 key material) whose signatures this firmware accepts for {what}.\npub static {ids}: [[u8; 32]; {n}] = [\n{keys}];\n/// Names of [`{ids}`] (the key file names), in the same order.\npub static {id_names}: [&str; {n}] = [\n{name_list}];\n"
         ),
     )
     .unwrap();

@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::table::{self, Device, KeyType, Library, Part, Scope, Text as TableText};
+use crate::model::{self, Text as TableText};
+use crate::table::{self, Device, KeyType, Part, Scope};
 use crate::{DataType, Frame, Value};
 
 /// A text in several languages, by language code (`en`, `de`, ...).
@@ -332,13 +333,13 @@ fn check_languages(t: &Texts) -> Result<(), String> {
     }
 }
 
-fn table_to_texts(t: &TableText) -> Texts {
+fn table_to_texts(t: &table::Text<'_>) -> Texts {
     t.iter()
         .map(|(l, s)| (l.to_string(), s.to_string()))
         .collect()
 }
 
-/// Builds a table field (id assigned later).
+/// Builds a field.
 fn new_field(
     name: String,
     kind: DataType,
@@ -346,7 +347,7 @@ fn new_field(
     part: Part,
     opts: FieldOpts,
     categories: &HashMap<String, u16>,
-) -> Result<table::Field, String> {
+) -> Result<model::Field, String> {
     if name.is_empty() {
         return Err("empty field name".into());
     }
@@ -398,14 +399,13 @@ fn new_field(
         Some(x) => table::Factor::from_f64(x)
             .ok_or_else(|| format!("{name}: factor {x} is not a fraction of 32-bit integers"))?,
     };
-    Ok(table::Field {
-        id: 0,
+    Ok(model::Field {
         name: Into::into(name),
         kind,
         at,
         part,
         factor,
-        unit: opts.unit.map(Into::into),
+        unit: opts.unit,
         bit,
         len,
         invalid: opts.invalid,
@@ -472,14 +472,15 @@ struct Source {
 
 /// A register set while it is built.
 struct SetBuilder {
-    set: table::RegisterSet,
-    entries: BTreeMap<(Scope, u16), (Option<String>, Vec<table::Field>)>,
+    set: model::RegisterSet,
+    entries: BTreeMap<(Scope, u16), (Option<String>, Vec<model::Field>)>,
 }
 
 /// Parsed message definitions, with the devices of the installation.
 #[derive(Debug, Clone, Default)]
 pub struct Definitions {
-    library: Library,
+    model: model::Library,
+    library: table::Library<'static>,
     devices: Vec<Device>,
     categories: Vec<Category>,
 }
@@ -491,8 +492,8 @@ impl Definitions {
     }
 
     /// Like [`Self::load`], and compiles the device files `types` too,
-    /// bound or not (e.g. for a library to bind at run time; see the
-    /// `codegen` feature).
+    /// bound or not (e.g. for an image of a device type to bind at run
+    /// time; see [`crate::image::write`]).
     pub fn load_with_types(path: impl AsRef<Path>, types: &[&str]) -> Result<Self, LoadError> {
         let path = path.as_ref();
         let err = |e: String| LoadError(format!("{}: {e}", path.display()));
@@ -594,7 +595,7 @@ impl Definitions {
                 .as_ref()
                 .map(|d| (d.title.clone(), d.description.clone()))
                 .unwrap_or_default();
-            types.push(table::DeviceType {
+            types.push(model::DeviceType {
                 name: Into::into(kind.clone()),
                 title: Into::into(title),
                 description: Into::into(description),
@@ -678,10 +679,10 @@ impl Definitions {
         };
         // without a category list any name is fine: those become categories
         // of the table only (not listed by `categories()`)
-        let mut table_categories: Vec<table::Category> = categories
+        let mut table_categories: Vec<model::Category> = categories
             .iter()
             .map(|c| {
-                Ok(table::Category {
+                Ok(model::Category {
                     name: Into::into(c.name.clone()),
                     title: texts_to_table(&c.titles)
                         .map_err(|e| format!("category {}: {e}", c.name))?,
@@ -692,7 +693,7 @@ impl Definitions {
         if !listed {
             for name in used_categories(&sources) {
                 if !table_categories.iter().any(|c| c.name == name) {
-                    table_categories.push(table::Category {
+                    table_categories.push(model::Category {
                         title: texts_to_table(&Texts::from([(
                             DEFAULT_LANGUAGE.to_string(),
                             name.clone(),
@@ -735,7 +736,7 @@ impl Definitions {
                     Some(l) => Some(u16::try_from(l).map_err(|_| ctx("len too large".into()))?),
                     None => None,
                 };
-                messages.push(table::Message {
+                messages.push(model::Message {
                     prefix: Into::into(parse_pattern(&m.data).map_err(ctx)?),
                     name: Into::into(m.name),
                     src: m.src,
@@ -743,7 +744,7 @@ impl Definitions {
                     pb: m.pb,
                     sb: m.sb,
                     len,
-                    device: m.device.map(Into::into),
+                    device: m.device,
                     device_type: source.device_type,
                     fields: Into::into(fields),
                 });
@@ -807,7 +808,7 @@ impl Definitions {
                     }) {
                         Some(i) => i,
                         None => {
-                            let set = table::RegisterSet {
+                            let set = model::RegisterSet {
                                 name: Into::into(r.name.clone()),
                                 pb: cmd.pb,
                                 sb: cmd.sb,
@@ -838,7 +839,7 @@ impl Definitions {
                     // register share them
                     let builder = &mut registers[i];
                     if builder.set.unknown.is_none() && r.unknown.is_some() {
-                        builder.set.unknown = r.unknown.clone().map(Into::into);
+                        builder.set.unknown = r.unknown.clone();
                         builder.set.default = new_field(
                             "value".into(),
                             r.value.kind,
@@ -870,25 +871,25 @@ impl Definitions {
         let registers = registers
             .into_iter()
             .map(|b| {
-                let mut groups: BTreeMap<(Scope, Option<String>), Vec<table::RegisterEntry>> =
+                let mut groups: BTreeMap<(Scope, Option<String>), Vec<model::RegisterEntry>> =
                     BTreeMap::new();
                 // sorted by (scope, key): the entries of a group by key
                 for ((scope, key), (device, fields)) in b.entries {
                     groups
                         .entry((scope, device))
                         .or_default()
-                        .push(table::RegisterEntry {
+                        .push(model::RegisterEntry {
                             key,
                             fields: Into::into(fields),
                         });
                 }
-                table::RegisterSet {
+                model::RegisterSet {
                     groups: Into::into(
                         groups
                             .into_iter()
-                            .map(|((scope, device), entries)| table::EntryGroup {
+                            .map(|((scope, device), entries)| model::EntryGroup {
                                 scope,
-                                device: device.map(Into::into),
+                                device,
                                 entries: Into::into(entries),
                             })
                             .collect::<Vec<_>>(),
@@ -897,22 +898,30 @@ impl Definitions {
                 }
             })
             .collect::<Vec<_>>();
-        let mut library = Library {
-            types: Into::into(types),
-            categories: Into::into(table_categories),
-            messages: Into::into(messages),
-            registers: Into::into(registers),
+        let model = model::Library {
+            types,
+            categories: table_categories,
+            messages,
+            registers,
         };
-        number_fields(&mut library)?;
+        let image = crate::image::write(&model, crate::image::Select::All)?;
+        let image = crate::image::Image::new(image).map_err(|e| e.to_string())?;
+        let library = table::Library::new(vec![image]).map_err(|e| e.to_string())?;
         Ok(Self {
+            model,
             library,
             devices,
             categories,
         })
     }
 
-    /// The compiled definitions.
-    pub fn library(&self) -> &Library {
+    /// The definitions as loaded (e.g. to write images of them).
+    pub fn model(&self) -> &model::Library {
+        &self.model
+    }
+
+    /// The definitions to decode with (one image of the model).
+    pub fn library(&self) -> &table::Library<'static> {
         &self.library
     }
 
@@ -948,13 +957,14 @@ impl Definitions {
                     Reading {
                         name: r.name().into_owned(),
                         value: r.value,
-                        unit: f.unit.as_ref().map(|u| u.to_string()),
-                        label: r.label.map(|l| l.en().to_string()),
-                        label_texts: r.label.map(|l| Arc::new(table_to_texts(l))),
-                        text: f.text.as_ref().map(|t| Arc::new(table_to_texts(t))),
+                        unit: f.unit().map(str::to_string),
+                        label: r.label.map(|(_, l)| l.en().to_string()),
+                        label_texts: r.label.map(|(_, l)| Arc::new(table_to_texts(&l))),
+                        text: f.text().map(|t| Arc::new(table_to_texts(&t))),
                         category: f
-                            .category
-                            .map(|c| self.library.categories[usize::from(c)].name.to_string()),
+                            .category()
+                            .and_then(|c| self.library.category(c))
+                            .map(|c| c.name.to_string()),
                     }
                 })
                 .collect(),
@@ -988,39 +998,4 @@ fn used_categories(sources: &[Source]) -> Vec<String> {
         }
     }
     names
-}
-
-/// Gives every field its id (in the order of [`Library::fields`]); equal
-/// fields (of device variants) share one, so a generated table can share
-/// them too. The fields of one device still differ: their names do.
-fn number_fields(library: &mut Library) -> Result<(), String> {
-    let mut ids: HashMap<String, u16> = HashMap::new();
-    let mut next: u32 = 0;
-    let mut number = |f: &mut table::Field| {
-        f.id = 0;
-        let key = format!("{f:?}");
-        f.id = *ids.entry(key).or_insert_with(|| {
-            next += 1;
-            (next - 1) as u16
-        });
-    };
-    for m in library.messages.to_mut() {
-        for f in m.fields.to_mut() {
-            number(f);
-        }
-    }
-    for r in library.registers.to_mut() {
-        number(&mut r.default);
-        for g in r.groups.to_mut() {
-            for e in g.entries.to_mut() {
-                for f in e.fields.to_mut() {
-                    number(f);
-                }
-            }
-        }
-    }
-    if next > u32::from(u16::MAX) + 1 {
-        return Err(format!("{next} fields: at most 65536"));
-    }
-    Ok(())
 }

@@ -110,20 +110,22 @@
 //!
 //! - `std` (default): loading TOML files and the owned API
 //!   ([`Definitions`], [`Decoded`], [`Reading`]).
-//! - Without it the crate is `no_std` + alloc: the compiled form
-//!   ([`table::Library`]) and decoding with it, e.g. on the adapter with a
-//!   library generated at build time.
-//! - `codegen`: Rust source of a compiled library (`codegen::module`).
+//!   The loader writes the definitions into a definition image
+//!   ([`image`], [`model`]).
+//! - Without it the crate is `no_std` + alloc: reading definition images
+//!   and decoding with them ([`table::Library`]), e.g. on the adapter with
+//!   images in flash.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
 extern crate alloc;
 
-#[cfg(feature = "codegen")]
-pub mod codegen;
-mod compact;
+pub mod image;
 #[cfg(feature = "std")]
 mod load;
+#[cfg(feature = "std")]
+pub mod model;
+pub mod sort;
 pub mod table;
 mod types;
 

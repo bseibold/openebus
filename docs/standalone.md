@@ -10,7 +10,7 @@ use the same decoding code and definitions.
 flowchart LR
     bus(["eBUS"]) --> drv["bus driver"] --> ev["EVENTS"]
     ev --> ws["WebSocket API<br/>(daemon, monitor)"]
-    ev --> dec["decoder<br/>compiled-in definitions"] --> store["latest values"]
+    ev --> dec["decoder<br/>built-in + downloaded definitions"] --> store["latest values"]
     store --> page["web page Values<br/>GET /api/values"]
     store --> mqtt["MQTT client"] --> broker["MQTT broker"] --> ha["Home Assistant"]
     poll["polling (step 3)"] -.-> drv
@@ -21,55 +21,46 @@ flowchart LR
 | Step | What | State |
 |---|---|---|
 | 1 | Decoder without `std`, compiled-in definitions, device bindings, values page, replay test | done |
+| 1b | Device definitions downloaded per type into the `defs` partition ([definitions.md](definitions.md)) | done |
 | 2 | MQTT client, retained value topics, Home Assistant discovery | done (with TLS) |
 | 3 | Polling (read list as a setting) | open |
 
 ## Definitions on the adapter
 
-- `ebus-decode` is `no_std` + alloc without its default feature `std`: the
-  compiled form (`ebus_decode::table`) and decoding. `std` adds the TOML
-  loader and the owned API the daemon uses (`Definitions`, `Decoded`);
-  `codegen` writes a compiled library as Rust source.
-- Strings and lists of the table are `Cow<'static, _>`: the host builds them
-  owned from TOML, the firmware has them borrowed in a `static` (flash).
+- `ebus-decode` is `no_std` + alloc without its default feature `std`:
+  reading definition images (`ebus_decode::image`) and decoding with them
+  (`ebus_decode::table`). `std` adds the TOML loader, the owned model of the
+  definitions (`ebus_decode::model`), the image writer and the owned API the
+  daemon uses (`Definitions`, `Decoded`).
 - Device files are compiled per device *type* (`Scope::Type`,
   `Message::device_type`); which type is at which address is given at decode
   time (`table::Device`). Register entries are looked up by address (`dst` in
   the installation file), then by the address's type, then for any address.
-- `openebus-library` compiles the library at build time (`build.rs`): the
-  general files of `openebus-library/adapter.toml` (`categories`,
-  `standard/ebus`) and every device file of `definitions/<maker>/` as a type.
-  A test checks that the generated table equals what the TOML loader builds.
+- `openebus-library` writes at build time (`build.rs`) the image of the
+  general files of `openebus-library/adapter.toml` (`base/`: `categories`,
+  `standard/ebus`) as `BASE`, which the firmware has built in; a test
+  checks that it equals what the TOML loader gives. The device types are
+  downloaded ([definitions.md](definitions.md)), the list of them comes
+  from the update server.
 - Unknown register keys are not stored on the adapter (no `unknown` pattern
   in `adapter.toml`): only defined values take memory.
 
 Size (flash): the Wolf library (39 device files, 2075 register entries,
-texts in English and German) takes about 175 KB (389 KB before the steps
-below); the image is 1.59 MB of the 1.94 MB app slot (TLS included). To
-keep it small the generated code shares what device variants have in
-common:
+texts in English and German) took about 175 KB compiled in as Rust
+`static`s (389 KB before that was compacted); now the device types are
+downloaded instead and take 0.5–21 KB each as images (see
+[definitions.md](definitions.md), *Formats*). What makes the images small:
 
 - register fields are relative to their register set (`Field::read_in`
   with the set's part and base), so the commands of a register (Wolf: reads
   `50 22`, writes `50 23`) share one entry list, and a register has one
   field id whichever command carries it;
-- entries are grouped by scope and device (`EntryGroup`): an entry is only
-  key and fields (14 bytes on the ESP32-C3);
-- equal field lists, label lists, entry lists and group lists are one
-  `static` each; equal fields share one id;
+- entries are grouped by scope and device: an entry is 5 bytes (key, first
+  field, field count), a field 16;
+- equal strings, label lists, entry lists and group lists are stored once;
 - a text is one string in the fixed language order `table::LANGUAGES`
   (`en`, `de`): `Outside temperature␞Außentemperatur`;
-- strings and lists are `table::Str` and `table::List`: a pointer and a
-  length (8 bytes; the top bit of the length marks an owned one) instead of
-  a 12-byte `Cow`; the factor is a fraction (`Factor`, 8 bytes instead of an
-  8-byte aligned `f64`): a field is 60 bytes (80 before).
-
-Further steps if more manufacturers are added:
-
-- choose the device files at build time (e.g. `OPENEBUS_LIBRARY=wolf/*`);
-- a string pool with 4-byte references instead of the 8-byte `Str`s (a
-  field to ~44 bytes, ~17 KB for the Wolf library), at the cost of every
-  string access going through the library.
+- references are 16-bit indexes, the factor a fraction from a small table.
 
 ## Values
 
@@ -77,8 +68,12 @@ Further steps if more manufacturers are added:
   `[{"address": "08", "name": "heatpump", "type": "wolf/cha"}, ...]`; a name
   without type only names the address. Names: 1–32 characters `A-Z a-z 0-9 _
   -` (they will be MQTT topic levels). At most 16 devices. Saved in NVS
-  (`oe_devices`, JSON); a change empties the store.
-- `GET /api/library`: the device types (`name`, `title`, `description`).
+  (`oe_devices`, JSON); a change empties the store. A type that is not
+  installed is accepted (any valid type name) and downloaded; the device
+  has no type until it is there.
+- `GET /api/library`: the device types the update server offers and the
+  installed ones (`name`, `title`, `description`, `installed`), and
+  `catalog` (false while the server's list is unknown).
 - The decoder task reads the telegrams from `bus::EVENTS` (one more
   subscriber than API clients) and stores the latest value of every field:
   device, a reference to the field in the library, label index, time and
@@ -165,8 +160,8 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
   decoder pause meanwhile (the decoder may miss telegrams, logged as
   lagged).
 - Image size: TLS verification (P-384, RSA, X.509 parsing) adds about
-  200 KB (the image is 1.62 MB of the 1.94 MB slot, with the compacted
-  definitions).
+  200 KB (the image is 1.57 MB of the 1.88 MB slot; device definitions are
+  downloaded).
 
 Tested on an ESP32-C3 development board without eBUS hardware with the replay build against a local mosquitto with
 user and password: discovery and values arrive, changed values only on

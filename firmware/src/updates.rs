@@ -60,6 +60,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const IO_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `POST /api/updates/check` waits for the answer.
 const CHECK_WAIT: Duration = Duration::from_secs(45);
+/// How often missing device definitions are tried again.
+const DEFINITIONS_RETRY_SECS: u64 = 15 * 60;
 const USER_AGENT: &str = concat!("openebus-firmware/", env!("OPENEBUS_VERSION"));
 
 // ---------------------------------------------------------------------------
@@ -248,14 +250,23 @@ impl RequestError {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Command {
     Check,
     Install,
+    /// Download and install these device definitions.
+    Definitions(Vec<String>),
+    /// Fetch the list of device types the server offers.
+    Catalog,
 }
 
 static REQUEST: Signal<CriticalSectionRawMutex, Command> = Signal::new();
 static FINISHED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// The update task is checking or installing.
+pub fn busy() -> bool {
+    with_state(|s| s.busy.is_some())
+}
 
 /// Marks the task busy; `false` if it already is.
 fn try_begin(what: &'static str) -> bool {
@@ -296,6 +307,99 @@ pub fn install_now() -> Result<(), RequestError> {
         return Err(RequestError::Trial(secs));
     }
     queue(Command::Install, "checking")
+}
+
+/// Downloads and installs device definitions from the update server (in
+/// the background; `GET /api/definitions` shows the result).
+pub fn definitions_now(types: Vec<String>) -> Result<(), RequestError> {
+    queue(Command::Definitions(types), "definitions")
+}
+
+/// How long `GET /api/library` waits for the server's list of types.
+const CATALOG_WAIT: Duration = Duration::from_secs(30);
+
+/// Fetches the list of device types the update server offers
+/// (`<server>/definitions/v1/index.json`) into `defs`; waits for it.
+pub async fn catalog_now() -> Result<(), RequestError> {
+    queue(Command::Catalog, "definitions")?;
+    with_timeout(CATALOG_WAIT, FINISHED.wait())
+        .await
+        .map_err(|_| RequestError::Timeout)
+}
+
+async fn run_catalog<C: Connector>(connector: &mut C, stack: Stack<'static>) {
+    let server = with_state(|s| s.settings.effective_server(DEFAULT_SERVER).to_string());
+    let Ok(url) = ServerUrl::parse(&server) else {
+        return;
+    };
+    let path = openebus_device::defs::index_path(&url.path);
+    info!("updates: fetching {}{}", url.host_header(), path);
+    let body = get(connector, stack, target_of(&url, path), async |response| {
+        if response.head.content_length > openebus_device::defs::MAX_INDEX_LEN as u64 {
+            return Err(Error::BodySize);
+        }
+        let mut body = vec![0u8; response.head.content_length as usize];
+        let mut len = 0;
+        while len < body.len() {
+            len += response.read(&mut body[len..]).await?;
+        }
+        Ok(body)
+    })
+    .await;
+    match body.map(|b| openebus_device::defs::parse_index(&b)) {
+        Ok(Ok(types)) => {
+            info!("updates: the server offers {} device types", types.len());
+            crate::defs::set_catalog(types);
+        }
+        Ok(Err(e)) => {
+            warn!("updates: device type list: {e}");
+            crate::defs::catalog_failed();
+        }
+        Err(e) => {
+            warn!("updates: device type list: {}", e.message());
+            crate::defs::catalog_failed();
+        }
+    }
+}
+
+/// The longest definition file accepted from the server.
+const MAX_DEFINITION_LEN: u64 = 128 * 1024;
+
+/// Downloads and installs each of `types`; the results go to `defs`.
+async fn run_definitions<C: Connector>(connector: &mut C, stack: Stack<'static>, types: &[String]) {
+    let server = with_state(|s| s.settings.effective_server(DEFAULT_SERVER).to_string());
+    let Ok(url) = ServerUrl::parse(&server) else {
+        crate::defs::download_failed(types, "the update server URL is invalid");
+        return;
+    };
+    for name in types {
+        if !openebus_device::defs::valid_type_name(name) {
+            crate::defs::download_failed(core::slice::from_ref(name), "invalid type name");
+            continue;
+        }
+        let path = openebus_device::defs::server_path(&url.path, name);
+        info!("updates: fetching {}{}", url.host_header(), path);
+        let body = get(connector, stack, target_of(&url, path), async |response| {
+            if response.head.content_length > MAX_DEFINITION_LEN {
+                return Err(Error::BodySize);
+            }
+            let mut body = vec![0u8; response.head.content_length as usize];
+            let mut len = 0;
+            while len < body.len() {
+                len += response.read(&mut body[len..]).await?;
+            }
+            Ok(body)
+        })
+        .await;
+        match body {
+            Ok(body) => crate::defs::install_downloaded(name, &body).await,
+            Err(e) => {
+                let message = e.message();
+                warn!("updates: {name}: {message}");
+                crate::defs::download_failed(core::slice::from_ref(name), &message);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -907,6 +1011,14 @@ async fn run_install<C: Connector>(connector: &mut C, stack: Stack<'static>, man
         with_state(|s| s.busy = None);
         return;
     }
+    if crate::migrate::busy() {
+        info!(
+            "updates: not installing {} while the partition table is being migrated",
+            manifest.version
+        );
+        with_state(|s| s.busy = None);
+        return;
+    }
     with_state(|s| s.busy = Some("downloading"));
     let result = download(connector, stack, &manifest).await;
     match result {
@@ -936,6 +1048,9 @@ pub async fn run(stack: Stack<'static>) {
     let first = uptime() + core_updates::next_check_at(0, FIRST_CHECK_SECS, random());
     with_state(|s| s.next_check = first);
     info!("updates: first check at {first} s uptime");
+    // definitions of bound device types that are not installed: fetched
+    // soon after boot, then retried now and then
+    let mut next_definitions = uptime() + 20;
     loop {
         let (next, busy) = with_state(|s| (s.next_check, s.busy.is_some()));
         let wait = next.saturating_sub(uptime()).clamp(1, 30);
@@ -952,6 +1067,14 @@ pub async fn run(stack: Stack<'static>) {
             Either::Second(()) => {
                 if uptime() >= next && !busy {
                     scheduled(stack).await;
+                } else if !busy && uptime() >= next_definitions {
+                    next_definitions = uptime() + DEFINITIONS_RETRY_SECS;
+                    let missing = crate::defs::missing();
+                    if !missing.is_empty() && try_begin("definitions") {
+                        let mut connector = Net::new(stack);
+                        run_definitions(&mut connector, stack, &missing).await;
+                        with_state(|s| s.busy = None);
+                    }
                 }
             }
         }
@@ -960,6 +1083,16 @@ pub async fn run(stack: Stack<'static>) {
 
 async fn command_run<C: Connector>(command: Command, connector: &mut C, stack: Stack<'static>) {
     let available = match command {
+        Command::Definitions(types) => {
+            run_definitions(connector, stack, &types).await;
+            with_state(|s| s.busy = None);
+            return;
+        }
+        Command::Catalog => {
+            run_catalog(connector, stack).await;
+            with_state(|s| s.busy = None);
+            return;
+        }
         Command::Check => {
             run_check(connector, stack).await;
             return;

@@ -20,6 +20,7 @@ extern crate alloc;
 
 use core::fmt;
 
+pub mod blob;
 pub mod esp;
 #[cfg(feature = "sign")]
 pub mod keys;

@@ -106,12 +106,13 @@ developer documentation below is read here on GitHub.
 | [Signed firmware](docs/firmware-signing.md) | signatures, own keys, Secure Boot |
 | [Standalone adapter](docs/standalone.md) | values, MQTT and polling on the adapter without a host |
 | [openebus-daemon](openebus-daemon/README.md) | configuration, plugins, HTTP API, InfluxDB, MQTT |
-| [Device definitions](definitions/FORMAT.md) | how decoding works, writing and testing definitions (in the `definitions` submodule) |
+| [Device definitions](https://github.com/bseibold/openebus-definitions/blob/main/FORMAT.md) | how decoding works, writing and testing definitions (in [openebus-definitions](https://github.com/bseibold/openebus-definitions)) |
 | [Architecture](docs/architecture.md) | components, data flow, firmware internals, design decisions |
 | [Development](docs/development.md) | building, testing, adding a board, open points |
 | [Releases](docs/releases.md) | CI, reproducible builds, release keys and signing |
 | [Selling devices](docs/selling-devices.md) | what the GPL asks of anyone selling hardware with openebus |
-| [Definitions library](definitions/README.md) | covered devices, Wolf protocol details |
+| [Definitions library](https://github.com/bseibold/openebus-definitions#readme) | covered devices, Wolf protocol details |
+| [Definitions on the adapter](docs/definitions.md) | downloading, uploading, signing, releases |
 | [Hardware](hardware/README.md) | schematic sketches for own adapter designs |
 
 ## Repository layout
@@ -126,14 +127,13 @@ developer documentation below is read here on GitHub.
 | `openebus/` | Host library: `Adapter` trait, WebSocket client. | host |
 | `openebus-cli/` | Command line tool `openebus`; `openebus image ...` signs and checks firmware images offline ([docs](docs/firmware-signing.md#the-command-line-tool)). | host |
 | `ebus-decode/` | Decoding of telegram data into named values with TOML definitions. | host |
-| `definitions/` | Device definition library, a git submodule ([openebus-definitions](https://github.com/bseibold/openebus-definitions)). | data |
+| `openebus-library/` | The adapter's built-in definitions (`base/`: standard eBUS messages, categories) as a definition image. The device definitions are in [openebus-definitions](https://github.com/bseibold/openebus-definitions), released on their own. | adapter |
+| `testdata/` | A frozen copy of a few device definitions for the tests. | – |
 | `openebus-daemon/` | Daemon: decoding, REST API, web UI, plugins (InfluxDB, MQTT, polling). | host |
 | `hardware/` | KiCad sketches for own adapter hardware (not built yet). | – |
 | `tools/` | `ota-update.sh`: build, sign and upload firmware over WiFi. | host |
 
-`definitions/` is a git submodule: clone with `git clone --recurse-submodules`,
-or run `git submodule update --init` in an existing clone. `cargo test` in the
-repository root runs all host-side tests, including the
+`cargo test` in the repository root runs all host-side tests, including the
 firmware logic. The firmware itself builds in `firmware/` for the ESP32
 target.
 

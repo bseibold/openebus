@@ -589,21 +589,21 @@ fn encode(
     if item.discovery && s.discovery {
         let entity = Entity {
             device: &item.device,
-            name: &f.name,
-            unit: f.unit.as_deref(),
+            name: f.name(),
+            unit: f.unit(),
             category: item.category,
-            has_label: !f.labels.is_empty(),
-            numeric: f.kind.is_numeric(),
+            has_label: f.labels().len() > 0,
+            numeric: f.kind().is_numeric(),
         };
         if let Some(message) = layout.discovery_message(&entity) {
-            let topic = layout.discovery_topic(&item.device, &f.name);
+            let topic = layout.discovery_topic(&item.device, f.name());
             publish(&topic, message.as_bytes(), out);
         }
     }
     if item.value_changed {
         if let Some(label) = &item.label {
             publish(
-                &layout.label_topic(&item.device, &f.name),
+                &layout.label_topic(&item.device, f.name()),
                 label.as_bytes(),
                 out,
             );
@@ -613,7 +613,7 @@ fn encode(
             ebus_decode::Value::Text(t) => t.to_string(),
         };
         publish(
-            &layout.value_topic(&item.device, &f.name),
+            &layout.value_topic(&item.device, f.name()),
             payload.as_bytes(),
             out,
         );

@@ -37,6 +37,7 @@ flowchart LR
 | [openebus-daemon](../openebus-daemon/README.md) | the daemon: configuration, InfluxDB, MQTT, polling, web UI |
 | [Device definitions](../definitions/FORMAT.md) | how values are decoded; writing definitions for your devices |
 | [Device library](../definitions/README.md) | the devices openebus knows |
+| [Definitions on the adapter](definitions.md) | how the adapter downloads and keeps device definitions |
 | [eBUS basics](ebus-basics.md) | how the bus works |
 | [Questions and answers](faq.md) | hardware, safety, updates, the project |
 | [Selling devices](selling-devices.md) | what the licence asks of anyone selling hardware with openebus |

@@ -38,7 +38,7 @@ from build_enclosure import file_links
 from common import SCRIPT, STYLE, footer, header, t
 
 APP_OFFSET = 0x10000
-OTADATA_OFFSET = 0x200000
+OTADATA_OFFSET = 0x3D0000
 OTADATA_SIZE = 0x2000
 BOOT_SIZE = 0x9000
 OTADATA = "otadata-empty.bin"  # in <site>/updates/, the same for every board
@@ -359,7 +359,7 @@ def downloads_page(site: Path, entries, repository: str) -> str:
             files = (
                 (app, app_name, "0x10000", t("Firmware", "Firmware")),
                 (boot, boot_name, "0x0", t("Bootloader and partition table", "Bootloader und Partitionstabelle")),
-                (otadata, "otadata-empty.bin", "0x200000",
+                (otadata, "otadata-empty.bin", hex(OTADATA_OFFSET),
                  t("Empty otadata, so the chip starts the new firmware", "Leere otadata, damit der Chip die neue Firmware startet")),
             )
             items = "".join(
@@ -378,7 +378,7 @@ def downloads_page(site: Path, entries, repository: str) -> str:
                 f"esptool --chip {chip} --port /dev/ttyACM0 write_flash \\\n"
                 f"  0x0 {boot_name} \\\n"
                 f"  0x10000 {app_name} \\\n"
-                f"  0x200000 otadata-empty.bin"
+                f"  {OTADATA_OFFSET:#x} otadata-empty.bin"
             )
             groups[board_group(board)].append(
                 f'<details class="board"><summary>'
@@ -585,8 +585,8 @@ DOWNLOAD_TEXTS = {
         "Kanal wählen und das Board aufklappen: seine drei Dateien in einen Ordner herunterladen (oder mit dem Download-Befehl, der sie auch prüft).",
     ),
     "dl_how_2": t(
-        "Put the chip into download mode and run the board's <code>esptool</code> command with your serial port. It writes the bootloader at 0x0, the firmware at 0x10000 and an empty <code>otadata</code> at 0x200000; the settings (WiFi, password) are kept.",
-        "Chip in den Download-Modus versetzen und den <code>esptool</code>-Befehl des Boards ausführen (den seriellen Port anpassen). Er schreibt den Bootloader nach 0x0, die Firmware nach 0x10000 und eine leere <code>otadata</code> nach 0x200000; die Einstellungen (WLAN, Passwort) bleiben erhalten.",
+        "Put the chip into download mode and run the board's <code>esptool</code> command with your serial port. It writes the bootloader at 0x0, the firmware at 0x10000 and an empty <code>otadata</code> at 0x3d0000; the settings (WiFi, password) are kept.",
+        "Chip in den Download-Modus versetzen und den <code>esptool</code>-Befehl des Boards ausführen (den seriellen Port anpassen). Er schreibt den Bootloader nach 0x0, die Firmware nach 0x10000 und eine leere <code>otadata</code> nach 0x3d0000; die Einstellungen (WLAN, Passwort) bleiben erhalten.",
     ),
     "dl_how_3": t(
         "Reset the chip, open the serial console and set up the WiFi (<code>wifi \"name\" \"password\"</code>), or join the access point <code>openebus-…</code>.",

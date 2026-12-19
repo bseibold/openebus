@@ -18,6 +18,8 @@
 #                   (default ~/.config/openebus/release-1.pem.gpg)
 #   OPENEBUS_RELEASE_KEYS     key names the release trusts (default: the
 #                   repository variable OPENEBUS_RELEASE_KEYS)
+#   OPENEBUS_DEFINITIONS_KEYS definitions key names the release trusts
+#                   (default: the repository variable of that name)
 #   ENGINE          podman or docker (tools/repro-build.sh)
 #
 # Needs: git, gh (logged in), gpg, podman or docker, cargo. Work directory:
@@ -70,7 +72,13 @@ for name in "${key_names[@]}"; do
   [[ $name != test ]] || fail "the test key in OPENEBUS_RELEASE_KEYS"
   trust+=(--trust "firmware/keys/$name.pub.pem")
 done
-echo "channels $channels, keys $keys"
+defs_keys=${OPENEBUS_DEFINITIONS_KEYS:-$(gh variable get OPENEBUS_DEFINITIONS_KEYS 2>/dev/null || true)}
+[[ -n $defs_keys ]] || fail "definitions keys unknown: set OPENEBUS_DEFINITIONS_KEYS"
+IFS=, read -ra key_names <<<"$defs_keys"
+for name in "${key_names[@]}"; do
+  [[ $name != test ]] || fail "the test key in OPENEBUS_DEFINITIONS_KEYS"
+done
+echo "channels $channels, keys $keys, definitions keys $defs_keys"
 
 step "draft release"
 release=$(gh release view "$tag" --json isDraft,isPrerelease,assets) \
@@ -83,7 +91,8 @@ gh release download "$tag" -p SHA256SUMS -D "$dir/ci"
 cat "$dir/ci/SHA256SUMS"
 
 step "reproducible build (the first one builds the container: about 10 minutes)"
-OPENEBUS_CHANNEL=$channels OPENEBUS_TRUSTED_KEYS=$keys OUT=$dir/unsigned \
+OPENEBUS_CHANNEL=$channels OPENEBUS_TRUSTED_KEYS=$keys OPENEBUS_DEFINITIONS_KEYS=$defs_keys \
+  OUT=$dir/unsigned \
   EXPECT=$dir/ci/SHA256SUMS tools/repro-build.sh "$tag" \
   || fail "the own build differs from the draft's images: do not sign"
 

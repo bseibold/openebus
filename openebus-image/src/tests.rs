@@ -283,6 +283,31 @@ mod signing {
         keys::key_id(&key(i).to_public_key()).unwrap()
     }
 
+    #[test]
+    fn signed_blobs() {
+        let data = b"OEDF\x01 some definition".to_vec();
+        let (one, s0) = sign::sign_blob(&data, key(0)).unwrap();
+        assert_eq!(one.len(), data.len() + SECTOR_SIZE);
+        assert_eq!(s0.index, 0);
+        let (two, s1) = sign::sign_blob(&one, key(1)).unwrap();
+        assert_eq!(s1.index, 1);
+        assert!(matches!(
+            sign::sign_blob(&two, key(1)),
+            Err(SignError::DuplicateKey)
+        ));
+        let (got, report) = crate::blob::verify(&two, &[id(1)]).unwrap();
+        assert_eq!(got, &data[..]);
+        assert_eq!(report.outcome(), Outcome::Signed);
+        assert!(report.is_signed_by(0));
+        let (_, report) = crate::blob::verify(&two, &[id(2)]).unwrap();
+        assert_eq!(report.outcome(), Outcome::Untrusted);
+        let mut bad = two.clone();
+        bad[3] ^= 1;
+        let (_, report) = crate::blob::verify(&bad, &[id(0)]).unwrap();
+        assert_eq!(report.outcome(), Outcome::Invalid);
+        assert!(crate::blob::verify(&data, &[id(0)]).is_none());
+    }
+
     fn verify(file: &[u8], trusted: &[[u8; 32]]) -> SectorReport {
         let (data, sector) = file.split_at(file.len() - SECTOR_SIZE);
         let sector: &[u8; SECTOR_SIZE] = sector.try_into().unwrap();

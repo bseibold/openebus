@@ -47,7 +47,7 @@ To flash the published files yourself (no Web Serial, scripts), see
 rustup target add riscv32imc-unknown-none-elf
 cargo install espflash --locked
 
-git clone --recurse-submodules https://github.com/bseibold/openebus.git
+git clone https://github.com/bseibold/openebus.git
 cd openebus/firmware
 cargo run --release
 ```

@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embedded_io_async::Write;
 use embedded_storage::{ReadStorage, Storage};
 use esp_hal_wifimanager::WifiManager;
@@ -47,11 +47,17 @@ use crate::{auth, board, bus, config, mqtt, netlog, rollback, ui, updates, value
 /// client occupies one for as long as it is connected).
 pub const WORKERS: usize = bus::MAX_CLIENTS;
 
+/// Time for a new connection to send its request head; the body (uploads)
+/// has the socket's 20 s per read.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Largest accepted JSON request body.
 const MAX_BODY: usize = 512;
 /// Longest body of the requests that carry lists or certificates
 /// (`/api/devices`, `/api/mqtt` with a CA certificate in PEM).
 const MAX_LARGE_BODY: usize = 8192;
+/// Largest definition file (`POST /api/definitions`).
+const MAX_DEFINITION_BODY: usize = 128 * 1024;
 
 const JSON: &str = "application/json";
 
@@ -78,6 +84,8 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
     crate::leds::network_activity();
     let mut buf = vec![0u8; MAX_HEAD];
     let mut len = 0;
+    // idle or half-sent requests must not hold a worker for long
+    let head_deadline = Instant::now() + HEAD_TIMEOUT;
     let request = loop {
         if len == buf.len() {
             let _ = respond(
@@ -89,9 +97,9 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             .await;
             return;
         }
-        match socket.read(&mut buf[len..]).await {
-            Ok(0) | Err(_) => return,
-            Ok(n) => len += n,
+        match with_deadline(head_deadline, socket.read(&mut buf[len..])).await {
+            Ok(Ok(0) | Err(_)) | Err(_) => return,
+            Ok(Ok(n)) => len += n,
         }
         if let Some(request) = http::parse(&buf[..len]) {
             break request;
@@ -476,8 +484,84 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             send_values(socket, &language).await;
         }
         Route::Library => {
-            let json = openebus_device::values::types_json(&openebus_library::LIBRARY);
+            // the server's list of types, fetched when old or missing; without
+            // it (no server, offline, busy) the installed types only
+            if crate::defs::catalog_stale()
+                && let Err(e) = updates::catalog_now().await
+            {
+                info!("device type list not fetched: {}", e.message());
+            }
+            let json = crate::defs::library_json();
             let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::Definitions => {
+            let json = crate::defs::status_json();
+            let _ = respond_json(socket, "200 OK", &json).await;
+        }
+        Route::DefinitionsUpload => {
+            let Some(body) = read_body(socket, &request, MAX_DEFINITION_BODY).await else {
+                error(socket, "400 Bad Request", "missing or too large body").await;
+                return;
+            };
+            drop(buf);
+            match crate::defs::install(&body, crate::defs::Source::Upload).await {
+                Ok(outcome) => {
+                    drop(body);
+                    let json = match outcome {
+                        crate::defs::InstallOutcome::Installed { name, bytes } => alloc::format!(
+                            r#"{{"ok":true,"name":{},"bytes":{bytes}}}"#,
+                            serde_json::to_string(&name).unwrap_or_default()
+                        ),
+                        crate::defs::InstallOutcome::Unchanged { name } => alloc::format!(
+                            r#"{{"ok":true,"name":{},"unchanged":true}}"#,
+                            serde_json::to_string(&name).unwrap_or_default()
+                        ),
+                    };
+                    let _ = respond_json(socket, "200 OK", &json).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", &e).await,
+            }
+        }
+        Route::DefinitionsDownload => {
+            #[derive(serde::Deserialize)]
+            struct Body {
+                types: Vec<String>,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            if let Some(bad) = body
+                .types
+                .iter()
+                .find(|t| !openebus_device::defs::valid_type_name(t))
+            {
+                let message = alloc::format!("invalid type name {bad:?}");
+                error(socket, "400 Bad Request", &message).await;
+                return;
+            }
+            match updates::definitions_now(body.types) {
+                Ok(()) => {
+                    let _ =
+                        respond_json(socket, "202 Accepted", r#"{"ok":true,"started":true}"#).await;
+                }
+                Err(e) => error(socket, e.status(), &e.message()).await,
+            }
+        }
+        Route::DefinitionsRemove => {
+            #[derive(serde::Deserialize)]
+            struct Body {
+                #[serde(rename = "type")]
+                name: String,
+            }
+            let Some(body) = json_body::<Body>(socket, &request).await else {
+                return;
+            };
+            match crate::defs::remove(&body.name) {
+                Ok(()) => {
+                    let _ = respond_json(socket, "200 OK", r#"{"ok":true}"#).await;
+                }
+                Err(e) => error(socket, "400 Bad Request", &e).await,
+            }
         }
         Route::Devices => {
             let json = serde_json::to_string(&values::settings()).unwrap_or_default();
@@ -553,6 +637,17 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             let session = caller.active_session();
             let basic = caller.basic;
             drop(buf);
+            let Some(_slot) = ws::Slot::take(bus::MAX_API_CLIENTS) else {
+                warn!("API: too many WebSocket clients");
+                let _ = respond(
+                    socket,
+                    "503 Service Unavailable",
+                    JSON,
+                    br#"{"error":"too many WebSocket clients"}"#,
+                )
+                .await;
+                return;
+            };
             ws::session(socket, &key, basic, session).await;
         }
         Route::UpgradeRequired => {
@@ -805,6 +900,9 @@ fn status_info<'a>(
         rssi: wifi.rssi(),
         free_heap,
         heap_total: esp_alloc::HEAP.used() + free_heap,
+        heap_peak: crate::memstats::heap_peak(),
+        stack_total: crate::memstats::stack().0,
+        stack_peak: crate::memstats::stack().1,
         ram_total: crate::RAM_TOTAL,
         image_size,
         slot_size,
@@ -812,6 +910,7 @@ fn status_info<'a>(
         tx_rest_ok: bus::tx_rest_ok(),
         config: config::get(),
         bus,
+        losses: bus::losses(),
         arbitration,
         log_port: netlog::PORT,
         updates: updates::status(),
@@ -945,7 +1044,35 @@ pub fn running_firmware<'a>(
     }
 }
 
+static OTA_UPLOAD: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// A firmware upload is being written.
+pub fn ota_in_progress() -> bool {
+    OTA_UPLOAD.load(core::sync::atomic::Ordering::Acquire)
+}
+
+/// Clears [`OTA_UPLOAD`] when the upload ends, however it ends.
+struct UploadGuard;
+
+impl Drop for UploadGuard {
+    fn drop(&mut self) {
+        OTA_UPLOAD.store(false, core::sync::atomic::Ordering::Release);
+    }
+}
+
 async fn update(socket: &mut TcpSocket<'_>, params: Option<OtaParams>, initial: &[u8]) {
+    if crate::migrate::busy() {
+        let _ = respond(
+            socket,
+            "409 Conflict",
+            "text/plain",
+            b"ERROR:the partition table is being migrated, try again in a minute\n",
+        )
+        .await;
+        return;
+    }
+    OTA_UPLOAD.store(true, core::sync::atomic::Ordering::Release);
+    let _guard = UploadGuard;
     let Some(params) = params else {
         let _ = respond(
             socket,

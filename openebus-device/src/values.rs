@@ -2,11 +2,10 @@
 //! (a setting), the latest value of every field seen, and their JSON for
 //! `GET /api/values`.
 //!
-//! The definitions are a fixed [`Library`] (compiled in, see the
-//! `openebus-library` crate). A stored value is small: device index, a
-//! reference to its field in the library, label index, time and the value
-//! (text values own a string), kept in a `Vec` sorted by (device, field
-//! id). Names, units, labels and texts stay in the library (in flash).
+//! The definitions are a [`Library`] of definition images (in flash on the
+//! adapter). A stored value is small: device index, field id, label index,
+//! time and the value (text values own a string), kept in a `Vec` sorted by
+//! (device, field id). Names, units, labels and texts stay in the images.
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -71,7 +70,21 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// Checks device settings and binds them to the library's types.
-pub fn bind(library: &Library, settings: &[DeviceSetting]) -> Result<Vec<Device>, DevicesError> {
+pub fn bind(
+    library: &Library<'_>,
+    settings: &[DeviceSetting],
+) -> Result<Vec<Device>, DevicesError> {
+    bind_known(library, settings, |_| false)
+}
+
+/// [`bind`], where a type that is not in the library but `known` (e.g. a
+/// downloadable definition not installed yet) is accepted: the device is
+/// bound without a type until the definition is there.
+pub fn bind_known(
+    library: &Library<'_>,
+    settings: &[DeviceSetting],
+    known: impl Fn(&str) -> bool,
+) -> Result<Vec<Device>, DevicesError> {
     if settings.len() > MAX_DEVICES {
         return Err(DevicesError::TooMany);
     }
@@ -84,16 +97,16 @@ pub fn bind(library: &Library, settings: &[DeviceSetting]) -> Result<Vec<Device>
             return Err(DevicesError::Duplicate(s.address.0));
         }
         let device_type = match &s.device_type {
-            Some(t) => Some(
-                library
-                    .type_index(t)
-                    .ok_or_else(|| DevicesError::UnknownType(t.clone()))?,
-            ),
+            Some(t) => match library.type_index(t) {
+                Some(i) => Some(i),
+                None if known(t) => None,
+                None => return Err(DevicesError::UnknownType(t.clone())),
+            },
             None => None,
         };
         devices.push(Device {
             address: s.address.0,
-            name: s.name.clone().into(),
+            name: s.name.clone(),
             device_type,
         });
     }
@@ -102,10 +115,11 @@ pub fn bind(library: &Library, settings: &[DeviceSetting]) -> Result<Vec<Device>
 
 /// A stored value.
 #[derive(Debug, Clone, PartialEq)]
-struct Slot<'a> {
+struct Slot {
     /// Index into `Values::names`.
     device: u8,
-    field: &'a Field,
+    /// [`Field::id`].
+    field: u16,
     /// Index into the field's labels.
     label: Option<u16>,
     /// Seconds since start when it was last seen.
@@ -120,18 +134,18 @@ struct Slot<'a> {
 /// The latest values.
 #[derive(Debug)]
 pub struct Values<'a> {
-    library: &'a Library,
+    library: &'a Library<'a>,
     devices: Vec<Device>,
     names: Vec<String>,
     /// Sorted by (device, field id).
-    slots: Vec<Slot<'a>>,
+    slots: Vec<Slot>,
     /// New values dropped because the store was full.
     dropped: u32,
 }
 
 impl<'a> Values<'a> {
     /// An empty store for the installation `devices`.
-    pub fn new(library: &'a Library, devices: Vec<Device>) -> Self {
+    pub fn new(library: &'a Library<'a>, devices: Vec<Device>) -> Self {
         Self {
             library,
             devices,
@@ -141,7 +155,7 @@ impl<'a> Values<'a> {
         }
     }
 
-    pub fn library(&self) -> &'a Library {
+    pub fn library(&self) -> &'a Library<'a> {
         self.library
     }
 
@@ -171,7 +185,7 @@ impl<'a> Values<'a> {
     /// Decodes `frame` and stores its values; returns the decoded telegram
     /// (e.g. for MQTT), `None` if no definition matched.
     pub fn on_frame(&mut self, frame: &Frame<'_>, now_s: u32) -> Option<DecodedRef<'a, '_>> {
-        let library: &'a Library = self.library;
+        let library: &'a Library<'a> = self.library;
         let decoded = library.decode(&self.devices, frame)?;
         let device = {
             let name = decoded.device.to_string();
@@ -192,17 +206,11 @@ impl<'a> Values<'a> {
             if r.unknown.is_some() {
                 continue;
             }
-            let label = r.label.and_then(|l| {
-                r.field
-                    .labels
-                    .iter()
-                    .position(|(_, t)| core::ptr::eq(t, l))
-                    .map(|i| i as u16)
-            });
-            let key = (device, r.field.id);
+            let label = r.label.map(|(i, _)| i);
+            let key = (device, r.field.id());
             match self
                 .slots
-                .binary_search_by_key(&key, |s| (s.device, s.field.id))
+                .binary_search_by_key(&key, |s| (s.device, s.field))
             {
                 Ok(i) => {
                     let slot = &mut self.slots[i];
@@ -220,7 +228,7 @@ impl<'a> Values<'a> {
                     i,
                     Slot {
                         device,
-                        field: r.field,
+                        field: r.field.id(),
                         label,
                         time_s: now_s,
                         value: r.value.clone(),
@@ -254,19 +262,17 @@ impl<'a> Values<'a> {
             .enumerate()
             .skip(from)
             .find(|(_, s)| s.changed || !s.discovered)?;
+        // the library does not change under a store
+        let field = library.field(slot.field)?;
         let item = Publish {
             device: self.names[usize::from(slot.device)].clone(),
-            field: slot.field,
+            field,
             value: slot.value.clone(),
-            label: slot
-                .label
-                .and_then(|l| slot.field.labels.get(usize::from(l)))
-                .map(|(_, t)| t.en()),
-            category: slot
-                .field
-                .category
-                .and_then(|c| library.categories.get(usize::from(c)))
-                .map(|c| &*c.name),
+            label: slot.label.and_then(|l| field.label(l)).map(|(_, t)| t.en()),
+            category: field
+                .category()
+                .and_then(|c| library.category(c))
+                .map(|c| c.name),
             value_changed: slot.changed,
             discovery: !slot.discovered,
         };
@@ -280,27 +286,27 @@ impl<'a> Values<'a> {
     pub fn value_json(&self, index: usize, language: &str, now_s: u32) -> Option<String> {
         let library = self.library;
         let slot = self.slots.get(index)?;
-        let field = slot.field;
-        let text_in = |t: &ebus_decode::table::Text| -> String {
+        let field = library.field(slot.field)?;
+        let text_in = |t: ebus_decode::table::Text<'_>| -> String {
             t.get(language).unwrap_or_else(|| t.en()).to_string()
         };
         let item = ValueJson {
             device: &self.names[usize::from(slot.device)],
-            name: &field.name,
+            name: field.name(),
             value: match &slot.value {
                 Value::Number(n) => JsonValue::Number(*n),
                 Value::Text(t) => JsonValue::Text(t),
             },
-            unit: field.unit.as_deref(),
+            unit: field.unit(),
             label: slot
                 .label
-                .and_then(|i| field.labels.get(usize::from(i)))
+                .and_then(|i| field.label(i))
                 .map(|(_, t)| text_in(t)),
-            text: field.text.as_ref().map(text_in),
+            text: field.text().map(text_in),
             category: field
-                .category
-                .and_then(|c| library.categories.get(usize::from(c)))
-                .map(|c| &*c.name),
+                .category()
+                .and_then(|c| library.category(c))
+                .map(|c| c.name),
             age_s: now_s.saturating_sub(slot.time_s),
         };
         serde_json::to_string(&item).ok()
@@ -311,7 +317,7 @@ impl<'a> Values<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Publish<'a> {
     pub device: String,
-    pub field: &'a Field,
+    pub field: Field<'a>,
     pub value: Value,
     /// The label in English (MQTT payloads are not translated).
     pub label: Option<&'a str>,
@@ -367,10 +373,9 @@ pub fn values_head_json(values: &Values<'_>, language: &str) -> String {
     }
     let head = Head {
         categories: library
-            .categories
-            .iter()
+            .categories()
             .map(|c| Category {
-                name: &c.name,
+                name: c.name,
                 title: c.title.get(language).unwrap_or_else(|| c.title.en()),
                 collapsed: c.collapsed,
             })
@@ -386,7 +391,7 @@ pub fn values_head_json(values: &Values<'_>, language: &str) -> String {
 }
 
 /// The settings that give `devices`.
-pub fn settings_of(library: &Library, devices: &[Device]) -> Vec<DeviceSetting> {
+pub fn settings_of(library: &Library<'_>, devices: &[Device]) -> Vec<DeviceSetting> {
     devices
         .iter()
         .map(|d| DeviceSetting {
@@ -394,34 +399,10 @@ pub fn settings_of(library: &Library, devices: &[Device]) -> Vec<DeviceSetting> 
             name: d.name.to_string(),
             device_type: d
                 .device_type
-                .and_then(|t| library.types.get(usize::from(t)))
+                .and_then(|t| library.device_type(t))
                 .map(|t| t.name.to_string()),
         })
         .collect()
-}
-
-/// JSON of the library's device types for `GET /api/library`.
-pub fn types_json(library: &Library) -> String {
-    #[derive(Serialize)]
-    struct Type<'a> {
-        name: &'a str,
-        title: &'a str,
-        description: &'a str,
-    }
-    let types: Vec<Type<'_>> = library
-        .types
-        .iter()
-        .map(|t| Type {
-            name: &t.name,
-            title: &t.title,
-            description: &t.description,
-        })
-        .collect();
-    #[derive(Serialize)]
-    struct Types<'a> {
-        types: Vec<Type<'a>>,
-    }
-    serde_json::to_string(&Types { types }).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -454,7 +435,7 @@ name = "outside"
 title = { en = "Outside", de = "Außen" }
 "#;
 
-    fn library() -> Library {
+    fn library() -> Library<'static> {
         Definitions::from_toml_with_types(
             BASE,
             |name| match name {
@@ -572,13 +553,13 @@ title = { en = "Outside", de = "Außen" }
 
         let (i, p) = values.take_unpublished(0).unwrap();
         assert_eq!(
-            (i, p.device.as_str(), &*p.field.name),
+            (i, p.device.as_str(), p.field.name()),
             (0, "heater", "outside_temp")
         );
         assert!(p.value_changed && p.discovery);
         assert_eq!(p.category, Some("outside"));
         let (i, p) = values.take_unpublished(i + 1).unwrap();
-        assert_eq!((i, &*p.field.name, p.label), (1, "mode", Some("on")));
+        assert_eq!((i, p.field.name(), p.label), (1, "mode", Some("on")));
         assert!(values.take_unpublished(0).is_none());
 
         // the same value again: nothing new; a new value: only the value
@@ -603,7 +584,7 @@ title = { en = "Outside", de = "Außen" }
     fn full_store_drops_new_values() {
         let lib = library();
         let mut values = Values::new(&lib, Vec::new());
-        let field = lib.fields().next().unwrap();
+        let field = lib.fields().next().unwrap().id();
         values.slots = (0..MAX_VALUES)
             .map(|_| Slot {
                 device: 1,
@@ -622,13 +603,5 @@ title = { en = "Outside", de = "Außen" }
         values.on_frame(&frame(0x08, &data, resp), 1);
         assert_eq!(values.len(), MAX_VALUES);
         assert_eq!(values.dropped(), 1);
-    }
-
-    #[test]
-    fn types() {
-        assert_eq!(
-            types_json(&library()),
-            r#"{"types":[{"name":"acme/heater","title":"Acme heater","description":"a heater"}]}"#
-        );
     }
 }

@@ -21,6 +21,8 @@
   let response = $state<ValuesResponse | null>(null);
   let loadError = $state<string | null>(null);
   let types = $state<LibraryType[]>([]);
+  /** The update server's list of types could not be fetched. */
+  let noCatalog = $state(false);
 
   // --- the device bindings being edited ---
   type Row = { address: string; name: string; type: string };
@@ -58,7 +60,10 @@
     void load();
     api
       .library()
-      .then((l) => (types = l.types))
+      .then((l) => {
+        types = l.types;
+        noCatalog = l.catalog === false;
+      })
       .catch(() => {});
     const timer = setInterval(() => void load(), REFRESH_MS);
     return () => clearInterval(timer);
@@ -104,7 +109,8 @@
 
   function typeTitle(name: string): string {
     const type = types.find((x) => x.name === name);
-    return type?.title || name;
+    const title = type?.title || name;
+    return type?.installed === false ? `${title} ${t("values.not_installed")}` : title;
   }
 </script>
 
@@ -159,6 +165,9 @@
               </tbody>
             </table>
           </div>
+        {/if}
+        {#if noCatalog}
+          <p class="muted">{t("values.no_catalog")}</p>
         {/if}
         <div class="row">
           <button type="button" onclick={addRow}>{t("values.add")}</button>

@@ -3,6 +3,7 @@
 use openebus_image::{Block, FLAG_DIRTY};
 
 include!(concat!(env!("OUT_DIR"), "/trusted_keys.rs"));
+include!(concat!(env!("OUT_DIR"), "/definitions_keys.rs"));
 
 /// ESP chip id of the selected chip, as in the image header.
 #[cfg(feature = "esp32c3")]

@@ -236,6 +236,16 @@ struct Pending {
 
 const ACTIONS: usize = 4;
 
+/// Lost arbitration rounds since start, retried ones included.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ArbitrationRounds {
+    /// Another master won (its address came back instead of ours).
+    pub lost: u32,
+    /// Our address did not appear before the next `SYN` (sent too late, or
+    /// the `SYN` was missed).
+    pub unseen: u32,
+}
+
 /// The master state machine; see the module docs.
 pub struct Master {
     config: MasterConfig,
@@ -248,6 +258,7 @@ pub struct Master {
     deadline: Option<u64>,
     actions: [Option<Action>; ACTIONS],
     action_count: usize,
+    rounds: ArbitrationRounds,
 }
 
 impl Master {
@@ -261,6 +272,7 @@ impl Master {
             deadline: None,
             actions: [None; ACTIONS],
             action_count: 0,
+            rounds: ArbitrationRounds { lost: 0, unseen: 0 },
         }
     }
 
@@ -275,6 +287,11 @@ impl Master {
         }
         self.config = config;
         Ok(())
+    }
+
+    /// Lost arbitration rounds since start.
+    pub fn arbitration_rounds(&self) -> ArbitrationRounds {
+        self.rounds
     }
 
     /// Whether no request is in progress.
@@ -447,6 +464,10 @@ impl Master {
             return;
         };
         pending.lost += 1;
+        match winner {
+            Some(_) => self.rounds.lost = self.rounds.lost.wrapping_add(1),
+            None => self.rounds.unseen = self.rounds.unseen.wrapping_add(1),
+        }
         if pending.lost > self.config.arbitration_retries {
             self.state = State::Waiting;
             self.finish(Err(TxError::ArbitrationLost), false);

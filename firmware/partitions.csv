@@ -1,6 +1,9 @@
-# 4 MB flash: two app slots for OTA updates, NVS for the WiFi setup.
+# 4 MB flash: two app slots for OTA updates, NVS for the settings, and the
+# downloaded device definitions. otadata sits behind the app slots, so no
+# 64 KB alignment gap is lost in front of ota_1.
 # Name,   Type, SubType, Offset,   Size
 nvs,      data, nvs,     0x9000,   0x6000
-ota_0,    app,  ota_0,   0x10000,  0x1F0000
-otadata,  data, ota,     0x200000, 0x2000
-ota_1,    app,  ota_1,   0x210000, 0x1F0000
+ota_0,    app,  ota_0,   0x10000,  0x1E0000
+ota_1,    app,  ota_1,   0x1F0000, 0x1E0000
+otadata,  data, ota,     0x3D0000, 0x2000
+defs,     data, undefined, 0x3D2000, 0x2E000

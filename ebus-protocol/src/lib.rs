@@ -17,5 +17,5 @@ pub mod telegram;
 
 pub use encode::{Request, RequestError};
 pub use framer::Framer;
-pub use master::{Action, Master, MasterConfig, SubmitError, TxError};
+pub use master::{Action, ArbitrationRounds, Master, MasterConfig, SubmitError, TxError};
 pub use telegram::{DecodeError, Payload, Telegram, TelegramKind, decode_frame};

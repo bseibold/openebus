@@ -130,8 +130,18 @@ pub enum Route<'a> {
     Update,
     /// `GET /api/values`: the decoded values (`?lang=de` for the texts).
     Values,
-    /// `GET /api/library`: the device types of the compiled-in definitions.
+    /// `GET /api/library`: the device types the adapter offers (installed
+    /// or downloadable).
     Library,
+    /// `GET /api/definitions`: the installed device definitions.
+    Definitions,
+    /// `POST /api/definitions`: install a signed definition file (the body).
+    DefinitionsUpload,
+    /// `POST /api/definitions/download`: fetch definitions from the update
+    /// server (`{"types": ["wolf/cha"]}`).
+    DefinitionsDownload,
+    /// `POST /api/definitions/remove`: remove one (`{"type": "wolf/cha"}`).
+    DefinitionsRemove,
     /// `GET /api/devices`: which device type is at which address.
     Devices,
     /// `POST /api/devices`: set them (JSON array of `values::DeviceSetting`).
@@ -165,6 +175,9 @@ impl Route<'_> {
                 | Self::UpdatesInstall
                 | Self::Update
                 | Self::DevicesSet
+                | Self::DefinitionsUpload
+                | Self::DefinitionsDownload
+                | Self::DefinitionsRemove
                 | Self::Mqtt
                 | Self::MqttSet
         )
@@ -199,6 +212,10 @@ pub fn route<'a>(request: &Request<'a>) -> Route<'a> {
         ("POST", "/update") => Route::Update,
         ("GET", "/api/values") => Route::Values,
         ("GET", "/api/library") => Route::Library,
+        ("GET", "/api/definitions") => Route::Definitions,
+        ("POST", "/api/definitions") => Route::DefinitionsUpload,
+        ("POST", "/api/definitions/download") => Route::DefinitionsDownload,
+        ("POST", "/api/definitions/remove") => Route::DefinitionsRemove,
         ("GET", "/api/devices") => Route::Devices,
         ("POST", "/api/devices") => Route::DevicesSet,
         ("GET", "/api/mqtt") => Route::Mqtt,
@@ -277,6 +294,28 @@ mod tests {
         assert_eq!(set, Route::DevicesSet);
         assert!(set.needs_password());
         assert!(!Route::Values.needs_password());
+        assert_eq!(
+            route_of(b"GET /api/definitions HTTP/1.1\r\n\r\n"),
+            Route::Definitions
+        );
+        assert!(!Route::Definitions.needs_password());
+        for (head, r) in [
+            (
+                &b"POST /api/definitions HTTP/1.1\r\n\r\n"[..],
+                Route::DefinitionsUpload,
+            ),
+            (
+                b"POST /api/definitions/download HTTP/1.1\r\n\r\n",
+                Route::DefinitionsDownload,
+            ),
+            (
+                b"POST /api/definitions/remove HTTP/1.1\r\n\r\n",
+                Route::DefinitionsRemove,
+            ),
+        ] {
+            assert_eq!(route_of(head), r);
+            assert!(r.needs_password());
+        }
         assert_eq!(route_of(b"GET /api/mqtt HTTP/1.1\r\n\r\n"), Route::Mqtt);
         // the settings name the broker and user: password also for reading
         assert!(Route::Mqtt.needs_password());
