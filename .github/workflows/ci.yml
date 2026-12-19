@@ -1,5 +1,6 @@
-# Checks of every push and pull request: host crates, web interface and the
-# firmware of every board (dev images, unsigned). On a push to main that
+# Checks of every push and pull request: host crates (and the device files of
+# the definitions repository's main), web interface and the firmware of every
+# board (dev images, unsigned). On a push to main that
 # passes everything, the dev images are signed with the dev key (job
 # dev-images, GitHub environment "dev"); the update server workflow
 # (pages.yml) then publishes them as the channel dev. See docs/releases.md.
@@ -40,6 +41,18 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
+      # the real device files (main of the definitions repository) with this
+      # commit's openebus tool: a change to the tool or the image format that
+      # breaks them fails here, not at the next definitions release
+      - name: Device definitions
+        env:
+          REPO: ${{ vars.OPENEBUS_DEFINITIONS_REPO || format('{0}/openebus-definitions', github.repository_owner) }}
+        run: |
+          git clone --depth 1 "https://github.com/$REPO.git" "$RUNNER_TEMP/definitions"
+          cargo build --locked -q -p openebus-cli
+          cd "$RUNNER_TEMP/definitions"
+          "$GITHUB_WORKSPACE/target/debug/openebus" definitions check
+          "$GITHUB_WORKSPACE/target/debug/openebus" definitions build --out-dir "$RUNNER_TEMP/defs-out" | tail -1
 
   web-ui:
     name: Web interface
