@@ -484,6 +484,13 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
             send_values(socket, &language).await;
         }
         Route::Library => {
+            // the server's list of types, fetched when old or missing; without
+            // it (no server, offline, busy) the installed types only
+            if crate::defs::catalog_stale()
+                && let Err(e) = updates::catalog_now().await
+            {
+                info!("device type list not fetched: {}", e.message());
+            }
             let json = crate::defs::library_json();
             let _ = respond_json(socket, "200 OK", &json).await;
         }
@@ -497,7 +504,7 @@ async fn handle(socket: &mut TcpSocket<'_>, wifi: &'static WifiManager) {
                 return;
             };
             drop(buf);
-            match crate::defs::install(&body).await {
+            match crate::defs::install(&body, crate::defs::Source::Upload).await {
                 Ok(outcome) => {
                     drop(body);
                     let json = match outcome {

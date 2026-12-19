@@ -302,7 +302,8 @@ export const api = {
   dismissRollback: () => request<unknown>("POST", "/api/rollback/dismiss", {}),
   factoryReset: (keepWifi: boolean) => request<unknown>("POST", "/api/factory-reset", { keep_wifi: keepWifi }),
   values: (lang: string) => request<ValuesResponse>("GET", `/api/values?lang=${encodeURIComponent(lang)}`),
-  library: () => request<{ types: LibraryType[] }>("GET", "/api/library"),
+  /** catalog: false while the update server's list of types is unknown (absent on older firmware). */
+  library: () => request<{ types: LibraryType[]; catalog?: boolean }>("GET", "/api/library"),
   devices: () => request<DeviceSetting[]>("GET", "/api/devices"),
   setDevices: (devices: DeviceSetting[]) => request<DeviceSetting[]>("POST", "/api/devices", devices),
 };

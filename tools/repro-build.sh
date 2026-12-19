@@ -7,9 +7,8 @@
 # usage: tools/repro-build.sh [<commit-ish>] [<board>...]
 #   <commit-ish>  commit, tag or branch to build (default HEAD); only
 #                 committed files are used (git archive), never the
-#                 working tree; submodules (definitions/) at the commit
-#                 that commit records, so they must be checked out
-#                 (git submodule update --init)
+#                 working tree; submodules, if any, at the commit that
+#                 commit records, so they must be checked out
 #   <board>       ebus-v5, ebus-c6, ebus-c5 (default: these), devkit-c3,
 #                 devkit-c6; built one after the other in one container
 # environment:
@@ -18,6 +17,8 @@
 #                          (default dev); a release builds "release,beta" 
 #   OPENEBUS_TRUSTED_KEYS  keys the firmware trusts (default: all in
 #                          firmware/keys/ of that commit)
+#   OPENEBUS_DEFINITIONS_KEYS  keys it trusts for device definitions
+#                          (default: all in firmware/keys/definitions/)
 #   ENGINE=podman|docker   container engine (default: podman if found)
 #   EXPECT=<SHA256SUMS>    compare the result with these checksums (e.g. the
 #                          ones of a GitHub release); exit code 1 if they differ
@@ -92,6 +93,7 @@ source_tar |
     -e OPENEBUS_DESCRIBE="$describe" \
     -e CHANNELS="${OPENEBUS_CHANNEL:-dev}" \
     -e OPENEBUS_TRUSTED_KEYS="${OPENEBUS_TRUSTED_KEYS:-}" \
+    -e OPENEBUS_DEFINITIONS_KEYS="${OPENEBUS_DEFINITIONS_KEYS:-}" \
     -e BOARDS="${boards[*]}" \
     "$tag" bash -c 'tar -x -i -C /openebus && exec bash /openebus/tools/repro/build-inside.sh'
 

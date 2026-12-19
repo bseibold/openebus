@@ -17,24 +17,38 @@ use crate::image::trusted_keys;
 
 #[derive(Subcommand)]
 pub enum DefinitionsCommand {
-    /// Build signed definition files for adapters: <out-dir>/<maker>/<type>.oedf
-    /// and <out-dir>/index.json (the layout an update server serves below
-    /// <base>/definitions/v1/)
+    /// Build definition files for adapters: <out-dir>/<maker>/<type>.oedf and
+    /// <out-dir>/index.json (the layout an update server serves below
+    /// <server>/definitions/v1/); signed with --key (needed for the update
+    /// server), else unsigned (for uploading to an adapter)
     Build {
-        /// The adapter's general definitions (adapter.toml)
-        #[arg(long, default_value = "openebus-library/adapter.toml")]
-        base: PathBuf,
+        /// The general definitions the device files use (a file with
+        /// `library` and `include`); default: categories.toml and
+        /// standard/*.toml of the definitions directory
+        #[arg(long)]
+        base: Option<PathBuf>,
         /// Directory with the device files (<maker>/<type>.toml)
-        #[arg(long, default_value = "definitions")]
+        #[arg(long, default_value = ".")]
         definitions: PathBuf,
         /// Private key file to sign with; read once, so it may be a pipe
         #[arg(long)]
-        key: PathBuf,
+        key: Option<PathBuf>,
         /// Output directory (created if needed)
         #[arg(long)]
         out_dir: PathBuf,
         /// Types to build (maker/type); default: all device files
         types: Vec<String>,
+    },
+    /// Check the device files: each builds into a valid definition image,
+    /// and no device type has two different values under one name; exit
+    /// code 1 if not
+    Check {
+        /// As for build
+        #[arg(long)]
+        base: Option<PathBuf>,
+        /// Directory with the device files (<maker>/<type>.toml)
+        #[arg(long, default_value = ".")]
+        definitions: PathBuf,
     },
     /// Show a definition file and check its signature; exit code 1 unless a trusted key signed it
     Verify {
@@ -72,6 +86,157 @@ pub fn device_types(dir: &Path) -> Result<Vec<String>> {
     Ok(types)
 }
 
+/// The general files of a definitions directory as a base file (a temporary
+/// file with `library` and `include`): `categories.toml` and
+/// `standard/*.toml`, whichever exist.
+fn default_base(definitions: &Path) -> Result<tempfile_path::TempPath> {
+    let dir = fs::canonicalize(definitions)
+        .with_context(|| format!("reading {}", definitions.display()))?;
+    let mut include = Vec::new();
+    if dir.join("categories.toml").is_file() {
+        include.push("categories".to_string());
+    }
+    if let Ok(entries) = fs::read_dir(dir.join("standard")) {
+        let mut standard: Vec<String> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+            .map(|p| format!("standard/{}", p.file_stem().unwrap().to_string_lossy()))
+            .collect();
+        standard.sort();
+        include.extend(standard);
+    }
+    let text = format!(
+        "library = {}\ninclude = {}\n",
+        toml_string(&dir.to_string_lossy()),
+        format_args!(
+            "[{}]",
+            include
+                .iter()
+                .map(|i| toml_string(i))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    );
+    tempfile_path::TempPath::write("base.toml", &text)
+}
+
+fn toml_string(s: &str) -> String {
+    serde_json::to_string(s).unwrap()
+}
+
+/// A file removed again when dropped.
+mod tempfile_path {
+    use std::path::{Path, PathBuf};
+
+    pub struct TempPath(PathBuf);
+
+    impl TempPath {
+        pub fn write(name: &str, text: &str) -> anyhow::Result<Self> {
+            let dir = std::env::temp_dir().join(format!("openebus-{}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join(name);
+            std::fs::write(&path, text)?;
+            Ok(Self(path))
+        }
+    }
+
+    impl std::ops::Deref for TempPath {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempPath {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+            if let Some(dir) = self.0.parent() {
+                let _ = std::fs::remove_dir(dir);
+            }
+        }
+    }
+}
+
+/// The base file: `--base`, or the general files of the definitions.
+enum Base {
+    Given(PathBuf),
+    Default(tempfile_path::TempPath),
+}
+
+impl Base {
+    fn new(base: Option<PathBuf>, definitions: &Path) -> Result<Self> {
+        Ok(match base {
+            Some(b) => Self::Given(b),
+            None => Self::Default(default_base(definitions)?),
+        })
+    }
+
+    fn path(&self) -> &Path {
+        match self {
+            Self::Given(p) => p,
+            Self::Default(t) => t,
+        }
+    }
+}
+
+/// Values of one device type with the same name but different fields: they
+/// would share an MQTT topic and id (Home Assistant) and a row on the values
+/// page. The values of a device: its own file's messages and registers, and
+/// the general ones; equal fields (e.g. of the read and the write command of
+/// a register) count once.
+pub fn name_clashes(defs: &Definitions) -> Vec<String> {
+    use ebus_decode::table::Scope;
+    use std::collections::BTreeMap;
+    let model = defs.model();
+    let mut clashes = Vec::new();
+    for (t, kind) in model.types.iter().enumerate() {
+        let t = t as u16;
+        // name -> (field -> where)
+        let mut names: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for m in &model.messages {
+            if m.device.is_some() || m.device_type.is_some_and(|d| d != t) {
+                continue;
+            }
+            for f in &m.fields {
+                names
+                    .entry(f.name.clone())
+                    .or_default()
+                    .entry(format!("{f:?}"))
+                    .or_insert_with(|| format!("message {} ({:02x} {:02x})", m.name, m.pb, m.sb));
+            }
+        }
+        for r in &model.registers {
+            for g in &r.groups {
+                let ours = match g.scope {
+                    Scope::Any => g.device.is_none(),
+                    Scope::Type(d) => d == t,
+                    Scope::Address(_) => false,
+                };
+                if !ours {
+                    continue;
+                }
+                for e in &g.entries {
+                    for f in &e.fields {
+                        names
+                            .entry(f.name.clone())
+                            .or_default()
+                            .entry(format!("{f:?}"))
+                            .or_insert_with(|| format!("register {} key {}", r.name, e.key));
+                    }
+                }
+            }
+        }
+        for (name, fields) in names {
+            if fields.len() > 1 {
+                let places: Vec<&String> = fields.values().collect();
+                clashes.push(format!("{}: {name}: {places:?}", kind.name));
+            }
+        }
+    }
+    clashes
+}
+
 /// The definition image of type `name` (its own definitions, without the
 /// general ones of `base`, which the adapter has built in).
 pub fn image_of(base: &Path, name: &str) -> Result<Vec<u8>> {
@@ -97,10 +262,18 @@ pub fn run(command: DefinitionsCommand) -> Result<i32> {
             out_dir,
             types,
         } => {
-            let text =
-                fs::read_to_string(&key).with_context(|| format!("reading {}", key.display()))?;
-            let private =
-                keys::parse_private_pem(&text).with_context(|| format!("{}", key.display()))?;
+            let private = match &key {
+                Some(key) => {
+                    let text = fs::read_to_string(key)
+                        .with_context(|| format!("reading {}", key.display()))?;
+                    Some(
+                        keys::parse_private_pem(&text)
+                            .with_context(|| format!("{}", key.display()))?,
+                    )
+                }
+                None => None,
+            };
+            let base = Base::new(base, &definitions)?;
             let all = device_types(&definitions)?;
             let types = if types.is_empty() { all.clone() } else { types };
             let mut index = Vec::new();
@@ -111,13 +284,23 @@ pub fn run(command: DefinitionsCommand) -> Result<i32> {
                 if !all.contains(name) {
                     bail!("no device file {name}.toml in {}", definitions.display());
                 }
-                let data = image_of(&base, name)?;
+                let data = image_of(base.path(), name)?;
                 let parsed = Image::new(data.as_slice()).map_err(|e| anyhow::anyhow!("{e}"))?;
                 parsed.check().map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
                 let (_, title, description) = parsed.device_type(0);
                 let (title, description) = (title.to_string(), description.to_string());
-                let (file, signed) = openebus_image::sign::sign_blob(&data, &private)
-                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                let (file, digest) = match &private {
+                    Some(private) => {
+                        let (file, signed) = openebus_image::sign::sign_blob(&data, private)
+                            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                        (file, signed.digest)
+                    }
+                    // a bare image: only for uploads (the server needs signed files)
+                    None => {
+                        let digest = openebus_image::blob::digest(&data);
+                        (data, digest)
+                    }
+                };
                 let path = out_dir.join(format!("{name}.oedf"));
                 fs::create_dir_all(path.parent().unwrap())?;
                 fs::write(&path, &file).with_context(|| format!("writing {}", path.display()))?;
@@ -128,7 +311,7 @@ pub fn run(command: DefinitionsCommand) -> Result<i32> {
                     "description": description,
                     "file": format!("{name}.oedf"),
                     "size": file.len(),
-                    "sha256": hex(&signed.digest),
+                    "sha256": hex(&digest),
                 }));
             }
             let index = json!({ "version": 1, "types": index });
@@ -136,6 +319,41 @@ pub fn run(command: DefinitionsCommand) -> Result<i32> {
             fs::write(&path, serde_json::to_string_pretty(&index)? + "\n")?;
             println!("index: {}", path.display());
             Ok(0)
+        }
+        DefinitionsCommand::Check { base, definitions } => {
+            let base = Base::new(base, &definitions)?;
+            let all = device_types(&definitions)?;
+            let mut problems = Vec::new();
+            for name in &all {
+                if !openebus_device::defs::valid_type_name(name) {
+                    problems.push(format!(
+                        "{name}: invalid type name (maker/type: a-z, 0-9, - and _)"
+                    ));
+                    continue;
+                }
+                match image_of(base.path(), name).and_then(|data| {
+                    let parsed = Image::new(data.as_slice()).map_err(|e| anyhow::anyhow!("{e}"))?;
+                    parsed.check().map_err(|e| anyhow::anyhow!("{e}"))
+                }) {
+                    Ok(()) => {}
+                    Err(e) => problems.push(format!("{name}: {e:#}")),
+                }
+            }
+            let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+            match Definitions::load_with_types(base.path(), &refs) {
+                Ok(defs) => problems.extend(name_clashes(&defs)),
+                Err(e) => problems.push(format!("loading all types: {e}")),
+            }
+            if problems.is_empty() {
+                println!("{} device types ok", all.len());
+                Ok(0)
+            } else {
+                for p in &problems {
+                    eprintln!("{p}");
+                }
+                eprintln!("{} problems", problems.len());
+                Ok(1)
+            }
         }
         DefinitionsCommand::Verify {
             trust,

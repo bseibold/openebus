@@ -721,7 +721,7 @@ mod tests {
     }
 
     fn wolf_types() -> Vec<String> {
-        let mut types: Vec<String> = std::fs::read_dir(root().join("definitions/wolf"))
+        let mut types: Vec<String> = std::fs::read_dir(root().join("testdata/definitions/wolf"))
             .unwrap()
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|e| e == "toml"))
@@ -805,10 +805,10 @@ mod tests {
     }
 
     /// The base image combined with a type's own image decodes like the
-    /// image of both loaded together, for every Wolf type.
+    /// image of both loaded together, for every Wolf type of the test data.
     #[test]
     fn type_images_decode_like_the_library() {
-        let base_file = root().join("openebus-library/adapter.toml");
+        let base_file = root().join("testdata/definitions/all.toml");
         let general = Definitions::load_with_types(&base_file, &[]).unwrap();
         let base = write(general.model(), Select::All).unwrap();
         let mut total = 0;
@@ -839,22 +839,22 @@ mod tests {
             println!("{t}: image {} bytes, {} frames", own.len(), frames.len());
         }
         println!("base: {} bytes", base.len());
-        assert!(total > 1000);
+        assert!(total > 300, "{total} frames");
     }
 
     #[test]
     fn several_images_combine() {
-        let base_file = root().join("openebus-library/adapter.toml");
+        let base_file = root().join("testdata/definitions/all.toml");
         let general = Definitions::load_with_types(&base_file, &[]).unwrap();
         let mut images = vec![Image::new(write(general.model(), Select::All).unwrap()).unwrap()];
-        for t in ["wolf/cha", "wolf/bm-2", "wolf/mm"] {
+        for t in ["wolf/cha", "wolf/bm-2", "wolf/sm1"] {
             let full = Definitions::load_with_types(&base_file, &[t]).unwrap();
             images.push(Image::new(write(full.model(), Select::Type(0)).unwrap()).unwrap());
         }
         let lib = Library::new(images).unwrap();
         assert_eq!(lib.type_index("wolf/cha"), Some(0));
         assert_eq!(lib.type_index("wolf/bm-2"), Some(1));
-        assert_eq!(lib.type_index("wolf/mm"), Some(2));
+        assert_eq!(lib.type_index("wolf/sm1"), Some(2));
         // categories once each, in the order of the base
         let names: Vec<&str> = lib.categories().map(|c| c.name).collect();
         let mut unique = names.clone();
@@ -896,7 +896,7 @@ mod tests {
     /// Broken images are refused or read as garbage, never a panic.
     #[test]
     fn broken_images_never_panic() {
-        let base_file = root().join("openebus-library/adapter.toml");
+        let base_file = root().join("testdata/definitions/all.toml");
         let full = Definitions::load_with_types(&base_file, &["wolf/cha"]).unwrap();
         let good = write(full.model(), Select::Type(0)).unwrap();
         let frames = frames(full.model());

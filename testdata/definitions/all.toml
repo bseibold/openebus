@@ -1,0 +1,3 @@
+# The general files of this test data (see README.md).
+library = "."
+include = ["categories", "standard/ebus"]

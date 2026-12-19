@@ -26,7 +26,7 @@ use ebus_decode::image::Image;
 use ebus_decode::table::Library;
 use log::{error, info, warn};
 use openebus_device::defs::{
-    self as store, FORMAT, HEADER_LEN, Header, O_COMPLETE, O_OBSOLETE, Record,
+    self as store, CatalogEntry, FORMAT, HEADER_LEN, Header, O_COMPLETE, O_OBSOLETE, Record,
 };
 use openebus_image::Outcome;
 use openebus_library::BASE;
@@ -239,9 +239,22 @@ impl Drop for Busy {
     }
 }
 
-/// Installs a signed definition image (replacing an older version of the
-/// same type). The library is rebuilt and the devices bound again.
-pub async fn install(file: &[u8]) -> Result<InstallOutcome, String> {
+/// Where a definition file comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Uploaded to the adapter (`POST /api/definitions`): signed or not.
+    /// Definitions hold no code, and the user chose the file.
+    Upload,
+    /// Downloaded from the update server: must be signed by a definitions
+    /// key (or an owner key). The signature stands in for TLS certificate
+    /// checks, which the downloads do not make.
+    Server,
+}
+
+/// Installs a definition file (replacing an older version of the same
+/// type): a definition image, signed (`openebus definitions build`) or, if
+/// uploaded, also bare. The library is rebuilt and the devices bound again.
+pub async fn install(file: &[u8], source: Source) -> Result<InstallOutcome, String> {
     let _busy = Busy::take()?;
     if crate::migrate::busy() {
         return Err("the partition table is being migrated, try again later".into());
@@ -251,13 +264,20 @@ pub async fn install(file: &[u8]) -> Result<InstallOutcome, String> {
             "no definitions partition (old partition table: update the firmware first)".into(),
         );
     };
-    let trusted = crate::trust::keys();
-    let Some((data, report)) = openebus_image::blob::verify(file, &trusted) else {
-        return Err("not a signed definition file".into());
+    let data = match source {
+        Source::Server => {
+            let trusted = crate::trust::definitions_keys();
+            let Some((data, report)) = openebus_image::blob::verify(file, &trusted) else {
+                return Err("not a signed definition file".into());
+            };
+            if report.outcome() != Outcome::Signed {
+                return Err("the definition file is not signed by a trusted key".into());
+            }
+            data
+        }
+        // with or without a signature block, whoever signed it
+        Source::Upload => openebus_image::blob::split(file).map_or(file, |(data, _)| data),
     };
-    if report.outcome() != Outcome::Signed {
-        return Err("the definition file is not signed by a trusted key".into());
-    }
     let new = Image::new(data).map_err(|e| e.to_string())?;
     new.check().map_err(|e| e.to_string())?;
     if new.types() != 1 {
@@ -419,7 +439,7 @@ pub fn download_failed(types: &[String], why: &str) {
 
 /// Installs a file the update task fetched for type `name`.
 pub async fn install_downloaded(name: &str, file: &[u8]) {
-    let result = match install(file).await {
+    let result = match install(file, Source::Server).await {
         Ok(
             InstallOutcome::Installed { name: got, .. } | InstallOutcome::Unchanged { name: got },
         ) if got != name => Err(format!("the server sent {got} instead")),
@@ -489,8 +509,54 @@ pub fn status_json() -> String {
     serde_json::to_string(&status).unwrap_or_default()
 }
 
-/// `GET /api/library`: the device types the adapter offers: the catalog
-/// (built in) and whatever else is installed, with `installed`.
+/// The types the update server offers (its `index.json`) and the uptime
+/// (seconds) when they were fetched; `None` until the first fetch.
+type Catalog = Option<(u64, Vec<CatalogEntry>)>;
+static CATALOG: Mutex<RefCell<Catalog>> = Mutex::new(RefCell::new(None));
+
+/// How long a fetched catalog is used before `GET /api/library` asks again.
+pub const CATALOG_MAX_AGE_SECS: u64 = 6 * 3600;
+
+/// Stores the catalog the update server offers.
+pub fn set_catalog(types: Vec<CatalogEntry>) {
+    let now = embassy_time::Instant::now().as_secs();
+    critical_section::with(|cs| *CATALOG.borrow_ref_mut(cs) = Some((now, types)));
+}
+
+/// Uptime (seconds) of the last failed fetch of the catalog.
+static CATALOG_FAILED: Mutex<core::cell::Cell<Option<u64>>> =
+    Mutex::new(core::cell::Cell::new(None));
+
+/// After a failed fetch, the next one waits this long.
+const CATALOG_RETRY_SECS: u64 = 300;
+
+/// The catalog could not be fetched (asked again after a while).
+pub fn catalog_failed() {
+    let now = embassy_time::Instant::now().as_secs();
+    critical_section::with(|cs| CATALOG_FAILED.borrow(cs).set(Some(now)));
+}
+
+/// Whether the catalog should be fetched: missing or older than
+/// [`CATALOG_MAX_AGE_SECS`], and no fetch failed in the last minutes.
+pub fn catalog_stale() -> bool {
+    let now = embassy_time::Instant::now().as_secs();
+    critical_section::with(|cs| {
+        let failed_recently = CATALOG_FAILED
+            .borrow(cs)
+            .get()
+            .is_some_and(|at| now.saturating_sub(at) < CATALOG_RETRY_SECS);
+        !failed_recently
+            && CATALOG
+                .borrow_ref(cs)
+                .as_ref()
+                .is_none_or(|(at, _)| now.saturating_sub(*at) > CATALOG_MAX_AGE_SECS)
+    })
+}
+
+/// `GET /api/library`: the device types the update server offers
+/// (installed or not) and installed types not among them, with
+/// `installed`; `catalog` is false while the server's list is unknown (no
+/// server, not reachable yet).
 pub fn library_json() -> String {
     #[derive(serde::Serialize)]
     struct Type<'a> {
@@ -502,19 +568,23 @@ pub fn library_json() -> String {
     #[derive(serde::Serialize)]
     struct Types<'a> {
         types: Vec<Type<'a>>,
+        catalog: bool,
     }
     let lib = library();
-    let mut types: Vec<Type<'_>> = openebus_library::CATALOG
+    let catalog =
+        critical_section::with(|cs| CATALOG.borrow_ref(cs).as_ref().map(|(_, c)| c.clone()));
+    let offered = catalog.as_deref().unwrap_or_default();
+    let mut types: Vec<Type<'_>> = offered
         .iter()
         .map(|e| Type {
-            name: e.name,
-            title: e.title,
-            description: e.description,
-            installed: lib.type_index(e.name).is_some(),
+            name: &e.name,
+            title: &e.title,
+            description: &e.description,
+            installed: lib.type_index(&e.name).is_some(),
         })
         .collect();
     for t in lib.types() {
-        if !t.name.is_empty() && openebus_library::catalog(t.name).is_none() {
+        if !t.name.is_empty() && !offered.iter().any(|e| e.name == t.name) {
             types.push(Type {
                 name: t.name,
                 title: t.title,
@@ -524,5 +594,9 @@ pub fn library_json() -> String {
         }
     }
     ebus_decode::sort::sort_by_key(&mut types, |t| t.name);
-    serde_json::to_string(&Types { types }).unwrap_or_default()
+    serde_json::to_string(&Types {
+        types,
+        catalog: catalog.is_some(),
+    })
+    .unwrap_or_default()
 }

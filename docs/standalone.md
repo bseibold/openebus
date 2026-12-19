@@ -37,13 +37,11 @@ flowchart LR
   time (`table::Device`). Register entries are looked up by address (`dst` in
   the installation file), then by the address's type, then for any address.
 - `openebus-library` writes at build time (`build.rs`) the image of the
-  general files of `openebus-library/adapter.toml` (`categories`,
-  `standard/ebus`) as `BASE`, which the firmware has built in, and the
-  catalog of device types (`CATALOG`: name, title, description). The device
-  types themselves are downloaded ([definitions.md](definitions.md)). With
-  the feature `full` (default, not in the firmware) it also writes every
-  device file of `definitions/<maker>/` into one image (`LIBRARY`); a test
-  checks that it equals what the TOML loader gives.
+  general files of `openebus-library/adapter.toml` (`base/`: `categories`,
+  `standard/ebus`) as `BASE`, which the firmware has built in; a test
+  checks that it equals what the TOML loader gives. The device types are
+  downloaded ([definitions.md](definitions.md)), the list of them comes
+  from the update server.
 - Unknown register keys are not stored on the adapter (no `unknown` pattern
   in `adapter.toml`): only defined values take memory.
 
@@ -70,11 +68,12 @@ downloaded instead and take 0.5–21 KB each as images (see
   `[{"address": "08", "name": "heatpump", "type": "wolf/cha"}, ...]`; a name
   without type only names the address. Names: 1–32 characters `A-Z a-z 0-9 _
   -` (they will be MQTT topic levels). At most 16 devices. Saved in NVS
-  (`oe_devices`, JSON); a change empties the store. A type of the catalog
-  that is not installed is accepted and downloaded; the device has no type
-  until it is there.
-- `GET /api/library`: the device types (`name`, `title`, `description`,
-  `installed`).
+  (`oe_devices`, JSON); a change empties the store. A type that is not
+  installed is accepted (any valid type name) and downloaded; the device
+  has no type until it is there.
+- `GET /api/library`: the device types the update server offers and the
+  installed ones (`name`, `title`, `description`, `installed`), and
+  `catalog` (false while the server's list is unknown).
 - The decoder task reads the telegrams from `bus::EVENTS` (one more
   subscriber than API clients) and stores the latest value of every field:
   device, a reference to the field in the library, label index, time and

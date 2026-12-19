@@ -1,8 +1,9 @@
-# The adapter's built-in definitions: the general files of the library, used
-# as they are. The device files of the library are device types the adapter
-# downloads (docs/definitions.md; build.rs compiles their catalog); which
-# type is at which address is a setting of the adapter. Unknown register keys
-# are not stored on the adapter (no `unknown` pattern), so only defined
-# values take memory.
-library = "../definitions"
+# The adapter's built-in definitions: the general files in base/ (standard
+# eBUS messages, display categories), kept here with the firmware. Device
+# types come from the definitions repository (openebus-definitions) as
+# signed files the adapter downloads (docs/definitions.md); which type is at
+# which address is a setting of the adapter. Unknown register keys are not
+# stored on the adapter (no `unknown` pattern), so only defined values take
+# memory.
+library = "base"
 include = ["categories", "standard/ebus"]

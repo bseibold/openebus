@@ -256,6 +256,8 @@ enum Command {
     Install,
     /// Download and install these device definitions.
     Definitions(Vec<String>),
+    /// Fetch the list of device types the server offers.
+    Catalog,
 }
 
 static REQUEST: Signal<CriticalSectionRawMutex, Command> = Signal::new();
@@ -311,6 +313,53 @@ pub fn install_now() -> Result<(), RequestError> {
 /// the background; `GET /api/definitions` shows the result).
 pub fn definitions_now(types: Vec<String>) -> Result<(), RequestError> {
     queue(Command::Definitions(types), "definitions")
+}
+
+/// How long `GET /api/library` waits for the server's list of types.
+const CATALOG_WAIT: Duration = Duration::from_secs(30);
+
+/// Fetches the list of device types the update server offers
+/// (`<server>/definitions/v1/index.json`) into `defs`; waits for it.
+pub async fn catalog_now() -> Result<(), RequestError> {
+    queue(Command::Catalog, "definitions")?;
+    with_timeout(CATALOG_WAIT, FINISHED.wait())
+        .await
+        .map_err(|_| RequestError::Timeout)
+}
+
+async fn run_catalog<C: Connector>(connector: &mut C, stack: Stack<'static>) {
+    let server = with_state(|s| s.settings.effective_server(DEFAULT_SERVER).to_string());
+    let Ok(url) = ServerUrl::parse(&server) else {
+        return;
+    };
+    let path = openebus_device::defs::index_path(&url.path);
+    info!("updates: fetching {}{}", url.host_header(), path);
+    let body = get(connector, stack, target_of(&url, path), async |response| {
+        if response.head.content_length > openebus_device::defs::MAX_INDEX_LEN as u64 {
+            return Err(Error::BodySize);
+        }
+        let mut body = vec![0u8; response.head.content_length as usize];
+        let mut len = 0;
+        while len < body.len() {
+            len += response.read(&mut body[len..]).await?;
+        }
+        Ok(body)
+    })
+    .await;
+    match body.map(|b| openebus_device::defs::parse_index(&b)) {
+        Ok(Ok(types)) => {
+            info!("updates: the server offers {} device types", types.len());
+            crate::defs::set_catalog(types);
+        }
+        Ok(Err(e)) => {
+            warn!("updates: device type list: {e}");
+            crate::defs::catalog_failed();
+        }
+        Err(e) => {
+            warn!("updates: device type list: {}", e.message());
+            crate::defs::catalog_failed();
+        }
+    }
 }
 
 /// The longest definition file accepted from the server.
@@ -1036,6 +1085,11 @@ async fn command_run<C: Connector>(command: Command, connector: &mut C, stack: S
     let available = match command {
         Command::Definitions(types) => {
             run_definitions(connector, stack, &types).await;
+            with_state(|s| s.busy = None);
+            return;
+        }
+        Command::Catalog => {
+            run_catalog(connector, stack).await;
             with_state(|s| s.busy = None);
             return;
         }

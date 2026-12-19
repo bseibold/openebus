@@ -282,6 +282,74 @@ pub fn server_path(base: &str, name: &str) -> String {
     alloc::format!("{base}/definitions/v1/{name}.oedf")
 }
 
+/// Path of the index of the definitions on the update server.
+pub fn index_path(base: &str) -> String {
+    alloc::format!("{base}/definitions/v1/index.json")
+}
+
+/// The longest index accepted from the server.
+pub const MAX_INDEX_LEN: usize = 32 * 1024;
+/// Most types taken from an index.
+pub const MAX_CATALOG: usize = 256;
+/// Longest title or description kept (longer ones are cut).
+const MAX_TEXT: usize = 200;
+
+/// A device type the update server offers (from its `index.json`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct CatalogEntry {
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(serde::Deserialize)]
+struct Index {
+    version: u32,
+    types: Vec<CatalogEntry>,
+}
+
+/// The types of an `index.json` (format 1), sorted by name: entries with an
+/// invalid name are left out, texts are cut to a bounded length. The index
+/// is not signed: it only lists what can be downloaded, each file is checked
+/// when it is installed.
+pub fn parse_index(json: &[u8]) -> Result<Vec<CatalogEntry>, String> {
+    if json.len() > MAX_INDEX_LEN {
+        return Err("index too large".into());
+    }
+    let index: Index = serde_json::from_slice(json).map_err(|e| alloc::format!("{e}"))?;
+    if index.version != 1 {
+        return Err(alloc::format!(
+            "index version {} not supported",
+            index.version
+        ));
+    }
+    let cut = |s: &mut String| {
+        if s.len() > MAX_TEXT {
+            let mut end = MAX_TEXT;
+            while !s.is_char_boundary(end) {
+                end -= 1;
+            }
+            s.truncate(end);
+        }
+    };
+    let mut types: Vec<CatalogEntry> = index
+        .types
+        .into_iter()
+        .filter(|t| valid_type_name(&t.name))
+        .take(MAX_CATALOG)
+        .map(|mut t| {
+            cut(&mut t.title);
+            cut(&mut t.description);
+            t
+        })
+        .collect();
+    sort::sort_by_key(&mut types, |t| t.name.clone());
+    types.dedup_by(|a, b| a.name == b.name);
+    Ok(types)
+}
+
 /// Sectors for an image of `len` bytes.
 pub fn sectors_for(len: u32) -> u16 {
     (HEADER_LEN + len).div_ceil(SECTOR) as u16
@@ -434,5 +502,32 @@ mod tests {
         );
         let full: Vec<_> = (0..MAX_SLOTS).map(|s| r(s, "n")).collect();
         assert_eq!(slot_for(&full, "new"), None);
+    }
+
+    #[test]
+    fn index() {
+        let json = br#"{"version": 1, "types": [
+            {"name": "wolf/sm1", "title": "Wolf SM1", "description": "Solar module", "file": "wolf/sm1.oedf", "size": 1},
+            {"name": "../evil", "title": "x"},
+            {"name": "wolf/cha", "title": "Wolf CHA"},
+            {"name": "wolf/cha", "title": "again"}
+        ]}"#;
+        let types = parse_index(json).unwrap();
+        assert_eq!(
+            types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["wolf/cha", "wolf/sm1"]
+        );
+        assert_eq!(types[0].title, "Wolf CHA");
+        assert_eq!(types[0].description, "");
+        assert_eq!(types[1].description, "Solar module");
+        assert!(parse_index(br#"{"version": 2, "types": []}"#).is_err());
+        assert!(parse_index(b"not json").is_err());
+        let long = alloc::format!(
+            r#"{{"version": 1, "types": [{{"name": "a/b", "title": "{}"}}]}}"#,
+            "ä".repeat(150)
+        );
+        let types = parse_index(long.as_bytes()).unwrap();
+        assert_eq!(types[0].title.len(), 200);
+        assert_eq!(index_path("/oe"), "/oe/definitions/v1/index.json");
     }
 }

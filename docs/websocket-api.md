@@ -169,7 +169,7 @@ Used in `result.error` and `error.error`:
 | POST | `/api/updates/install` | yes | installs the offered update (checks first if needed); 202, then the adapter restarts. See [updates.md](updates.md) |
 | POST | `/update?size=<bytes>&crc=<crc32>[&signature=skip]` | yes | firmware image as body (below) |
 | GET | `/api/values[?lang=de]` | – | decoded values, categories and devices; see [standalone.md](standalone.md#values) |
-| GET | `/api/library` | – | device types of the compiled-in definitions |
+| GET | `/api/library` | – | device types the update server offers and the installed ones: `{"types": [{"name", "title", "description", "installed"}], "catalog": true}` (`catalog` false: the server's list is unknown, only installed types) |
 | GET | `/api/devices` | – | which device type is at which address: `[{"address": "08", "name": "heatpump", "type": "wolf/cha"}]` |
 | POST | `/api/devices` | yes | the same, replaces all; 400 `{"error": ...}` if invalid |
 | GET | `/api/mqtt` | yes | MQTT settings (without password) and state; see [standalone.md](standalone.md#mqtt) |

@@ -633,7 +633,7 @@ commands = [
 fn standard_identification() {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../definitions/standard/ebus.toml"
+        "/../testdata/definitions/standard/ebus.toml"
     ))
     .unwrap();
     let defs = Definitions::from_toml(&text).unwrap();

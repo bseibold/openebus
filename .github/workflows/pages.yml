@@ -9,7 +9,8 @@
 # passed on main (new dev images) and by hand on main: tools/release.sh starts
 # it after publishing a release (docs/releases.md). Always from main: GitHub
 # Pages marks a deployment made from a tag (the ref of a release event) as
-# active but keeps serving the previous one from main.
+# active but keeps serving the previous one from main. A definitions release
+# starts it too (repository_dispatch "definitions-release", always on main).
 #
 # Channel release: the newest stable release. Channel beta: the newest
 # release of all, stable or pre-release (a stable release has beta images
@@ -19,6 +20,12 @@
 # key (vars.OPENEBUS_DEV_KEYS), and every image must be of the channel it is
 # published for; anything else stops the workflow, so an unsigned, test-key
 # or dev-key image never reaches an adapter on release or beta.
+#
+# Device definitions (docs/definitions.md): the newest published release of
+# the definitions repository (vars.OPENEBUS_DEFINITIONS_REPO, default
+# <owner>/openebus-definitions), for every channel, at updates/definitions/;
+# every file must be signed by a definitions key
+# (vars.OPENEBUS_DEFINITIONS_KEYS).
 name: Update server
 
 on:
@@ -27,6 +34,8 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+  repository_dispatch:
+    types: [definitions-release]
 
 permissions:
   contents: read
@@ -43,6 +52,7 @@ jobs:
     # after CI: only a passed run of a push to main; by hand: only on main
     if: >
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'repository_dispatch' ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
@@ -51,8 +61,6 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
       - name: Rust toolchain
         run: |
           version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
@@ -71,6 +79,7 @@ jobs:
         env:
           RELEASE: ${{ vars.OPENEBUS_RELEASE_KEYS }}
           DEV: ${{ vars.OPENEBUS_DEV_KEYS }}
+          DEFINITIONS: ${{ vars.OPENEBUS_DEFINITIONS_KEYS }}
         run: |
           # "--trust <file>..." for a list of key names; the test key never,
           # and no key in both lists
@@ -89,6 +98,14 @@ jobs:
           dev=$(trust "$DEV" "$RELEASE")
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          definitions=""
+          IFS=, read -ra names <<<"$DEFINITIONS"
+          for name in "${names[@]}"; do
+            [[ $name != test ]] || { echo "the test key is never trusted here" >&2; exit 1; }
+            [[ -f firmware/keys/definitions/$name.pub.pem ]] || { echo "missing firmware/keys/definitions/$name.pub.pem" >&2; exit 1; }
+            definitions="$definitions --trust firmware/keys/definitions/$name.pub.pem"
+          done
+          echo "definitions=$definitions" >> "$GITHUB_OUTPUT"
       - name: Images of the newest releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,10 +142,26 @@ jobs:
             fi
           done
           ls -l release dev boot
-      - name: Check the signatures and channels, lay out the server
+      - name: Device definitions of the newest definitions release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ vars.OPENEBUS_DEFINITIONS_REPO || format('{0}/openebus-definitions', github.repository_owner) }}
+        run: |
+          mkdir -p definitions
+          tag=$(gh api "repos/$REPO/releases?per_page=100" \
+            --jq '[.[] | select(.draft or .prerelease | not)] | sort_by(.published_at) | reverse | .[0].tag_name // empty')
+          if [[ -z $tag ]]; then
+            echo "no definitions release in $REPO yet"
+            exit 0
+          fi
+          echo "definitions $tag of $REPO"
+          gh release download "$tag" -R "$REPO" -p 'openebus-definitions-*.tar.gz' -D definitions
+          tar -xzf definitions/openebus-definitions-*.tar.gz -C definitions
+          ls definitions      - name: Check the signatures and channels, lay out the server
         env:
           RELEASE_TRUST: ${{ steps.keys.outputs.release }}
           DEV_TRUST: ${{ steps.keys.outputs.dev }}
+          DEFINITIONS_TRUST: ${{ steps.keys.outputs.definitions }}
         run: |
           shopt -s nullglob
           openebus=target/release/openebus
@@ -150,14 +183,17 @@ jobs:
           }
           publish "$RELEASE_TRUST" "release beta" release/*.bin
           publish "$DEV_TRUST" "dev" dev/openebus-*.bin
-          # device definitions (docs/definitions.md) of the dev build, each
-          # signed by a dev key; adapters fetch <server>/definitions/v1/...
-          if [[ -n $DEV_TRUST && -d dev/definitions/v1 ]]; then
-            for file in dev/definitions/v1/*/*.oedf; do
-              $openebus definitions verify $DEV_TRUST "$file" >/dev/null
+          # device definitions (docs/definitions.md), each signed by a
+          # definitions key; adapters fetch <server>/definitions/v1/...
+          files=(definitions/v*/*/*.oedf)
+          if [[ ${#files[@]} -gt 0 ]]; then
+            [[ -n $DEFINITIONS_TRUST ]] || { echo "definitions, but no keys to check them" >&2; exit 1; }
+            for file in "${files[@]}"; do
+              $openebus definitions verify $DEFINITIONS_TRUST "$file" >/dev/null
             done
             mkdir -p site/updates/definitions
-            cp -r dev/definitions/v1 site/updates/definitions/
+            cp -r definitions/v* site/updates/definitions/
+            echo "published ${#files[@]} definition files"
           fi
           cp dev/boot-*.bin boot/ 2>/dev/null || true
           mkdir -p site
@@ -185,7 +221,13 @@ jobs:
       - name: Homepage
         run: python3 tools/pages/build_home.py site "$GITHUB_REPOSITORY"
       - name: Documentation
-        run: python3 tools/pages/build_docs.py site/docs "$GITHUB_REPOSITORY"
+        env:
+          REPO: ${{ vars.OPENEBUS_DEFINITIONS_REPO || format('{0}/openebus-definitions', github.repository_owner) }}
+        run: |
+          # the definitions' own documentation (FORMAT.md, README.md), from
+          # their repository's main branch
+          git clone --depth 1 "https://github.com/$REPO.git" definitions
+          python3 tools/pages/build_docs.py site/docs "$GITHUB_REPOSITORY"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

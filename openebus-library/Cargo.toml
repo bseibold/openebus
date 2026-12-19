@@ -1,17 +1,11 @@
 [package]
 name        = "openebus-library"
-description = "The device definition library (definitions/) as definition images, for the adapter firmware"
+description = "The adapter's built-in definitions (standard eBUS messages, categories) as a definition image"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true
 license.workspace      = true
 build                  = "build.rs"
-
-[features]
-default = ["full"]
-# The whole library as one image (`LIBRARY`): tests and host tools.
-# The firmware leaves it out (default-features = false).
-full = []
 
 # no_std: the images are `static` bytes (in flash on the adapter), read with
 # `ebus_decode::image`.

@@ -1,6 +1,6 @@
 extern crate std;
 
-use alloc::string::{String, ToString};
+use alloc::string::ToString;
 use alloc::vec::Vec;
 use std::path::Path;
 
@@ -8,35 +8,43 @@ use ebus_decode::image::Image;
 use ebus_decode::table::{Device, Library};
 use ebus_decode::{Definitions, Frame, Value};
 
-fn library() -> Library<'static> {
-    Library::new(alloc::vec![Image::new(super::LIBRARY).unwrap()]).unwrap()
-}
-
-fn types() -> Vec<String> {
-    library().types().map(|t| t.name.to_string()).collect()
-}
-
+/// The test data (`testdata/definitions`, a frozen copy of a few device
+/// files): the general files and every device file.
 fn loaded() -> Definitions {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("adapter.toml");
-    let types = types();
-    let refs: Vec<&str> = types.iter().map(String::as_str).collect();
-    Definitions::load_with_types(base, &refs).unwrap()
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/definitions");
+    Definitions::load_with_types(dir.join("all.toml"), &["wolf/bm-2", "wolf/cha", "wolf/sm1"])
+        .unwrap()
 }
 
-/// The built image is exactly what the TOML loader gives.
-#[test]
-fn static_image_equals_loaded() {
+/// The built-in base and the test data's device types, one image each, as
+/// the adapter combines them.
+fn library() -> Library<'static> {
     let defs = loaded();
+    let mut images = alloc::vec![Image::new(crate::BASE).unwrap()];
+    for t in 0..defs.model().types.len() {
+        let image =
+            ebus_decode::image::write(defs.model(), ebus_decode::image::Select::Type(t as u16))
+                .unwrap();
+        let image: &'static [u8] = alloc::boxed::Box::leak(image.into_boxed_slice());
+        images.push(Image::new(image).unwrap());
+    }
+    Library::new(images).unwrap()
+}
+
+/// The built-in image is exactly what the TOML loader gives.
+#[test]
+fn base_image_equals_loaded() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("adapter.toml");
+    let defs = Definitions::load_with_types(base, &[]).unwrap();
     let image = ebus_decode::image::write(defs.model(), ebus_decode::image::Select::All).unwrap();
-    assert!(image == super::LIBRARY);
-    Image::new(super::LIBRARY).unwrap().check().unwrap();
+    assert!(image == crate::BASE);
     Image::new(crate::BASE).unwrap().check().unwrap();
 }
 
 #[test]
 fn contents() {
     let lib = library();
-    assert!(lib.types().len() >= 39, "{} types", lib.types().len());
+    assert_eq!(lib.types().len(), 3);
     let cha = lib
         .device_type(lib.type_index("wolf/cha").unwrap())
         .unwrap();
@@ -88,80 +96,9 @@ fn decodes_with_bound_type() {
     assert!(lib.decode(&[], &frame(&command, Some(&response))).is_none());
 }
 
-/// No device type has two different values under one name: they would share
-/// a topic and an id in MQTT (Home Assistant), and a row on the values page.
-/// The values of a device: its own file's messages and registers, and the
-/// general ones (standard eBUS); equal fields (e.g. of the read and the
-/// write command of a register) count once.
 #[test]
-fn value_names_are_unique_per_device_type() {
-    use ebus_decode::table::Scope;
-    use std::collections::BTreeMap;
-    let defs = loaded();
-    let model = defs.model();
-    let mut clashes = Vec::new();
-    for (t, kind) in model.types.iter().enumerate() {
-        let t = t as u16;
-        // name -> (field -> where)
-        let mut names: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-        for m in &model.messages {
-            if m.device.is_some() || m.device_type.is_some_and(|d| d != t) {
-                continue;
-            }
-            for f in &m.fields {
-                names
-                    .entry(f.name.clone())
-                    .or_default()
-                    .entry(alloc::format!("{f:?}"))
-                    .or_insert_with(|| {
-                        alloc::format!("message {} ({:02x} {:02x})", m.name, m.pb, m.sb)
-                    });
-            }
-        }
-        for r in &model.registers {
-            for g in &r.groups {
-                let ours = match g.scope {
-                    Scope::Any => g.device.is_none(),
-                    Scope::Type(d) => d == t,
-                    Scope::Address(_) => false,
-                };
-                if !ours {
-                    continue;
-                }
-                for e in &g.entries {
-                    for f in &e.fields {
-                        names
-                            .entry(f.name.clone())
-                            .or_default()
-                            .entry(alloc::format!("{f:?}"))
-                            .or_insert_with(|| alloc::format!("register {} key {}", r.name, e.key));
-                    }
-                }
-            }
-        }
-        for (name, fields) in names {
-            if fields.len() > 1 {
-                let places: Vec<&String> = fields.values().collect();
-                clashes.push(alloc::format!("{}: {name}: {places:?}", kind.name));
-            }
-        }
-    }
-    assert!(
-        clashes.is_empty(),
-        "{} clashes:\n{}",
-        clashes.len(),
-        clashes.join("\n")
-    );
-}
-
-#[test]
-fn base_and_catalog() {
+fn base_has_no_types() {
     let base = Library::new(alloc::vec![Image::new(crate::BASE).unwrap()]).unwrap();
-    let lib = library();
     assert_eq!(base.types().len(), 0);
-    assert!(base.categories().eq(lib.categories()));
-    assert_eq!(crate::CATALOG.len(), lib.types().len());
-    let cha = crate::catalog("wolf/cha").unwrap();
-    assert_eq!(cha.title, "Wolf CHA");
-    assert!(crate::catalog("wolf/none").is_none());
+    assert!(base.categories().count() > 0);
 }

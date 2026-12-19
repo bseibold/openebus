@@ -53,9 +53,11 @@ pub fn with<R>(f: impl FnOnce(&mut Values<'static>) -> R) -> R {
     f(store.get_or_insert_with(|| Values::new(crate::defs::library(), Vec::new())))
 }
 
-/// A type the adapter knows: installed, or in the catalog (downloadable).
+/// A type a device may be bound to: installed, or a valid type name (it is
+/// downloaded from the update server; a type the server does not have
+/// shows as a problem in `GET /api/definitions`).
 fn known(name: &str) -> bool {
-    crate::defs::is_installed(name) || openebus_library::catalog(name).is_some()
+    crate::defs::is_installed(name) || openebus_device::defs::valid_type_name(name)
 }
 
 fn bind(

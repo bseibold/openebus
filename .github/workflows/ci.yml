@@ -26,8 +26,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
       # the same Rust as the firmware (firmware/rust-toolchain.toml), so the
       # host crates are checked with the lints of the version in use
       - name: Rust toolchain
@@ -51,8 +49,6 @@ jobs:
         working-directory: firmware-ui
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
       - uses: actions/setup-node@v7
         with:
           node-version: 22.22.1
@@ -88,7 +84,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # tags, for the version (git describe)
-          submodules: true
       - uses: actions/download-artifact@v8
         with:
           name: web-ui-dist
@@ -110,15 +105,21 @@ jobs:
       # dev images trust the dev keys and the release keys (a dev adapter
       # takes release images too, an adapter on release or beta never trusts
       # a dev key); without the repository variables: every key in
-      # firmware/keys
+      # firmware/keys; device definitions: the definitions keys
+      # (OPENEBUS_DEFINITIONS_KEYS, released definitions only, on every
+      # channel), without the variable every key in firmware/keys/definitions
       - name: Channel and keys
         env:
           DEV: ${{ vars.OPENEBUS_DEV_KEYS }}
           RELEASE: ${{ vars.OPENEBUS_RELEASE_KEYS }}
+          DEFINITIONS: ${{ vars.OPENEBUS_DEFINITIONS_KEYS }}
         run: |
           echo "OPENEBUS_CHANNEL=dev" >> "$GITHUB_ENV"
           if [[ -n $DEV && -n $RELEASE ]]; then
             echo "OPENEBUS_TRUSTED_KEYS=$DEV,$RELEASE" >> "$GITHUB_ENV"
+          fi
+          if [[ -n $DEFINITIONS ]]; then
+            echo "OPENEBUS_DEFINITIONS_KEYS=$DEFINITIONS" >> "$GITHUB_ENV"
           fi
       - name: espflash
         run: |
@@ -176,8 +177,6 @@ jobs:
     environment: dev
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
       - name: Rust toolchain
         run: |
           version=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' firmware/rust-toolchain.toml)
@@ -222,13 +221,6 @@ jobs:
           done
           cp unsigned/boot-*.bin signed/
           (cd signed && sha256sum -- *.bin | tee SHA256SUMS)
-          # the device definitions the adapters download, signed with the
-          # dev key (docs/definitions.md); each checked like the images
-          target/release/openebus definitions build --key "$key" --out-dir signed/definitions/v1 >/dev/null
-          for file in signed/definitions/v1/*/*.oedf; do
-            target/release/openebus definitions verify "${trust[@]}" "$file" >/dev/null
-          done
-          echo "signed $(ls signed/definitions/v1/*/*.oedf | wc -l) definition files"
       - uses: actions/upload-artifact@v7
         with:
           name: dev-images
@@ -244,7 +236,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          submodules: true
       - name: Build in the container
         env:
           ENGINE: docker
