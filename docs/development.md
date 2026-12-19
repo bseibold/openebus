@@ -213,6 +213,7 @@ For UI development:
 cd firmware-ui
 npm ci
 npm run dev       # Vite dev server
+npm run format    # Prettier (CI: npm run format:check)
 npm run check     # type check
 npm test          # unit tests
 ```
