@@ -266,6 +266,24 @@ fn gives_up_after_retries() {
     }
     assert_eq!(sim.results, [Err(TxError::ArbitrationLost)]);
     assert_eq!(sim.armed, None);
+    assert_eq!(
+        sim.m.arbitration_rounds(),
+        ArbitrationRounds { lost: 3, unseen: 0 }
+    );
+}
+
+#[test]
+fn own_address_not_seen_counts_as_unseen_round() {
+    let mut sim = Sim::new(0x31);
+    sim.submit(0x08, 0x07, 0x04, &[]);
+    sim.m.on_arbitration_started(sim.now);
+    // the next SYN comes without our address having appeared
+    sim.m.on_byte(SYN, sim.now + BYTE_US);
+    assert_eq!(
+        sim.m.arbitration_rounds(),
+        ArbitrationRounds { lost: 0, unseen: 1 }
+    );
+    assert!(sim.results.is_empty()); // retried
 }
 
 #[test]

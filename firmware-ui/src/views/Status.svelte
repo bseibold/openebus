@@ -1,12 +1,20 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
   import DelayHistogram from "../components/DelayHistogram.svelte";
-  import { api } from "../lib/api";
+  import { api, type SendFailures } from "../lib/api";
   import { device } from "../lib/device.svelte";
   import { bytes, uptime } from "../lib/format";
   import { i18n, t } from "../lib/i18n.svelte";
 
   const s = $derived(device.status);
+
+  /** The non-zero failure counts, e.g. "no response 3, NAK 1". */
+  function failureSummary(f: SendFailures): string {
+    const parts = (Object.keys(f) as (keyof SendFailures)[])
+      .filter((k) => f[k] > 0)
+      .map((k) => `${t(`status.failure.${k}`)} ${f[k]}`);
+    return parts.length ? parts.join(", ") : t("status.send_failures_none");
+  }
 
   let dismissing = $state(false);
   async function dismissRollback() {
@@ -196,6 +204,14 @@
         <dd class="num">{s.bus.rx_dropped} / {s.bus.decoder_missed} / {s.bus.api_missed}</dd>
         <dt>{t("status.sent")}</dt>
         <dd class="num">{s.bus.sent_ok} / {s.bus.sent_failed}</dd>
+        {#if s.bus.send_failures}
+          <dt title={t("status.send_failures_hint")}>{t("status.send_failures")}</dt>
+          <dd>{failureSummary(s.bus.send_failures)}</dd>
+        {/if}
+        {#if s.bus.arbitration_lost_rounds !== undefined}
+          <dt title={t("status.arbitration_rounds_hint")}>{t("status.arbitration_rounds")}</dt>
+          <dd class="num">{s.bus.arbitration_lost_rounds} / {s.bus.arbitration_unseen_rounds}</dd>
+        {/if}
         <dt>{t("status.arbitrations")}</dt>
         <dd class="num">{s.bus.arbitrations} ({t("status.syn_missed")}: {s.bus.syn_missed})</dd>
         <dt>{t("status.arbitration_delay")}</dt>

@@ -8,7 +8,7 @@ use core::net::Ipv4Addr;
 
 use openebus_api::Config;
 
-use crate::driver::DriverStats;
+use crate::driver::{DriverStats, SendFailures};
 use crate::rollback::{LastRollback, RollbackStatus, TrialStatus};
 use crate::secureboot::{SecureBootState, hex};
 use crate::selfcheck::SignatureStatus;
@@ -134,6 +134,8 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
          receive errors:        {rx_errors}\n\
          lost: bytes / decoder / API: {rx_dropped} / {decoder_missed} / {api_missed}\n\
          sent ok / failed:      {sent_ok} / {sent_failed}\n\
+         send failures:         {send_failures}\n\
+         arbitration rounds lost: {rounds_lost} to others, {rounds_unseen} own address not seen\n\
          arbitrations:          {attempts} ({missed} SYNs missed)\n\
          arbitration delay:     {delay}\n\
          \n\
@@ -196,6 +198,12 @@ pub fn status_text(info: &StatusInfo<'_>) -> String {
         api_missed = info.losses.api_missed,
         sent_ok = bus.sent_ok,
         sent_failed = bus.sent_failed,
+        send_failures = match bus.send_failures.summary() {
+            s if s.is_empty() => String::from("-"),
+            s => s,
+        },
+        rounds_lost = bus.arbitration_rounds.lost,
+        rounds_unseen = bus.arbitration_rounds.unseen,
         attempts = info.arbitration.attempts,
         missed = info.arbitration.missed,
         log_port = info.log_port,
@@ -390,6 +398,12 @@ struct JsonBus<'a> {
     rx_errors: u32,
     sent_ok: u32,
     sent_failed: u32,
+    /// `sent_failed` by reason (the final error after retries).
+    send_failures: SendFailures,
+    /// Lost arbitration rounds (retried ones included): another master won.
+    arbitration_lost_rounds: u32,
+    /// Arbitration rounds where the own address did not appear at all.
+    arbitration_unseen_rounds: u32,
     /// Received bytes dropped (the driver's input queue was full).
     rx_dropped: u32,
     /// Telegrams the decoder missed (it fell behind the event queue).
@@ -510,6 +524,9 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
             rx_errors: bus.rx_errors,
             sent_ok: bus.sent_ok,
             sent_failed: bus.sent_failed,
+            send_failures: bus.send_failures,
+            arbitration_lost_rounds: bus.arbitration_rounds.lost,
+            arbitration_unseen_rounds: bus.arbitration_rounds.unseen,
             rx_dropped: info.losses.rx_dropped,
             decoder_missed: info.losses.decoder_missed,
             api_missed: info.losses.api_missed,
@@ -572,7 +589,7 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
     format!(
         "status: up {d}d {h:02}:{m:02}:{sec:02}, {wifi}, heap {heap} B, {signal}, \
          {decoded} telegrams, {unanswered} unanswered, {failed} failed, {rx_errors} rx errors, \
-         sent {sent_ok} ok / {sent_failed} failed{lost}",
+         sent {sent_ok} ok / {sent_failed} failed{reasons}{lost}",
         d = uptime / 86400,
         h = uptime / 3600 % 24,
         m = uptime / 60 % 60,
@@ -584,6 +601,10 @@ pub fn status_line(info: &StatusLine, interval_secs: u64) -> String {
         rx_errors = bus.rx_errors,
         sent_ok = bus.sent_ok,
         sent_failed = bus.sent_failed,
+        reasons = match bus.send_failures.summary() {
+            s if s.is_empty() => s,
+            s => format!(" ({s})"),
+        },
         lost = info.losses.summary(),
     )
 }
@@ -655,6 +676,13 @@ mod tests {
             config: DEFAULT,
             bus: DriverStats {
                 decoded: 5,
+                sent_failed: 3,
+                send_failures: SendFailures {
+                    no_response: 2,
+                    arbitration_lost: 1,
+                    ..Default::default()
+                },
+                arbitration_rounds: ebus_protocol::ArbitrationRounds { lost: 7, unseen: 1 },
                 ..Default::default()
             },
             losses: Losses {
@@ -684,6 +712,9 @@ mod tests {
             "telegrams decoded:     5\n",
             "arbitration delay:     4320 … 4320 µs (target 4300 … 4360)\n",
             "lost: bytes / decoder / API: 2 / 3 / 4\n",
+            "sent ok / failed:      0 / 3\n",
+            "send failures:         arbitration lost 1, no response 2\n",
+            "arbitration rounds lost: 7 to others, 1 own address not seen\n",
             "api:    ws://192.168.1.50/ws\n",
             "log:    nc 192.168.1.50 3333\n",
         ] {

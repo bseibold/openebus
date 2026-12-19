@@ -174,17 +174,7 @@ fn queue_input(cs: CriticalSection<'_>, input: Input) {
 /// Requests waiting to be sent.
 pub static REQUESTS: Channel<CriticalSectionRawMutex, SendRequest, 8> = Channel::new();
 
-static DRIVER_STATS: Mutex<Cell<DriverStats>> = Mutex::new(Cell::new(DriverStats {
-    bytes: 0,
-    decoded: 0,
-    unanswered: 0,
-    rejected: 0,
-    failed: 0,
-    rx_errors: 0,
-    sent_ok: 0,
-    sent_failed: 0,
-    signal: false,
-}));
+static DRIVER_STATS: Mutex<Cell<DriverStats>> = Mutex::new(Cell::new(DriverStats::ZERO));
 /// Updated in place in the interrupt (a `RefCell`: the histograms are too
 /// large to copy on every update).
 static ARBITRATION_STATS: Mutex<RefCell<ArbitrationStats>> =

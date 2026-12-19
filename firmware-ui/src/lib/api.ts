@@ -5,6 +5,19 @@ import type { DeviceSetting, LibraryType, ValuesResponse } from "./values";
 export type TimeKind = "commit" | "build";
 
 /** Bin i: delays in start_us + i·width_us … start_us + (i+1)·width_us. */
+/** Failed sends by reason (the final error after retries). */
+export type SendFailures = {
+  arbitration_lost: number;
+  access_timeout: number;
+  collision: number;
+  echo_timeout: number;
+  no_ack: number;
+  nak: number;
+  invalid_ack: number;
+  no_response: number;
+  invalid_response: number;
+  response_crc: number;
+};
 export type Histogram = { start_us: number; width_us: number; counts: number[]; below: number; above: number };
 
 export interface Config {
@@ -159,6 +172,11 @@ export interface Status {
     api_missed: number;
     sent_ok: number;
     sent_failed: number;
+    /** sent_failed by reason; absent on older firmware. */
+    send_failures?: SendFailures;
+    /** Lost arbitration rounds (retries included); absent on older firmware. */
+    arbitration_lost_rounds?: number;
+    arbitration_unseen_rounds?: number;
     /** Bus signal present (stable SYNs). */
     signal: boolean;
     arbitrations: number;

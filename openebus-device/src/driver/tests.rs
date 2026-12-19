@@ -343,6 +343,8 @@ fn access_timeout_reported() {
         FromDevice::Result(ResultMsg::err(5, ErrorCode::AccessTimeout))
     )));
     assert_eq!(bus.d.stats().sent_failed, 1);
+    assert_eq!(bus.d.stats().send_failures.access_timeout, 1);
+    assert_eq!(bus.d.stats().send_failures.summary(), "no bus access 1");
     assert_eq!(bus.armed, None);
 }
 

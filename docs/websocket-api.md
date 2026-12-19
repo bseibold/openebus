@@ -286,7 +286,12 @@ and (at debug level) bus telegrams.
              "image_size": 1566448, "slot_size": 1966080, "flash_size": 4194304},
   "config": {"address": "ff", "tx_enabled": true, "lockout": 3, "retries": 3},
   "bus": {"bytes": 4810233, "decoded": 182311, "unanswered": 20517, "rejected": 12,
-          "failed": 3, "rx_errors": 0, "sent_ok": 412, "sent_failed": 0,
+          "failed": 3, "rx_errors": 0, "sent_ok": 412, "sent_failed": 2,
+          "send_failures": {"arbitration_lost": 0, "access_timeout": 0,
+            "collision": 0, "echo_timeout": 0, "no_ack": 0, "nak": 0,
+            "invalid_ack": 0, "no_response": 2, "invalid_response": 0,
+            "response_crc": 0},
+          "arbitration_lost_rounds": 7, "arbitration_unseen_rounds": 0,
           "rx_dropped": 0, "decoder_missed": 0, "api_missed": 0, "signal": true,
           "arbitrations": 415, "syn_missed": 0,
           "arbitration_delay_us": [4318, 4324], "arbitration_target_us": [4300, 4360],
@@ -309,6 +314,13 @@ and (at debug level) bus telegrams.
               "last_result": null, "last_error": null, "available": null, "busy": null}
 }
 ```
+
+In `bus`, `send_failures` splits `sent_failed` by the final error of each
+request (after its retries; the names are the `result` error codes).
+`arbitration_lost_rounds` counts single arbitration rounds another master won
+and `arbitration_unseen_rounds` rounds where the own address did not appear at
+all (sent too late or the `SYN` missed), retried rounds included: a request
+that wins at the second try still counts one lost round.
 
 In `bus`, `arbitration_delay_us` is the range of the measured arbitration
 delay (start edge of the own address echo after the `SYN` start edge, `null`

@@ -8,7 +8,9 @@ use alloc::collections::VecDeque;
 use alloc::string::ToString;
 
 use ebus_protocol::symbols::SYN;
-use ebus_protocol::{Action, DecodeError, Framer, Master, MasterConfig, SubmitError};
+use ebus_protocol::{
+    Action, ArbitrationRounds, DecodeError, Framer, Master, MasterConfig, SubmitError, TxError,
+};
 use openebus_api::{Config, ErrorCode, FromDevice, Hex, ResultMsg, TelegramMsg};
 
 use crate::api::SendRequest;
@@ -43,8 +45,100 @@ pub struct DriverStats {
     pub rx_errors: u32,
     pub sent_ok: u32,
     pub sent_failed: u32,
+    /// Why the failed sends failed.
+    pub send_failures: SendFailures,
+    /// Lost arbitration rounds, retried ones included.
+    pub arbitration_rounds: ArbitrationRounds,
     /// Bus signal present (stable `SYN`s, see [`STABLE_SYNS`]).
     pub signal: bool,
+}
+
+impl DriverStats {
+    /// All counters 0 (for statics).
+    pub const ZERO: Self = Self {
+        bytes: 0,
+        decoded: 0,
+        unanswered: 0,
+        rejected: 0,
+        failed: 0,
+        rx_errors: 0,
+        sent_ok: 0,
+        sent_failed: 0,
+        send_failures: SendFailures::ZERO,
+        arbitration_rounds: ArbitrationRounds { lost: 0, unseen: 0 },
+        signal: false,
+    };
+}
+
+/// Failed sends by reason (the final error of each request, after retries).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct SendFailures {
+    pub arbitration_lost: u32,
+    pub access_timeout: u32,
+    pub collision: u32,
+    pub echo_timeout: u32,
+    pub no_ack: u32,
+    pub nak: u32,
+    pub invalid_ack: u32,
+    pub no_response: u32,
+    pub invalid_response: u32,
+    pub response_crc: u32,
+}
+
+impl SendFailures {
+    pub const ZERO: Self = Self {
+        arbitration_lost: 0,
+        access_timeout: 0,
+        collision: 0,
+        echo_timeout: 0,
+        no_ack: 0,
+        nak: 0,
+        invalid_ack: 0,
+        no_response: 0,
+        invalid_response: 0,
+        response_crc: 0,
+    };
+
+    pub fn count(&mut self, error: TxError) {
+        let n = match error {
+            TxError::ArbitrationLost => &mut self.arbitration_lost,
+            TxError::AccessTimeout => &mut self.access_timeout,
+            TxError::Collision => &mut self.collision,
+            TxError::EchoTimeout => &mut self.echo_timeout,
+            TxError::NoAck => &mut self.no_ack,
+            TxError::Nak => &mut self.nak,
+            TxError::InvalidAck(_) => &mut self.invalid_ack,
+            TxError::NoResponse => &mut self.no_response,
+            TxError::InvalidResponse => &mut self.invalid_response,
+            TxError::ResponseCrc => &mut self.response_crc,
+        };
+        *n = n.wrapping_add(1);
+    }
+
+    /// The non-zero counts as `name count` pairs, e.g. `no response 3`.
+    pub fn summary(&self) -> alloc::string::String {
+        let mut s = alloc::string::String::new();
+        for (name, n) in [
+            ("arbitration lost", self.arbitration_lost),
+            ("no bus access", self.access_timeout),
+            ("collision", self.collision),
+            ("no echo", self.echo_timeout),
+            ("no acknowledge", self.no_ack),
+            ("NAK", self.nak),
+            ("invalid acknowledge", self.invalid_ack),
+            ("no response", self.no_response),
+            ("invalid response", self.invalid_response),
+            ("response CRC", self.response_crc),
+        ] {
+            if n > 0 {
+                if !s.is_empty() {
+                    s.push_str(", ");
+                }
+                let _ = core::fmt::Write::write_fmt(&mut s, format_args!("{name} {n}"));
+            }
+        }
+        s
+    }
 }
 
 /// Events for the driver. Times are microseconds of one monotonic clock.
@@ -157,6 +251,7 @@ impl Driver {
     pub fn stats(&self) -> DriverStats {
         DriverStats {
             signal: self.signal,
+            arbitration_rounds: self.master.arbitration_rounds(),
             ..self.stats
         }
     }
@@ -318,7 +413,10 @@ impl Driver {
                     self.out.push_back(Output::LedTx(false));
                     match result {
                         Ok(_) => self.stats.sent_ok += 1,
-                        Err(_) => self.stats.sent_failed += 1,
+                        Err(e) => {
+                            self.stats.sent_failed += 1;
+                            self.stats.send_failures.count(e);
+                        }
                     }
                     let Some((conn, id)) = self.current.take() else {
                         continue;
