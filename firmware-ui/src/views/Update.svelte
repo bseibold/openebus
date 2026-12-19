@@ -1,5 +1,6 @@
 <script lang="ts">
   import Card from "../components/Card.svelte";
+  import Definitions from "../components/Definitions.svelte";
   import LoginForm from "../components/LoginForm.svelte";
   import { api, ApiError, upload } from "../lib/api";
   import { crc32 } from "../lib/crc32";
@@ -282,6 +283,8 @@
       </form>
     </Card>
   {/if}
+
+  <Definitions />
 {/if}
 
 <style>

@@ -234,6 +234,19 @@ export interface OwnerKeys {
   keys: { slot: number; id: string; name: string }[];
 }
 
+/** Device definitions on the adapter (`GET /api/definitions`). */
+export interface Definitions {
+  /** false: no `defs` partition (old partition table). */
+  available: boolean;
+  installed: { name: string; title: string; slot: number; bytes: number; digest: string }[];
+  /** Bound device types that are not installed. */
+  missing: string[];
+  /** The last download error per type. */
+  problems: { name: string; error: string }[];
+  free: number;
+  size: number;
+}
+
 /** A login challenge (`GET /api/login/challenge`). */
 export interface LoginChallenge {
   scheme: "pbkdf2" | "sha256i";
@@ -245,12 +258,13 @@ export interface LoginChallenge {
 /** Requests carry the session cookie (same origin) and no password. */
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const raw = body instanceof Uint8Array;
+  if (body !== undefined) headers["Content-Type"] = raw ? "application/octet-stream" : "application/json";
   const response = await fetch(path, {
     method,
     headers,
     credentials: "same-origin",
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : raw ? new Blob([body as BlobPart]) : JSON.stringify(body),
   });
   const text = await response.text();
   let json: unknown = null;
@@ -305,6 +319,13 @@ export const api = {
   /** catalog: false while the update server's list of types is unknown (absent on older firmware). */
   library: () => request<{ types: LibraryType[]; catalog?: boolean }>("GET", "/api/library"),
   devices: () => request<DeviceSetting[]>("GET", "/api/devices"),
+  definitions: () => request<Definitions>("GET", "/api/definitions"),
+  /** Installs a definition file (signed or not). */
+  uploadDefinition: (file: Uint8Array) =>
+    request<{ ok: boolean; name: string; bytes?: number; unchanged?: boolean }>("POST", "/api/definitions", file),
+  /** Fetches these types from the update server (in the background). */
+  downloadDefinitions: (types: string[]) => request<unknown>("POST", "/api/definitions/download", { types }),
+  removeDefinition: (type: string) => request<unknown>("POST", "/api/definitions/remove", { type }),
   setDevices: (devices: DeviceSetting[]) => request<DeviceSetting[]>("POST", "/api/devices", devices),
 };
 
