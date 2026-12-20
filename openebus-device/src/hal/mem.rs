@@ -10,7 +10,7 @@ use core::cell::{Cell, OnceCell, RefCell};
 
 mod net;
 
-pub use net::{MemNet, MemSink, MemSlot, MemStream, Request, ok};
+pub use net::{MemNet, MemReader, MemSink, MemSlot, MemStream, MemWriter, Request, ok};
 
 use super::{Button, Clock, Crypto, DefsFlash, FlashError, Key, Random, Storage, StoreError};
 
@@ -24,6 +24,7 @@ enum Value {
     U8(u8),
     U32(u32),
     Str(String),
+    Bytes(Vec<u8>),
 }
 
 /// The in-memory HAL.
@@ -86,6 +87,14 @@ impl Mem {
     pub fn text(&self, key: Key) -> Option<String> {
         match self.values.borrow().get(&key) {
             Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        }
+    }
+
+    /// The stored bytes, if any.
+    pub fn bytes(&self, key: Key) -> Option<Vec<u8>> {
+        match self.values.borrow().get(&key) {
+            Some(Value::Bytes(b)) => Some(b.clone()),
             _ => None,
         }
     }
@@ -158,6 +167,14 @@ impl Storage for Mem {
 
     async fn set_str(&self, key: Key, value: &str) -> Result<(), StoreError> {
         self.write(key, Value::Str(value.to_string()))
+    }
+
+    async fn get_bytes(&self, key: Key) -> Option<Vec<u8>> {
+        self.bytes(key)
+    }
+
+    async fn set_bytes(&self, key: Key, value: &[u8]) -> Result<(), StoreError> {
+        self.write(key, Value::Bytes(value.to_vec()))
     }
 
     async fn delete(&self, key: Key) -> Result<(), StoreError> {

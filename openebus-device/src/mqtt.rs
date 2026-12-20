@@ -1,5 +1,10 @@
-//! MQTT client settings and status of the standalone adapter. Hardware
-//! independent; the client task and the storage are in the firmware.
+//! MQTT client of the standalone adapter: the settings and the status, and
+//! the [`Client`] (state and logic on the HAL: the firmware only adds its
+//! task, the simulator one per boot). Hardware independent.
+
+mod client;
+
+pub use client::{Client, Config, SetError};
 
 use alloc::format;
 use alloc::string::{String, ToString};

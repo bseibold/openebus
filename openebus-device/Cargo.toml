@@ -11,6 +11,7 @@ license.workspace      = true
 ebus-protocol     = { path = "../ebus-protocol" }
 openebus-image    = { path = "../openebus-image" }
 openebus-api      = { path = "../openebus-api" }
+openebus-mqtt     = { path = "../openebus-mqtt" }
 ebus-decode       = { path = "../ebus-decode", default-features = false }
 serde             = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json        = { version = "1.0.154", default-features = false, features = ["alloc"] }

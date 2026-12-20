@@ -1144,6 +1144,7 @@ dependencies = [
  "md-5",
  "openebus-api",
  "openebus-image",
+ "openebus-mqtt",
  "serde",
  "serde_json",
  "sha1_smol",

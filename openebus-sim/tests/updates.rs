@@ -336,7 +336,7 @@ fn without_a_server_there_is_nothing_to_check() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(a.checked()["last_result"], "available");
-    // https is not simulated
+    // TLS is not simulated (https)
     let r = a
         .post("/api/updates", &json!({"server": "https://127.0.0.1/x"}))
         .send()
@@ -344,7 +344,7 @@ fn without_a_server_there_is_nothing_to_check() {
     assert_eq!(r.status(), StatusCode::OK);
     let u = a.checked();
     assert_eq!(u["last_result"], "error");
-    assert_eq!(u["last_error"], "https is not simulated");
+    assert_eq!(u["last_error"], "TLS is not simulated");
 }
 
 #[test]

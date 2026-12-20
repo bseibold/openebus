@@ -25,7 +25,7 @@ struct Args {
     /// No simulated bus: no telegrams, no values.
     #[arg(long)]
     no_replay: bool,
-    /// Default update server (http://host[:port][/path]; https is not
+    /// Default update server (http://host[:port][/path]; TLS is not
     /// simulated): firmware updates and device definitions are fetched from
     /// there.
     #[arg(long)]

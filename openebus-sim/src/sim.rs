@@ -7,7 +7,9 @@
 //! decoded values, fed by the replay telegrams ([`Sim::replay`]), and the
 //! updates: the check, the download into a RAM slot and the reboot into the
 //! new image, the catalog and the downloads of device definitions, all from
-//! an update server over plain http ([`crate::net`]). Everything else is a
+//! an update server over plain http ([`crate::net`]), and the MQTT client
+//! (settings, status and the publishing to a broker over plain TCP; TLS is
+//! not simulated). Everything else is a
 //! stub, marked `// sim: not simulated yet`.
 //!
 //! The running firmware ([`crate::image`]) is an image header with made-up
@@ -33,9 +35,7 @@ use openebus_device::config::Settings;
 use openebus_device::defs::{self, InstallOutcome, Source};
 use openebus_device::hal::mem::{MemSink, MemSlot};
 use openebus_device::hal::{Button, Clock};
-use openebus_device::mqtt::{
-    MqttSettings, MqttSettingsError, MqttSettingsUpdate, MqttState, MqttStatus,
-};
+use openebus_device::mqtt::{self, MqttSettingsError, MqttSettingsUpdate, MqttStatus};
 use openebus_device::ota::{Confirm, OtaError, OtaParams, Running};
 use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, Store};
 use openebus_device::replay::Replay;
@@ -57,6 +57,10 @@ use crate::image;
 use crate::net::SimNet;
 use crate::ui::Files;
 
+/// The MAC address of the simulated adapter (locally administered), for
+/// the MQTT client id `openebus-000001`.
+const MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+
 /// How long a confirmation waits for the press (as on the adapter).
 const CONFIRM_MS: u64 = 60_000;
 /// Delay of the automatic press of a button login.
@@ -71,6 +75,7 @@ pub struct Inner {
     defs: defs::Store,
     values: values::Store,
     updater: Updater,
+    mqtt: mqtt::Client,
     /// The inactive app slot, which outlives the boot.
     slot: Rc<MemSlot>,
     /// The running image (at first only its header).
@@ -194,6 +199,10 @@ impl Sim {
             defs: defs::Store::new(openebus_library::BASE),
             values: values::Store::new(),
             updater: Updater::new(updater_config(update_server)),
+            mqtt: mqtt::Client::new(mqtt::Config {
+                origin_name: "openebus-sim",
+                origin_version: env!("CARGO_PKG_VERSION"),
+            }),
             slot,
             image,
             installed,
@@ -213,6 +222,7 @@ impl Sim {
         inner.defs.init(&inner.hal);
         inner.values.load(&inner.hal, &inner.defs).await;
         inner.updater.load(&inner.hal).await;
+        inner.mqtt.load(&inner.hal).await;
         let mut inner = inner;
         if inner.installed {
             inner.signature = inner.check_signature();
@@ -225,6 +235,16 @@ impl Sim {
     pub(crate) async fn update_task(self) {
         let inner = &*self.0;
         inner.updater.run(inner.ctx(), || SimNet).await;
+    }
+
+    /// The MQTT task: keeps the connection to the broker while MQTT is
+    /// enabled. Runs until dropped.
+    pub(crate) async fn mqtt_task(self) {
+        let inner = &*self.0;
+        inner
+            .mqtt
+            .run(&inner.hal, || SimNet, &inner.defs, &inner.values, MAC)
+            .await;
     }
 
     /// Feeds the replay telegrams (`openebus_device::replay`: the Wolf CHA
@@ -642,23 +662,21 @@ impl Platform<SimConn> for Sim {
 
     // --- MQTT ---
     fn mqtt(&self) -> MqttStatus {
-        // sim: not simulated yet
-        MqttStatus::new(
-            &MqttSettings::default(),
-            MqttState::Off,
-            None,
-            0,
-            None,
-            None,
-        )
+        self.0.mqtt.status(&self.0.hal)
     }
 
     async fn set_mqtt(
         &self,
-        _update: &MqttSettingsUpdate,
+        update: &MqttSettingsUpdate,
     ) -> Result<MqttStatus, SaveError<MqttSettingsError>> {
-        // sim: not simulated yet
-        Err(SaveError::Storage)
+        self.0
+            .mqtt
+            .set(&self.0.hal, update)
+            .await
+            .map_err(|e| match e {
+                mqtt::SetError::Invalid(e) => SaveError::Invalid(e),
+                mqtt::SetError::Storage => SaveError::Storage,
+            })
     }
 
     // --- connections that stay ---

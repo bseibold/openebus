@@ -60,7 +60,7 @@ pub struct Options {
     /// firmware (the fixtures of `openebus-image` in a test). Downloaded
     /// updates must be signed by one of these or an owner key.
     pub firmware_keys: Vec<[u8; 32]>,
-    /// The update server (`http://host[:port][/path]`; https is not
+    /// The update server (`http://host[:port][/path]`; TLS is not
     /// simulated) the adapter uses unless its settings name another;
     /// `None`: no default server.
     pub update_server: Option<String>,
@@ -262,6 +262,7 @@ async fn supervise(
         boots += 1;
         let mut tasks = JoinSet::new();
         tasks.spawn_local(sim.clone().update_task());
+        tasks.spawn_local(sim.clone().mqtt_task());
         if let Some(interval) = replay_interval {
             tasks.spawn_local(sim.clone().replay(interval));
         }

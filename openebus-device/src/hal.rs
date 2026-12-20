@@ -6,6 +6,7 @@
 //! parameter of their methods and never store it.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 #[cfg(any(test, feature = "mem"))]
 pub mod mem;
@@ -33,6 +34,10 @@ pub enum Key {
     UpdatesChannel,
     UpdatesServer,
     UpdatesInterval,
+    /// The MQTT settings (`mqtt::MqttSettings` as JSON text) and the CA
+    /// certificate the broker is checked against (DER bytes; absent: none).
+    Mqtt,
+    MqttCa,
 }
 
 /// A value could not be stored.
@@ -55,6 +60,8 @@ pub trait Storage {
     async fn set_u32(&self, key: Key, value: u32) -> Result<(), StoreError>;
     async fn get_str(&self, key: Key) -> Option<String>;
     async fn set_str(&self, key: Key, value: &str) -> Result<(), StoreError>;
+    async fn get_bytes(&self, key: Key) -> Option<Vec<u8>>;
+    async fn set_bytes(&self, key: Key, value: &[u8]) -> Result<(), StoreError>;
     /// Removes a value (removing a missing one is fine).
     async fn delete(&self, key: Key) -> Result<(), StoreError>;
 }
@@ -95,10 +102,13 @@ pub trait Button {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetError {
     /// Not possible with this build or device (the message says why, e.g.
-    /// `https://` without TLS).
+    /// TLS without TLS support).
     Unsupported(&'static str),
     /// The TLS handshake failed (the server must speak TLS 1.3).
     Tls,
+    /// The server's certificate did not pass the check against the CA
+    /// certificate ([`Tls::Verified`]).
+    Certificate,
     /// The name was not found.
     Dns,
     /// The server refused or could not be reached.
@@ -107,31 +117,85 @@ pub enum NetError {
     Timeout,
 }
 
-/// Outgoing connections (the update client). The network stack is
+/// What protects a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tls<'a> {
+    /// Plain TCP.
+    Off,
+    /// TLS 1.3 without verifying the server's certificate (what the updater
+    /// downloads is signed).
+    Unverified,
+    /// TLS 1.3, the server's certificate chain checked against this CA
+    /// certificate (DER) and the host name when connecting by name. The
+    /// check itself is the implementation's: the firmware's is in
+    /// `firmware/src/tls.rs`.
+    Verified(&'a [u8]),
+}
+
+/// A connection to make.
+#[derive(Debug, Clone, Copy)]
+pub struct Dial<'a> {
+    /// Host name or IPv4 address (the name is resolved by the
+    /// implementation; with TLS it is the server name unless it is an
+    /// address).
+    pub host: &'a str,
+    pub port: u16,
+    pub tls: Tls<'a>,
+    /// How long each of resolving the name, connecting and the TLS handshake
+    /// may take.
+    pub connect_timeout_ms: u64,
+    /// The connection is closed by the network stack after this long
+    /// without anything arriving from the server.
+    pub idle_timeout_ms: u64,
+}
+
+/// A connected byte stream that can be taken apart into a reading and a
+/// writing half, to read and write at the same time.
+///
+/// This is what keeps a TLS session intact: a TLS record read halfway and
+/// then abandoned (a cancelled read future) cannot be resumed, and a
+/// reader that has to give way to the writer in the same task is cancelled
+/// all the time. With the halves, one future only reads (and is never
+/// dropped before the connection ends) while another only writes, and the
+/// two are polled together (`select`/`join`). The halves share the
+/// connection, so they cannot outlive the stream (`split` borrows it), and
+/// a half does not wait for the other. Using the stream itself in turns
+/// (request, then response, as the updater does) needs no split.
+#[allow(async_fn_in_trait, reason = "used with concrete types only")]
+pub trait Duplex: embedded_io_async::Read + embedded_io_async::Write {
+    type Reader<'s>: embedded_io_async::Read
+    where
+        Self: 's;
+    type Writer<'s>: embedded_io_async::Write
+    where
+        Self: 's;
+
+    /// The two halves. Reads on one and writes on the other may be
+    /// pending at the same time.
+    fn split(&mut self) -> (Self::Reader<'_>, Self::Writer<'_>);
+
+    /// Closes the connection towards the server in an orderly way (TCP
+    /// FIN), as far as that goes without waiting for the server. Dropping
+    /// the stream aborts it.
+    async fn close(&mut self);
+}
+
+/// Outgoing connections (the update client, MQTT). The network stack is
 /// hardware: the name is resolved inside [`Self::connect`], and the
-/// implementation applies the connect and I/O timeouts of a connection
-/// (the device uses 15 s to resolve and connect, 20 s without data). The
-/// buffers of a connection may live in the implementation, so a
-/// connection borrows it: one at a time, and `connect` is called again for
-/// the next.
+/// implementation applies the timeouts of the [`Dial`]. The buffers of a
+/// connection may live in the implementation, so a connection borrows it:
+/// one at a time, and `connect` is called again for the next.
 #[allow(async_fn_in_trait, reason = "used with concrete types only")]
 pub trait Network {
-    /// A connected byte stream: TCP, or TLS over TCP for `https://`. Closed
-    /// (aborted) when dropped.
-    type Stream<'a>: embedded_io_async::Read + embedded_io_async::Write
+    /// A connected byte stream: TCP, or TLS over TCP. Closed (aborted) when
+    /// dropped.
+    type Stream<'a>: Duplex
     where
         Self: 'a;
 
-    /// Connects to `host:port` (`host` is a name or an IPv4 address); with
-    /// `https` TLS 1.3 follows, without verifying the server's certificate
-    /// (what the device downloads is signed) and with `host` as the server
-    /// name unless it is an address.
-    async fn connect<'a>(
-        &'a mut self,
-        host: &str,
-        port: u16,
-        https: bool,
-    ) -> Result<Self::Stream<'a>, NetError>;
+    /// Connects as `dial` says; with TLS the handshake is done when this
+    /// returns.
+    async fn connect<'a>(&'a mut self, dial: Dial<'_>) -> Result<Self::Stream<'a>, NetError>;
 }
 
 /// The flash partition `defs` could not be read or written.

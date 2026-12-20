@@ -1240,8 +1240,8 @@ mod tests {
                 "TLS handshake failed (the server must support TLS 1.3)",
             ),
             (
-                NetError::Unsupported("https is not simulated"),
-                "https is not simulated",
+                NetError::Unsupported("TLS is not simulated"),
+                "TLS is not simulated",
             ),
         ] {
             r.net.fail_connect(Some(e));

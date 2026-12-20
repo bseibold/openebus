@@ -123,11 +123,20 @@ persistent key-value store, keys are the `hal::Key` enum), `Clock`, `Random`,
 `Crypto` (optional hardware PBKDF2), `Button`, `DefsFlash` (the flash
 partition `defs` of the downloaded device definitions: erase, write, and
 reading in place as `&'static [u8]` that the library borrows from, with the
-soundness rules in its documentation); `Hal` is all of them. `Network` is
-separate (a connection is opened per check or download and holds buffers, so
-it is `&mut`): it resolves a host name and connects, TCP or TLS, and returns
-an `embedded-io-async` stream; the stack is hardware, DNS and the connect
-timeouts live inside it. State
+soundness rules in its documentation; `Storage` has text, number and byte
+values, the CA certificate of MQTT is the one byte value); `Hal` is all of
+them. `Network` is separate (a connection is opened per check, download or
+MQTT session and holds buffers, so it is `&mut`): `connect` takes a `Dial` (host
+name or address, port, the timeouts, and `Tls`: off, TLS 1.3 without checking
+the server, or TLS 1.3 checked against a CA certificate), resolves, connects
+and returns a stream that is `embedded-io-async` `Read + Write` and a
+`Duplex`: `split` lends a reading and a writing half that are used at the
+same time, and `close` ends it in an orderly way (dropping it aborts). The
+halves are what keeps a TLS session intact: one future only reads and is never
+cancelled, so a record is never abandoned halfway, while another only writes
+(the MQTT client polls both together; the updater uses the stream in turns and
+needs no split). The stack is hardware, DNS and the connect timeouts live
+inside it, and so does the certificate check (`firmware/src/tls.rs`). State
 such as the settings (`config::Settings`), the password and sessions
 (`auth::Login`), the owner keys (`ownerkeys::Store`), the installed device
 definitions (`defs::Store`) and the device bindings and decoded values
@@ -138,14 +147,21 @@ definition downloads, the scheduled task and the status): the build's
 constants come in as a `updates::Config`, and what only the device knows
 (the OTA slot as an `ota::OtaSink`, the running image and its trial, the
 migration of the partition table, restarting) through the `updates::Host`
-trait and a `Ctx` of the stores. The firmware supplies only the ESP32
+trait and a `Ctx` of the stores. And the MQTT client (`mqtt::Client`:
+settings and CA certificate in the storage, the status, the session with the
+last will, the publishing of the values with their discovery, reconnect and
+backoff): only the build's name and version for the discovery messages
+(`mqtt::Config`) and the adapter's MAC address for the client id come in
+from outside. The firmware supplies only the ESP32
 implementation (`firmware/src/hal.rs`: NVS, system timer, RNG, SHA
 accelerator, button, the mapped `defs` partition, the TCP/TLS `Net`) and the
-`static` instances with thin wrappers (`firmware/src/updates.rs`).
+`static` instances with thin wrappers and tasks (`firmware/src/updates.rs`,
+`firmware/src/mqtt.rs`).
 `hal::mem` is a RAM implementation (feature `mem`) for host tests and the
-simulator, with a `MemNet` that answers canned HTTP responses and a `MemSlot`
-as the OTA slot; its `defs` partition hands out a slice per image and panics
-if something would change what it handed out.
+simulator, with a `MemNet` that answers canned HTTP responses, or acts as an
+MQTT broker (it answers CONNECT and records what the client wrote), and a
+`MemSlot` as the OTA slot; its `defs` partition hands out a slice per image and
+panics if something would change what it handed out.
 
 **Safe by default.** Sending is off after installation, the default master
 address is `ff` (lowest priority), the TX pin is left unconfigured until

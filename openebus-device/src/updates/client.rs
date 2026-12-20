@@ -12,13 +12,15 @@ use embassy_futures::select::{Either, select};
 use embedded_io_async::{Read, Write};
 use log::info;
 
-use crate::hal::{Clock, NetError, Network};
+use crate::hal::{Clock, Dial, NetError, Network, Tls};
 use crate::httpclient::{self, Head, HeadError, MAX_HEAD, MAX_REDIRECTS, Target};
 use crate::ota::OtaError;
 
-/// How long a read or write of a connection may take (milliseconds). The
-/// [`Network`] has its own, equal, timeouts for connecting.
+/// How long a read or write of a connection may take (milliseconds); also
+/// the idle timeout of the connection ([`Dial::idle_timeout_ms`]).
 pub const IO_TIMEOUT_MS: u64 = 20_000;
+/// Resolving, connecting and the TLS handshake may each take this long.
+pub const CONNECT_TIMEOUT_MS: u64 = 15_000;
 
 /// Why a check or download failed.
 #[derive(Debug)]
@@ -75,7 +77,8 @@ impl From<NetError> for Error {
     fn from(e: NetError) -> Self {
         match e {
             NetError::Unsupported(m) => Self::Url(m),
-            NetError::Tls => Self::Tls,
+            // never asked for (the updater does not verify the server)
+            NetError::Tls | NetError::Certificate => Self::Tls,
             NetError::Dns => Self::Dns,
             NetError::Connect => Self::Connect,
             NetError::Timeout => Self::Timeout,
@@ -159,7 +162,20 @@ pub async fn get<H: Clock, N: Network, T>(
     f: impl AsyncFnOnce(&mut Response<'_, H, N::Stream<'_>>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     for hop in 0..=MAX_REDIRECTS {
-        let mut io = net.connect(&target.host, target.port, target.https).await?;
+        let dial = Dial {
+            host: &target.host,
+            port: target.port,
+            // no certificate verification: the image signature is what
+            // authenticates the update
+            tls: if target.https {
+                Tls::Unverified
+            } else {
+                Tls::Off
+            },
+            connect_timeout_ms: CONNECT_TIMEOUT_MS,
+            idle_timeout_ms: IO_TIMEOUT_MS,
+        };
+        let mut io = net.connect(dial).await?;
         let request = httpclient::get_request(&target.host_header(), &target.path, user_agent);
         let sent = with_timeout(hal, IO_TIMEOUT_MS, async {
             io.write_all(request.as_bytes()).await?;

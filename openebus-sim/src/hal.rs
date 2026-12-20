@@ -61,6 +61,12 @@ impl Storage for SimHal {
     async fn set_str(&self, key: Key, value: &str) -> Result<(), StoreError> {
         self.mem.set_str(key, value).await
     }
+    async fn get_bytes(&self, key: Key) -> Option<Vec<u8>> {
+        self.mem.get_bytes(key).await
+    }
+    async fn set_bytes(&self, key: Key, value: &[u8]) -> Result<(), StoreError> {
+        self.mem.set_bytes(key, value).await
+    }
     async fn delete(&self, key: Key) -> Result<(), StoreError> {
         self.mem.delete(key).await
     }

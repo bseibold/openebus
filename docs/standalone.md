@@ -117,7 +117,7 @@ Code: `ebus-decode/src/table.rs`, `openebus-library/`, `openebus-mqtt/`,
   `base_topic`, or switch one of them off: under the same base topic they
   write the same topics and Home Assistant ids, and one's last will on
   `<base>/status` makes the other's entities unavailable.
-- The client (`firmware/src/mqtt.rs`, packets: `openebus_mqtt::packet`) is
+- The client (`openebus_device::mqtt::Client` on the HAL, its task in `firmware/src/mqtt.rs`, packets: `openebus_mqtt::packet`) is
   MQTT 3.1.1 over TCP, or over TLS 1.3 with `tls`, publish only, QoS 0: over a working TCP
   connection the messages arrive, and after every (re)connect all values
   and discovery messages are published again, so no acknowledgements are

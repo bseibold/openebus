@@ -1,15 +1,17 @@
 //! The ESP32 implementation of the device logic's hardware traits
 //! (`openebus_device::hal`): NVS storage, the system timer, the hardware RNG
 //! and SHA accelerator, the board's button, the `defs` partition, and the
-//! network connections of the update client ([`Net`]: TCP, and TLS).
+//! network connections of the update client and MQTT ([`Net`]: TCP, and TLS).
 
 #[cfg(feature = "tls")]
 use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
-use embassy_net::tcp::TcpSocket;
+use embassy_net::tcp::{TcpReader, TcpSocket, TcpWriter};
 use embassy_net::{IpAddress, Stack};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embedded_io_async::{Error as IoError, ErrorKind, ErrorType, Read, Write};
@@ -18,8 +20,8 @@ use esp_hal_wifimanager::Key as NvsKey;
 use log::info;
 use log::warn;
 use openebus_device::hal::{
-    Button, Clock, Crypto, DefsFlash, FlashError, Key, NetError, Network, Random, Storage,
-    StoreError,
+    Button, Clock, Crypto, DefsFlash, Dial, Duplex, FlashError, Key, NetError, Network, Random,
+    Storage, StoreError, Tls,
 };
 
 /// The ESP32 hardware (nothing to hold: everything is global).
@@ -42,6 +44,8 @@ fn nvs_key(key: Key) -> NvsKey {
         Key::UpdatesChannel => NvsKey::from_str("oe_upd_chan"),
         Key::UpdatesServer => NvsKey::from_str("oe_upd_srv"),
         Key::UpdatesInterval => NvsKey::from_str("oe_upd_int"),
+        Key::Mqtt => NvsKey::from_str("oe_mqtt"),
+        Key::MqttCa => NvsKey::from_str("oe_mqtt_ca"),
     }
 }
 
@@ -78,6 +82,21 @@ impl Storage for Esp {
     }
 
     async fn set_str(&self, key: Key, value: &str) -> Result<(), StoreError> {
+        let nvs = crate::config::nvs().ok_or(StoreError)?;
+        nvs.set(&nvs_key(key), value).await.map_err(|e| {
+            warn!("could not save {key:?}: {e:?}");
+            StoreError
+        })
+    }
+
+    async fn get_bytes(&self, key: Key) -> Option<Vec<u8>> {
+        crate::config::nvs()?
+            .get::<Vec<u8>>(&nvs_key(key))
+            .await
+            .ok()
+    }
+
+    async fn set_bytes(&self, key: Key, value: &[u8]) -> Result<(), StoreError> {
         let nvs = crate::config::nvs().ok_or(StoreError)?;
         nvs.set(&nvs_key(key), value).await.map_err(|e| {
             warn!("could not save {key:?}: {e:?}");
@@ -188,21 +207,19 @@ impl DefsFlash for Esp {
 // ---------------------------------------------------------------------------
 // Network
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const IO_TIMEOUT: Duration = Duration::from_secs(20);
-
 /// TLS record buffers: a record is up to 16 KB, so the read buffer must
 /// hold one (plus the record header and the AEAD tag); the write buffer only
-/// has to hold what we send (a request, the client handshake messages).
+/// has to hold what we send at once (a request, the client handshake
+/// messages, a publish).
 #[cfg(feature = "tls")]
 const TLS_READ_BUF: usize = crate::tls::READ_BUF;
 #[cfg(feature = "tls")]
 const TLS_WRITE_BUF: usize = crate::tls::WRITE_BUF;
 
-/// The network: plain TCP (`http://`) or, with the `tls` feature, TLS 1.3
-/// over TCP (`https://`). All buffers live on the heap, only while a check
-/// or download runs (the TLS ones only while an `https://` connection is
-/// open).
+/// The network: plain TCP or, with the `tls` feature, TLS 1.3 over TCP
+/// (checked against a CA certificate, or not). All buffers live on the heap,
+/// only while a client (the update check or download, an MQTT session) runs
+/// (the TLS ones only while a TLS connection is open).
 pub struct Net {
     stack: Stack<'static>,
     rx: Vec<u8>,
@@ -214,11 +231,17 @@ pub struct Net {
 }
 
 impl Net {
+    /// The buffers of the update client: it mostly receives.
     pub fn new(stack: Stack<'static>) -> Self {
+        Self::with_buffers(stack, 4096, 512)
+    }
+
+    /// TCP buffers of `rx` and `tx` bytes.
+    pub fn with_buffers(stack: Stack<'static>, rx: usize, tx: usize) -> Self {
         Self {
             stack,
-            rx: vec![0; 4096],
-            tx: vec![0; 512],
+            rx: vec![0; rx],
+            tx: vec![0; tx],
             #[cfg(feature = "tls")]
             tls_read: Vec::new(),
             #[cfg(feature = "tls")]
@@ -227,32 +250,95 @@ impl Net {
     }
 }
 
-/// A TCP connection, aborted when dropped.
-pub struct PlainStream<'a>(TcpSocket<'a>);
+/// The two halves of a TCP socket, shared by the handles that use them: a
+/// read goes through the reader half and a write through the writer half,
+/// each behind its own `RefCell`, so a read and a write can be pending at
+/// the same time (what `TlsConnection::split` needs from its socket, and
+/// what [`Duplex::split`] hands out). A handle that finds its half busy fails
+/// instead of waiting; it does not happen, as each half has one user.
+struct Halves<'a> {
+    reader: RefCell<TcpReader<'a>>,
+    writer: RefCell<TcpWriter<'a>>,
+    /// Last: it is aborted when the halves are gone (see [`Drop`]).
+    socket: RefCell<TcpSocket<'a>>,
+}
 
-impl ErrorType for PlainStream<'_> {
+impl Drop for Halves<'_> {
+    fn drop(&mut self) {
+        self.socket.get_mut().abort();
+    }
+}
+
+/// A handle to the [`Halves`] of a connected socket: cloning it shares them
+/// (the stream, and its halves for [`Duplex::split`]).
+#[derive(Clone)]
+pub struct Tcp<'a>(Rc<Halves<'a>>);
+
+impl<'a> Tcp<'a> {
+    fn new(mut socket: TcpSocket<'a>) -> Self {
+        let (reader, writer) = socket.split();
+        // SAFETY: the halves only differ from the socket by the formal
+        // borrow of `split`; they hold the stack and the socket's handle,
+        // not a pointer into the socket, and move with it. They are kept
+        // in the same `Halves` as the socket and are dropped before it, so
+        // they never outlive it; and `Halves` is only reachable through
+        // `Tcp` handles, which borrow the stream they were made by.
+        let (reader, writer) = unsafe {
+            (
+                core::mem::transmute::<TcpReader<'_>, TcpReader<'a>>(reader),
+                core::mem::transmute::<TcpWriter<'_>, TcpWriter<'a>>(writer),
+            )
+        };
+        Self(Rc::new(Halves {
+            reader: RefCell::new(reader),
+            writer: RefCell::new(writer),
+            socket: RefCell::new(socket),
+        }))
+    }
+
+    fn close(&self) {
+        if let Ok(mut socket) = self.0.socket.try_borrow_mut() {
+            socket.close();
+        }
+    }
+}
+
+impl ErrorType for Tcp<'_> {
     type Error = embassy_net::tcp::Error;
 }
 
-impl Read for PlainStream<'_> {
+// The borrow is held while the half reads or writes: that is what keeps a
+// second user off it.
+#[allow(clippy::await_holding_refcell_ref, reason = "see above")]
+impl Read for Tcp<'_> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        self.0.read(buf).await
+        let mut reader = self
+            .0
+            .reader
+            .try_borrow_mut()
+            .map_err(|_| embassy_net::tcp::Error::ConnectionReset)?;
+        reader.read(buf).await
     }
 }
 
-impl Write for PlainStream<'_> {
+#[allow(clippy::await_holding_refcell_ref, reason = "see the Read impl")]
+impl Write for Tcp<'_> {
     async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
-        self.0.write(buf).await
+        let mut writer = self
+            .0
+            .writer
+            .try_borrow_mut()
+            .map_err(|_| embassy_net::tcp::Error::ConnectionReset)?;
+        writer.write(buf).await
     }
 
     async fn flush(&mut self) -> Result<(), Self::Error> {
-        self.0.flush().await
-    }
-}
-
-impl Drop for PlainStream<'_> {
-    fn drop(&mut self) {
-        self.0.abort();
+        let mut writer = self
+            .0
+            .writer
+            .try_borrow_mut()
+            .map_err(|_| embassy_net::tcp::Error::ConnectionReset)?;
+        writer.flush().await
     }
 }
 
@@ -276,9 +362,13 @@ impl IoError for StreamError {
 
 /// A connection of the [`Net`].
 pub enum NetStream<'a> {
-    Plain(PlainStream<'a>),
+    Plain(Tcp<'a>),
     #[cfg(feature = "tls")]
-    Tls(Box<embedded_tls::TlsConnection<'a, PlainStream<'a>, embedded_tls::Aes128GcmSha256>>),
+    Tls {
+        conn: Box<embedded_tls::TlsConnection<'a, Tcp<'a>, crate::tls::Suite>>,
+        /// For closing the socket under the TLS session.
+        tcp: Tcp<'a>,
+    },
 }
 
 impl ErrorType for NetStream<'_> {
@@ -290,7 +380,7 @@ impl Read for NetStream<'_> {
         match self {
             Self::Plain(s) => s.read(buf).await.map_err(|e| StreamError(e.kind())),
             #[cfg(feature = "tls")]
-            Self::Tls(s) => s.read(buf).await.map_err(|e| StreamError(e.kind())),
+            Self::Tls { conn, .. } => conn.read(buf).await.map_err(|e| StreamError(e.kind())),
         }
     }
 }
@@ -300,7 +390,73 @@ impl Write for NetStream<'_> {
         match self {
             Self::Plain(s) => s.write(buf).await.map_err(|e| StreamError(e.kind())),
             #[cfg(feature = "tls")]
+            Self::Tls { conn, .. } => conn.write(buf).await.map_err(|e| StreamError(e.kind())),
+        }
+    }
+
+    async fn flush(&mut self) -> Result<(), StreamError> {
+        match self {
+            Self::Plain(s) => s.flush().await.map_err(|e| StreamError(e.kind())),
+            #[cfg(feature = "tls")]
+            Self::Tls { conn, .. } => conn.flush().await.map_err(|e| StreamError(e.kind())),
+        }
+    }
+}
+
+/// The reading half of a [`NetStream`].
+pub enum NetReader<'a, 's>
+where
+    'a: 's,
+{
+    Plain(Tcp<'a>),
+    #[cfg(feature = "tls")]
+    Tls(embedded_tls::TlsReader<'s, Tcp<'a>, crate::tls::Suite>),
+    #[cfg(not(feature = "tls"))]
+    #[allow(dead_code, reason = "keeps the lifetime used")]
+    Never(core::marker::PhantomData<&'s ()>),
+}
+
+/// The writing half of a [`NetStream`].
+pub enum NetWriter<'a, 's>
+where
+    'a: 's,
+{
+    Plain(Tcp<'a>),
+    #[cfg(feature = "tls")]
+    Tls(embedded_tls::TlsWriter<'s, Tcp<'a>, crate::tls::Suite>),
+    #[cfg(not(feature = "tls"))]
+    #[allow(dead_code, reason = "keeps the lifetime used")]
+    Never(core::marker::PhantomData<&'s ()>),
+}
+
+impl<'a: 's, 's> ErrorType for NetReader<'a, 's> {
+    type Error = StreamError;
+}
+
+impl<'a: 's, 's> ErrorType for NetWriter<'a, 's> {
+    type Error = StreamError;
+}
+
+impl<'a: 's, 's> Read for NetReader<'a, 's> {
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, StreamError> {
+        match self {
+            Self::Plain(s) => s.read(buf).await.map_err(|e| StreamError(e.kind())),
+            #[cfg(feature = "tls")]
+            Self::Tls(s) => s.read(buf).await.map_err(|e| StreamError(e.kind())),
+            #[cfg(not(feature = "tls"))]
+            Self::Never(_) => Err(StreamError(ErrorKind::Other)),
+        }
+    }
+}
+
+impl<'a: 's, 's> Write for NetWriter<'a, 's> {
+    async fn write(&mut self, buf: &[u8]) -> Result<usize, StreamError> {
+        match self {
+            Self::Plain(s) => s.write(buf).await.map_err(|e| StreamError(e.kind())),
+            #[cfg(feature = "tls")]
             Self::Tls(s) => s.write(buf).await.map_err(|e| StreamError(e.kind())),
+            #[cfg(not(feature = "tls"))]
+            Self::Never(_) => Err(StreamError(ErrorKind::Other)),
         }
     }
 
@@ -309,16 +465,55 @@ impl Write for NetStream<'_> {
             Self::Plain(s) => s.flush().await.map_err(|e| StreamError(e.kind())),
             #[cfg(feature = "tls")]
             Self::Tls(s) => s.flush().await.map_err(|e| StreamError(e.kind())),
+            #[cfg(not(feature = "tls"))]
+            Self::Never(_) => Err(StreamError(ErrorKind::Other)),
         }
     }
 }
 
-async fn resolve(stack: Stack<'static>, host: &str) -> Result<IpAddress, NetError> {
+/// The halves share the TCP socket (see [`Halves`]); with TLS the session
+/// is split by `TlsConnection::split`, so a record that is half read stays
+/// with the reader, which nobody cancels.
+impl<'a> Duplex for NetStream<'a> {
+    type Reader<'s>
+        = NetReader<'a, 's>
+    where
+        Self: 's;
+    type Writer<'s>
+        = NetWriter<'a, 's>
+    where
+        Self: 's;
+
+    fn split(&mut self) -> (NetReader<'a, '_>, NetWriter<'a, '_>) {
+        match self {
+            Self::Plain(s) => (NetReader::Plain(s.clone()), NetWriter::Plain(s.clone())),
+            #[cfg(feature = "tls")]
+            Self::Tls { conn, .. } => {
+                let (reader, writer) = conn.split();
+                (NetReader::Tls(reader), NetWriter::Tls(writer))
+            }
+        }
+    }
+
+    async fn close(&mut self) {
+        match self {
+            Self::Plain(s) => s.close(),
+            #[cfg(feature = "tls")]
+            Self::Tls { tcp, .. } => tcp.close(),
+        }
+    }
+}
+
+async fn resolve(
+    stack: Stack<'static>,
+    host: &str,
+    timeout: Duration,
+) -> Result<IpAddress, NetError> {
     if let Ok(ip) = host.parse::<core::net::Ipv4Addr>() {
         return Ok(IpAddress::Ipv4(ip));
     }
     let found = with_timeout(
-        CONNECT_TIMEOUT,
+        timeout,
         stack.dns_query(host, embassy_net::dns::DnsQueryType::A),
     )
     .await
@@ -330,23 +525,17 @@ async fn resolve(stack: Stack<'static>, host: &str) -> Result<IpAddress, NetErro
 impl Network for Net {
     type Stream<'a> = NetStream<'a>;
 
-    async fn connect<'a>(
-        &'a mut self,
-        host: &str,
-        port: u16,
-        https: bool,
-    ) -> Result<NetStream<'a>, NetError> {
+    async fn connect<'a>(&'a mut self, dial: Dial<'_>) -> Result<NetStream<'a>, NetError> {
         #[cfg(not(feature = "tls"))]
-        if https {
-            return Err(NetError::Unsupported(
-                "https:// is not supported by this firmware build (without TLS), use http://",
-            ));
+        if dial.tls != Tls::Off {
+            return Err(NetError::Unsupported("this firmware build has no TLS"));
         }
-        let addr = resolve(self.stack, host).await?;
+        let timeout = Duration::from_millis(dial.connect_timeout_ms);
+        let addr = resolve(self.stack, dial.host, timeout).await?;
         #[cfg(feature = "tls")]
         {
             // the TLS buffers only while a TLS connection is open
-            if https {
+            if dial.tls != Tls::Off {
                 self.tls_read = vec![0; TLS_READ_BUF];
                 self.tls_write = vec![0; TLS_WRITE_BUF];
             } else {
@@ -365,17 +554,18 @@ impl Network for Net {
         #[cfg(not(feature = "tls"))]
         let Self { stack, rx, tx } = self;
         let mut socket = TcpSocket::new(*stack, rx, tx);
-        socket.set_timeout(Some(IO_TIMEOUT));
-        with_timeout(CONNECT_TIMEOUT, socket.connect((addr, port)))
+        socket.set_timeout(Some(Duration::from_millis(dial.idle_timeout_ms)));
+        with_timeout(timeout, socket.connect((addr, dial.port)))
             .await
             .map_err(|_| NetError::Timeout)?
             .map_err(|_| NetError::Connect)?;
-        let socket = PlainStream(socket);
+        let tcp = Tcp::new(socket);
         #[cfg(feature = "tls")]
-        if https {
-            use embedded_tls::{Aes128GcmSha256, TlsConfig, TlsConnection, TlsContext};
+        if dial.tls != Tls::Off {
+            use embedded_tls::{FlushPolicy, TlsConfig, TlsConnection, TlsContext};
             info!(
-                "updates: TCP connected, TLS handshake with {host} (heap free {} bytes)",
+                "net: TCP connected, TLS handshake with {} (heap free {} bytes)",
+                dial.host,
                 esp_alloc::HEAP.free()
             );
             let started = Instant::now();
@@ -384,31 +574,48 @@ impl Network for Net {
             // release-assets.githubusercontent.com) abort the handshake
             // without them (seen as InvalidRecord).
             let mut config = TlsConfig::new();
-            // SNI carries a name, never an address
-            if host.parse::<core::net::Ipv4Addr>().is_err() {
-                config = config.with_server_name(host);
+            // SNI (and the certificate's name check) carries a name, never
+            // an address
+            if dial.host.parse::<core::net::Ipv4Addr>().is_err() {
+                config = config.with_server_name(dial.host);
             }
-            let mut tls = Box::new(TlsConnection::<_, Aes128GcmSha256>::new(
-                socket, tls_read, tls_write,
+            let mut conn = Box::new(TlsConnection::<_, crate::tls::Suite>::new(
+                tcp.clone(),
+                tls_read,
+                tls_write,
             ));
-            // no certificate verification: the image signature is what
-            // authenticates the update
-            let provider = crate::tls::Provider::new(None);
-            match with_timeout(IO_TIMEOUT, tls.open(TlsContext::new(&config, provider))).await {
+            // `send` flushes each batch; no need to wait for the TCP ACK as
+            // well
+            conn.set_flush_policy(FlushPolicy::Relaxed);
+            let ca = match dial.tls {
+                Tls::Verified(der) => Some(der),
+                _ => None,
+            };
+            let mut provider = crate::tls::Provider::new(ca);
+            match with_timeout(timeout, conn.open(TlsContext::new(&config, &mut provider))).await {
                 Err(_) => return Err(NetError::Timeout),
                 Ok(Err(e)) => {
-                    warn!("updates: TLS handshake failed: {e:?}");
-                    return Err(NetError::Tls);
+                    warn!("net: TLS handshake failed: {e:?}");
+                    return Err(if provider.refused() {
+                        NetError::Certificate
+                    } else {
+                        NetError::Tls
+                    });
                 }
                 Ok(Ok(())) => {}
             }
             info!(
-                "updates: TLS handshake took {} ms (heap free {} bytes)",
+                "net: TLS handshake took {} ms, server {} (heap free {} bytes)",
                 started.elapsed().as_millis(),
+                if ca.is_some() {
+                    "verified"
+                } else {
+                    "not verified (no CA certificate)"
+                },
                 esp_alloc::HEAP.free()
             );
-            return Ok(NetStream::Tls(tls));
+            return Ok(NetStream::Tls { conn, tcp });
         }
-        Ok(NetStream::Plain(socket))
+        Ok(NetStream::Plain(tcp))
     }
 }

@@ -12,9 +12,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 
-use embedded_io_async::{Error as _, ErrorKind, ErrorType, Read, Write};
 use embedded_tls::pki::CertVerifier;
 use embedded_tls::{
     Aes128GcmSha256, CertificateRef, CertificateVerifyRef, CryptoProvider, NoClock, TlsCipherSuite,
@@ -141,57 +139,5 @@ impl CryptoProvider for Provider<'_> {
 
     fn verifier(&mut self) -> Result<&mut impl TlsVerifier<Suite>, TlsError> {
         self.verifier.as_deref_mut().ok_or(TlsError::Unimplemented)
-    }
-}
-
-/// The halves of a split TCP socket as one stream that can be cloned, as
-/// `TlsConnection::split` needs: the clones share the halves, reads use the
-/// reader and writes the writer, so the TLS reader and writer can run
-/// concurrently. A clone that finds its half busy fails instead of waiting
-/// (does not happen: each TLS half uses one socket half).
-pub struct Shared<'s, R, W> {
-    reader: &'s RefCell<R>,
-    writer: &'s RefCell<W>,
-}
-
-impl<'s, R, W> Shared<'s, R, W> {
-    pub fn new(reader: &'s RefCell<R>, writer: &'s RefCell<W>) -> Self {
-        Self { reader, writer }
-    }
-}
-
-impl<R, W> Clone for Shared<'_, R, W> {
-    fn clone(&self) -> Self {
-        Self {
-            reader: self.reader,
-            writer: self.writer,
-        }
-    }
-}
-
-impl<R, W> ErrorType for Shared<'_, R, W> {
-    type Error = ErrorKind;
-}
-
-// The borrow is held while the half reads or writes: that is what keeps the
-// other clone off it (and the reader and writer never share a half).
-#[allow(clippy::await_holding_refcell_ref, reason = "see above")]
-impl<R: Read, W> Read for Shared<'_, R, W> {
-    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, ErrorKind> {
-        let mut reader = self.reader.try_borrow_mut().map_err(|_| ErrorKind::Other)?;
-        reader.read(buf).await.map_err(|e| e.kind())
-    }
-}
-
-#[allow(clippy::await_holding_refcell_ref, reason = "see the Read impl")]
-impl<R, W: Write> Write for Shared<'_, R, W> {
-    async fn write(&mut self, buf: &[u8]) -> Result<usize, ErrorKind> {
-        let mut writer = self.writer.try_borrow_mut().map_err(|_| ErrorKind::Other)?;
-        writer.write(buf).await.map_err(|e| e.kind())
-    }
-
-    async fn flush(&mut self) -> Result<(), ErrorKind> {
-        let mut writer = self.writer.try_borrow_mut().map_err(|_| ErrorKind::Other)?;
-        writer.flush().await.map_err(|e| e.kind())
     }
 }

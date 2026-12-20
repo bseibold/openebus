@@ -85,7 +85,7 @@ cargo run -p openebus-sim -- --ui firmware-ui/dist   # http://127.0.0.1:8080
 `--listen <addr>` changes the address, `--manual-button` stops the simulated
 owner from pressing the button by itself, `--update-server <url>` sets the
 default update server (`http://host[:port][/path]`; https gives the error
-"https is not simulated"), `--firmware-key <pem>` and `--definitions-key
+"TLS is not simulated"), `--firmware-key <pem>` and `--definitions-key
 <pem>` (repeatable) name the public keys trusted for firmware images and for
 downloaded device definitions (the simulator has no compiled-in keys; the
 fixtures of `openebus-image/tests/fixtures/keys` do for a try-out, together
@@ -116,13 +116,20 @@ selected channel, newer build). An install writes the image into a RAM
 its version, commit, build, build time, size and signature (checked at that
 boot). There is no trial after an install: the new image counts as
 confirmed at once and nothing rolls back (`firmware.trial` stays `null`).
-Stubs, to be replaced step by step: MQTT, WiFi, firmware upload and the
+MQTT is real too (`openebus_device::mqtt::Client`): the settings and the CA
+certificate (`/api/mqtt`, stored and kept over reboots), the state and error
+text, and the publishing of the discovery messages and values to a broker over
+plain TCP with the last will, the re-publish after a reconnect and the
+backoff, as on the adapter (client id `openebus-000001`). TLS is not
+simulated: with `tls` set the state is `error`, "TLS is not simulated".
+Stubs, to be replaced step by step: WiFi, firmware upload and the
 WebSocket API (each is marked `// sim: not simulated yet` in
 `openebus-sim/src/sim.rs`). Its tests (`openebus-sim/tests/`) speak real
 HTTP to it; `definitions.rs` builds the image of
 `testdata/definitions/wolf/cha.toml` as `openebus definitions build` does,
 `updates.rs` runs a small update server of its own and builds signed images
-with `openebus_image::synthetic`.
+with `openebus_image::synthetic`, `mqtt.rs` a small MQTT broker that records
+the packets of the client.
 
 ## Firmware
 
