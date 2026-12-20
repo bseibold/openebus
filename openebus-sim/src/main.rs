@@ -19,6 +19,12 @@ struct Args {
     /// Do not confirm the button by itself (nothing presses it then).
     #[arg(long)]
     manual_button: bool,
+    /// Milliseconds between two telegrams of the simulated bus.
+    #[arg(long, default_value_t = 2000)]
+    replay_ms: u64,
+    /// No simulated bus: no telegrams, no values.
+    #[arg(long)]
+    no_replay: bool,
 }
 
 fn main() {
@@ -29,6 +35,9 @@ fn main() {
         Options {
             ui: args.ui,
             auto_button: !args.manual_button,
+            replay_interval: (!args.no_replay)
+                .then(|| std::time::Duration::from_millis(args.replay_ms.max(1))),
+            ..Options::default()
         },
     ) {
         Ok(handle) => handle,

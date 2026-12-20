@@ -66,7 +66,7 @@ The split is deliberate:
 |---|---|---|---|
 | `ebus-protocol` | eBUS layer 2: symbols, CRC-8, escaping, telegram decoding and encoding, master state machine | yes, no alloc | adapter and host |
 | `openebus-api` | WebSocket message types (serde) | yes, alloc | adapter and host |
-| `openebus-device` | all firmware logic that does not touch hardware: bus driver, arbitration timing, API handling, HTTP, OTA, settings, status, password and sessions, owner keys, console, LEDs, and the HAL traits | yes, alloc | adapter; tested on the host |
+| `openebus-device` | all firmware logic that does not touch hardware: bus driver, arbitration timing, API handling, HTTP, OTA, settings, status, password and sessions, owner keys, device definitions and decoded values, console, LEDs, and the HAL traits | yes, alloc | adapter; tested on the host |
 | `firmware` | Embassy application: interrupts, UART/GPIO, WiFi, flash, tasks | yes | adapter |
 | `firmware-ui` | the adapter's web interface (Svelte 5, TypeScript, Vite) | – | browser, embedded in the firmware |
 | `openebus` | host library: `Adapter` trait, WebSocket client, `RawDecoder` | no (tokio) | host |
@@ -120,14 +120,21 @@ WiFi, flash and task wiring. Boards are described in one file each
 **Hardware abstraction layer.** What the device logic needs from the hardware
 is a set of small traits in `openebus-device::hal`: `Storage` (typed
 persistent key-value store, keys are the `hal::Key` enum), `Clock`, `Random`,
-`Crypto` (optional hardware PBKDF2), `Button`; `Hal` is all of them. State
+`Crypto` (optional hardware PBKDF2), `Button`, `DefsFlash` (the flash
+partition `defs` of the downloaded device definitions: erase, write, and
+reading in place as `&'static [u8]` that the library borrows from, with the
+soundness rules in its documentation); `Hal` is all of them. State
 such as the settings (`config::Settings`), the password and sessions
-(`auth::Login`) and the owner keys (`ownerkeys::Store`) lives in
-const-constructible structs in the device crate; their methods take the HAL as
-a parameter. The firmware supplies only the ESP32 implementation
-(`firmware/src/hal.rs`: NVS, system timer, RNG, SHA accelerator, button) and
-the `static` instances; `hal::mem` is a RAM implementation (feature `mem`) for
-host tests and a simulator.
+(`auth::Login`), the owner keys (`ownerkeys::Store`), the installed device
+definitions (`defs::Store`) and the device bindings and decoded values
+(`values::Store`) lives in const-constructible structs in the device crate;
+their methods take the HAL as a parameter. The firmware supplies only the
+ESP32 implementation (`firmware/src/hal.rs`: NVS, system timer, RNG, SHA
+accelerator, button, the mapped `defs` partition) and the `static` instances;
+downloading from the update server stays in the firmware for now.
+`hal::mem` is a RAM implementation (feature `mem`) for host tests and the
+simulator; its `defs` partition hands out a slice per image and panics if
+something would change what it handed out.
 
 **Safe by default.** Sending is off after installation, the default master
 address is `ff` (lowest priority), the TX pin is left unconfigured until

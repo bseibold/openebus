@@ -1180,6 +1180,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "critical-section",
+ "ebus-decode",
  "embedded-io",
  "embedded-io-async",
  "env_logger",
@@ -1187,6 +1188,8 @@ dependencies = [
  "log",
  "openebus-api",
  "openebus-device",
+ "openebus-image",
+ "openebus-library",
  "reqwest",
  "serde_json",
  "tempfile",

@@ -21,6 +21,7 @@
 //! - [`console`]: serial console
 //! - [`image`]: partition table and app image size
 //! - [`leds`]: what the status LEDs show
+//! - [`replay`]: the telegram list of the `test-replay` hook
 //! - [`values`]: decoded values, device bindings (standalone adapter)
 //! - [`mqtt`]: MQTT settings and status (standalone adapter)
 
@@ -45,6 +46,7 @@ pub mod migrate;
 pub mod mqtt;
 pub mod ota;
 pub mod ownerkeys;
+pub mod replay;
 pub mod ringlog;
 pub mod rollback;
 pub mod rtcmem;

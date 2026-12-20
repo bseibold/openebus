@@ -36,7 +36,7 @@ pub use hal::SimHal;
 pub use sim::{Sim, SimConfirm};
 
 /// What the simulator is started with.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Options {
     /// Directory of a built web interface (`firmware-ui/dist`).
     pub ui: Option<PathBuf>,
@@ -44,6 +44,26 @@ pub struct Options {
     /// confirmation (a new owner key), shortly after the request for a
     /// button login. Otherwise only [`Handle::press_button`] presses.
     pub auto_button: bool,
+    /// The time between two telegrams of the simulated bus (the replay of
+    /// `openebus_device::replay`); `None`: no telegrams.
+    pub replay_interval: Option<Duration>,
+    /// Key ids (`openebus image key-id`) trusted for device definitions
+    /// besides the owner keys. The simulator has no compiled-in keys; a
+    /// test that signs definitions puts its key here. Uploads need no
+    /// signature, downloads are not simulated yet, so the keys matter for
+    /// nothing yet.
+    pub definitions_keys: Vec<[u8; 32]>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            ui: None,
+            auto_button: false,
+            replay_interval: Some(Duration::from_millis(openebus_device::replay::INTERVAL_MS)),
+            definitions_keys: Vec::new(),
+        }
+    }
 }
 
 enum Command {
@@ -80,6 +100,9 @@ impl Sim {
         let thread = {
             let restarts = restarts.clone();
             let auto_button = options.auto_button;
+            let replay_interval = options.replay_interval;
+            // trusted for the life of the process (the store wants 'static)
+            let keys: &'static [[u8; 32]] = Box::leak(options.definitions_keys.into_boxed_slice());
             std::thread::Builder::new()
                 .name("openebus-sim".into())
                 .spawn(move || {
@@ -90,7 +113,16 @@ impl Sim {
                     let local = tokio::task::LocalSet::new();
                     local.block_on(&runtime, async move {
                         let listener = TcpListener::from_std(listener).expect("listener");
-                        supervise(listener, files, auto_button, receiver, restarts).await;
+                        supervise(
+                            listener,
+                            files,
+                            auto_button,
+                            replay_interval,
+                            keys,
+                            receiver,
+                            restarts,
+                        )
+                        .await;
                     });
                 })?
         };
@@ -153,6 +185,8 @@ async fn supervise(
     listener: TcpListener,
     files: ui::Files,
     auto_button: bool,
+    replay_interval: Option<Duration>,
+    definitions_keys: &'static [[u8; 32]],
     mut commands: mpsc::UnboundedReceiver<Command>,
     restarts: Arc<AtomicUsize>,
 ) {
@@ -162,12 +196,15 @@ async fn supervise(
     loop {
         let hal = SimHal::new(mem.clone());
         let boot = hal.boot();
-        let sim = Sim::boot(hal, files.clone(), auto_button).await;
+        let sim = Sim::boot(hal, files.clone(), auto_button, definitions_keys).await;
         if boots > 0 {
             restarts.fetch_add(1, Ordering::SeqCst);
         }
         boots += 1;
         let mut tasks = JoinSet::new();
+        if let Some(interval) = replay_interval {
+            tasks.spawn_local(sim.clone().replay(interval));
+        }
         loop {
             tokio::select! {
                 biased;

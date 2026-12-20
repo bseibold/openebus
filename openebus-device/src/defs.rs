@@ -1,5 +1,7 @@
-//! The store of downloaded device definitions in the `defs` partition
-//! (decisions; the firmware glue is `firmware/src/defs.rs`).
+//! The store of downloaded device definitions in the `defs` partition:
+//! the decisions here (records, boot, placement), the state and the
+//! operations in [`Store`] (on the [`crate::hal::DefsFlash`] of the device;
+//! the firmware's glue is `firmware/src/defs.rs`).
 //!
 //! The partition holds records, each starting on a 4 KB sector: a 128-byte
 //! [`Header`] and behind it the definition image of one device type
@@ -27,6 +29,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use ebus_decode::sort;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
+mod store;
+
+pub use store::{CATALOG_MAX_AGE_SECS, Installed, Source, Store};
 
 pub const SECTOR: u32 = 4096;
 pub const HEADER_LEN: u32 = 128;
@@ -158,17 +166,22 @@ impl Record {
 }
 
 /// Reads the records of a partition of `size` bytes; `header_at(offset)`
-/// gives the first [`HEADER_LEN`] bytes of a sector. A sector that is not a
-/// header (or the start of an implausible one) is skipped.
-pub fn scan<'a>(size: u32, mut header_at: impl FnMut(u32) -> Option<&'a [u8]>) -> Vec<Record> {
+/// gives (a copy of) the first [`HEADER_LEN`] bytes of a sector. A sector
+/// that is not a header (or the start of an implausible one) is skipped.
+pub fn scan(
+    size: u32,
+    mut header_at: impl FnMut(u32) -> Option<[u8; HEADER_LEN as usize]>,
+) -> Vec<Record> {
     let mut out = Vec::new();
     let mut offset = 0;
     while offset < size {
-        let found = header_at(offset).and_then(Header::decode).filter(|(h, _)| {
-            h.sectors > 0
-                && offset + u32::from(h.sectors) * SECTOR <= size
-                && HEADER_LEN + h.len <= u32::from(h.sectors) * SECTOR
-        });
+        let found = header_at(offset)
+            .and_then(|b| Header::decode(&b))
+            .filter(|(h, _)| {
+                h.sectors > 0
+                    && offset + u32::from(h.sectors) * SECTOR <= size
+                    && HEADER_LEN + h.len <= u32::from(h.sectors) * SECTOR
+            });
         match found {
             Some((header, state)) => {
                 let next = offset + u32::from(header.sectors) * SECTOR;
@@ -404,6 +417,7 @@ mod tests {
     fn scan_image(img: &[u8]) -> Vec<Record> {
         scan(img.len() as u32, |o| {
             img.get(o as usize..o as usize + HEADER_LEN as usize)
+                .map(|b| b.try_into().unwrap())
         })
     }
 

@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use openebus_device::hal::mem::Mem;
-use openebus_device::hal::{Button, Clock, Crypto, Key, Random, Storage, StoreError};
+use openebus_device::hal::{
+    Button, Clock, Crypto, DefsFlash, FlashError, Key, Random, Storage, StoreError,
+};
 
 /// One boot's view of the hardware: the same [`Mem`] on every boot, a clock
 /// that starts at the boot.
@@ -17,6 +19,8 @@ pub struct SimHal {
 
 impl SimHal {
     pub fn new(mem: Rc<Mem>) -> Self {
+        // what the run before borrowed from the `defs` partition is dead
+        mem.reboot();
         mem.button.set(true);
         mem.confirm_waiting.set(None);
         Self {
@@ -88,5 +92,32 @@ impl Button for SimHal {
             .get()
             .and_then(|until| until.checked_sub(self.now_ms()))
             .filter(|&ms| ms > 0)
+    }
+}
+
+/// The `defs` partition is the one of the [`Mem`]: it keeps its contents
+/// over reboots, and refuses (panics) to change what a library of this run
+/// borrows from it.
+impl DefsFlash for SimHal {
+    fn defs_size(&self) -> Option<u32> {
+        self.mem.defs_size()
+    }
+    fn defs_sector_size(&self) -> u32 {
+        self.mem.defs_sector_size()
+    }
+    fn defs_erase(&self, offset: u32) -> Result<(), FlashError> {
+        self.mem.defs_erase(offset)
+    }
+    fn defs_write(&self, offset: u32, bytes: &[u8]) -> Result<(), FlashError> {
+        self.mem.defs_write(offset, bytes)
+    }
+    fn defs_invalidate(&self) {
+        self.mem.defs_invalidate();
+    }
+    fn defs_copy(&self, offset: u32, out: &mut [u8]) -> Result<(), FlashError> {
+        self.mem.defs_copy(offset, out)
+    }
+    fn defs_map(&self, offset: u32, len: u32) -> Option<&'static [u8]> {
+        self.mem.defs_map(offset, len)
     }
 }

@@ -2,7 +2,10 @@
 //!
 //! Real, with the device crate's own logic on a [`SimHal`]: login, password
 //! and sessions, settings, owner keys (and the button that confirms them),
-//! the status. Everything else is a stub, marked `// sim: not simulated yet`.
+//! the status, the device definitions (the `defs` partition is in the
+//! [`SimHal`]'s memory and survives reboots), the device bindings and the
+//! decoded values, fed by the replay telegrams ([`Sim::replay`]). Everything
+//! else is a stub, marked `// sim: not simulated yet`.
 //!
 //! The button: a confirmation (a new owner key) or a button login waits for
 //! a press, as on the adapter ([`Inner::press`], the test hook
@@ -18,13 +21,14 @@ use embedded_io_async::Write;
 use openebus_api::{Config, ConfigUpdate, ErrorCode};
 use openebus_device::auth::{ButtonError, Caller, Login};
 use openebus_device::config::Settings;
-use openebus_device::defs::InstallOutcome;
+use openebus_device::defs::{self, InstallOutcome, Source};
 use openebus_device::hal::{Button, Clock};
 use openebus_device::mqtt::{
     MqttSettings, MqttSettingsError, MqttSettingsUpdate, MqttState, MqttStatus,
 };
 use openebus_device::ota::{Confirm, OtaError, OtaParams};
 use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, Store};
+use openebus_device::replay::Replay;
 use openebus_device::secureboot::SecureBootState;
 use openebus_device::selfcheck::SignatureStatus;
 use openebus_device::server::{
@@ -33,7 +37,7 @@ use openebus_device::server::{
 use openebus_device::session;
 use openebus_device::status::StatusInfo;
 use openebus_device::updates::{SettingsUpdate, UpdatesStatus};
-use openebus_device::values::{DeviceSetting, DevicesError};
+use openebus_device::values::{self, DeviceSetting, DevicesError, SetError};
 use tokio::sync::Notify;
 
 use crate::conn::SimConn;
@@ -53,6 +57,8 @@ pub struct Inner {
     settings: Settings,
     login: Login,
     owners: Store,
+    defs: defs::Store,
+    values: values::Store,
     files: Rc<Files>,
     auto_button: bool,
     /// A press confirmed the waiting confirmation.
@@ -81,12 +87,19 @@ pub struct Sim(pub(crate) Rc<Inner>);
 
 impl Sim {
     /// Boots: fresh state loaded from the storage in `hal`.
-    pub(crate) async fn boot(hal: SimHal, files: Rc<Files>, auto_button: bool) -> Self {
+    pub(crate) async fn boot(
+        hal: SimHal,
+        files: Rc<Files>,
+        auto_button: bool,
+        definitions_keys: &'static [[u8; 32]],
+    ) -> Self {
         let inner = Inner {
             hal,
             settings: Settings::new(),
             login: Login::new(),
-            owners: Store::new(&[], &[], &[]),
+            owners: Store::new(&[], &[], definitions_keys),
+            defs: defs::Store::new(openebus_library::BASE),
+            values: values::Store::new(),
             files,
             auto_button,
             pressed: Cell::new(false),
@@ -96,7 +109,29 @@ impl Sim {
         inner.settings.load(&inner.hal).await;
         inner.login.load(&inner.hal).await;
         inner.owners.load(&inner.hal).await;
+        // as on the adapter: the records are read and the obsolete ones
+        // erased before anything borrows from the partition, then the
+        // bindings are bound against the library
+        inner.defs.init(&inner.hal);
+        inner.values.load(&inner.hal, &inner.defs).await;
         Sim(Rc::new(inner))
+    }
+
+    /// Feeds the replay telegrams (`openebus_device::replay`: the Wolf CHA
+    /// at address 08, the outside temperature changing every round) to the
+    /// decoder, one every `interval`, as if they came from the bus. Runs
+    /// until dropped.
+    pub(crate) async fn replay(self, interval: Duration) {
+        let mut replay = Replay::new();
+        let mut ticker = tokio::time::interval(interval);
+        loop {
+            ticker.tick().await;
+            let ts = self.0.hal.now_ms();
+            let t = replay.next_telegram(ts);
+            self.0
+                .values
+                .on_telegram(&self.0.defs, &t, values::now_s(&self.0.hal));
+        }
     }
 }
 
@@ -371,49 +406,64 @@ impl Platform<SimConn> for Sim {
         Err(RequestError::NoServer)
     }
 
-    // --- values and device definitions ---
-    fn values_head_json(&self, _language: &str) -> String {
-        // sim: not simulated yet
-        r#"{"categories":[],"devices":[],"count":0,"dropped":0,"values":["#.into()
+    // --- values and device definitions (real) ---
+    fn values_head_json(&self, language: &str) -> String {
+        self.0.values.head_json(&self.0.defs, language)
     }
 
-    fn value_json(&self, _index: usize, _language: &str) -> Option<String> {
-        // sim: not simulated yet
-        None
+    fn value_json(&self, index: usize, language: &str) -> Option<String> {
+        self.0
+            .values
+            .value_json(&self.0.hal, &self.0.defs, index, language)
     }
 
     fn devices(&self) -> Vec<DeviceSetting> {
-        // sim: not simulated yet
-        Vec::new()
+        self.0.values.settings()
     }
 
-    async fn set_devices(&self, _devices: &[DeviceSetting]) -> Result<(), SaveError<DevicesError>> {
-        // sim: not simulated yet
-        Err(SaveError::Storage)
+    async fn set_devices(&self, devices: &[DeviceSetting]) -> Result<(), SaveError<DevicesError>> {
+        self.0
+            .values
+            .set(&self.0.hal, &self.0.defs, devices)
+            .await
+            .map_err(|e| match e {
+                SetError::Invalid(e) => SaveError::Invalid(e),
+                SetError::Storage => SaveError::Storage,
+            })
+        // sim: no download of the types that are not installed
     }
 
     fn catalog_stale(&self) -> bool {
+        // there is no update server in the simulator: no catalog to fetch
         false
     }
 
     async fn fetch_catalog(&self) -> Result<(), RequestError> {
-        // sim: not simulated yet
+        // sim: not simulated yet (never asked while `catalog_stale` is false)
         Err(RequestError::NoServer)
     }
 
     fn library_json(&self) -> String {
-        // sim: not simulated yet
-        r#"{"types":[],"catalog":false}"#.into()
+        self.0.defs.library_json()
     }
 
     fn definitions_json(&self) -> String {
-        // sim: not simulated yet
-        r#"{"available":true,"installed":[],"missing":[],"problems":[],"free":0,"size":0}"#.into()
+        self.0
+            .defs
+            .status_json(&self.0.hal, self.0.values.missing_types(&self.0.defs))
     }
 
-    async fn install_definition(&self, _file: &[u8]) -> Result<InstallOutcome, String> {
-        // sim: not simulated yet
-        Err(NOT_YET.into())
+    async fn install_definition(&self, file: &[u8]) -> Result<InstallOutcome, String> {
+        let trusted = self.0.owners.definitions_keys();
+        let outcome = self
+            .0
+            .defs
+            .install(&self.0.hal, &trusted, file, Source::Upload, || Ok(()))
+            .await?;
+        if matches!(outcome, InstallOutcome::Installed { .. }) {
+            self.0.values.library_changed(&self.0.defs);
+        }
+        Ok(outcome)
     }
 
     fn download_definitions(&self, _types: Vec<String>) -> Result<(), RequestError> {
@@ -421,9 +471,10 @@ impl Platform<SimConn> for Sim {
         Err(RequestError::NoServer)
     }
 
-    fn remove_definition(&self, _name: &str) -> Result<(), String> {
-        // sim: not simulated yet
-        Err(NOT_YET.into())
+    fn remove_definition(&self, name: &str) -> Result<(), String> {
+        self.0.defs.remove(&self.0.hal, name)?;
+        self.0.values.library_changed(&self.0.defs);
+        Ok(())
     }
 
     // --- MQTT ---

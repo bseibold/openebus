@@ -10,6 +10,10 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
+mod store;
+
+pub use store::{SetError, Store, now_s};
+
 use ebus_decode::table::{DecodedRef, Device, Field, Library};
 use ebus_decode::{Frame, Value};
 use openebus_api::Byte;

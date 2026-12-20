@@ -86,12 +86,21 @@ cargo run -p openebus-sim -- --ui firmware-ui/dist   # http://127.0.0.1:8080
 owner from pressing the button by itself. Real, with the device crate's own
 logic on an in-memory "flash": login, password and sessions, settings, owner
 keys (adding one needs the button: confirmed by the simulated owner, or in
-tests by `Handle::press_button`), the status (board `sim`). A reboot
-(`POST /api/reboot`) drops all connections and sessions and loads the state
-from the same storage again. Stubs, to be replaced step by step: values,
-devices, definitions, updates, MQTT, WiFi, firmware upload and the WebSocket
-API (each is marked `// sim: not simulated yet` in `openebus-sim/src/sim.rs`).
-Its tests (`openebus-sim/tests/`) speak real HTTP to it.
+tests by `Handle::press_button`), the status (board `sim`), the device
+definitions (list, upload of an `.oedf` file, remove, in a `defs` partition
+in RAM that a reboot keeps and rebuilds the library from, with the erase of
+removed records at the boot), the device bindings (`/api/devices`) and the
+decoded values (`/api/values`), fed by a simulated bus: the telegrams of the
+firmware's `test-replay` hook (`openebus_device::replay`, a Wolf CHA at
+address 08), one every 2 s (`--replay-ms <ms>`, `--no-replay`; `Options::
+replay_interval` in tests). A reboot (`POST /api/reboot`) drops all
+connections and sessions and loads the state from the same storage again.
+Stubs, to be replaced step by step: downloading definitions and the catalog
+of the update server (`catalog` is always false), updates, MQTT, WiFi,
+firmware upload and the WebSocket API (each is marked `// sim: not simulated
+yet` in `openebus-sim/src/sim.rs`). Its tests (`openebus-sim/tests/`) speak
+real HTTP to it; `definitions.rs` builds the image of
+`testdata/definitions/wolf/cha.toml` as `openebus definitions build` does.
 
 ## Firmware
 
