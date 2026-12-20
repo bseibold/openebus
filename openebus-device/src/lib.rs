@@ -6,6 +6,7 @@
 //! - [`driver`]: bus driver (decoding, master, requests, settings, signal)
 //! - [`timing`]: arbitration timing decided in the receive interrupt
 //! - [`api`]: WebSocket API message handling
+//! - [`ws`]: the WebSocket session (framing, loop, limits) on the [`ws::Bus`]
 //! - [`http`]: request parsing, routing, WebSocket handshake
 //! - [`ota`]: firmware update core (upload and download)
 //! - [`updates`]: automatic updates from a server (settings, manifest, schedule)
@@ -58,6 +59,7 @@ pub mod status;
 pub mod timing;
 pub mod updates;
 pub mod values;
+pub mod ws;
 
 /// Log level from a name (`ESP_LOG` at build time); default `info`.
 pub fn log_level(name: Option<&str>) -> log::LevelFilter {

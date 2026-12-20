@@ -166,16 +166,7 @@ fn oldest() -> u32 {
 
 /// Writes the whole buffered log to `socket` (for `GET /api/log`).
 pub async fn dump(socket: &mut TcpSocket<'_>) -> Result<(), embassy_net::tcp::Error> {
-    let mut pos = oldest();
-    let mut chunk = [0u8; 512];
-    loop {
-        let (n, next) = read(pos, &mut chunk);
-        if n == 0 {
-            return Ok(());
-        }
-        socket.write_all(&chunk[..n]).await?;
-        pos = next;
-    }
+    openebus_device::ringlog::dump(socket, oldest(), read).await
 }
 
 /// Serves the log to one TCP client at a time: first the buffered lines

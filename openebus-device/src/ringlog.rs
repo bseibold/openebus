@@ -12,6 +12,27 @@ const MAGIC: u32 = 0x4F4C_4F47; // "OLOG"
 /// Header size in bytes: magic, boot, start, len, total, checksum (u32 each).
 pub const HEADER: usize = 24;
 
+/// Writes the whole buffered log to `out`, as `GET /api/log` returns it:
+/// `begin` is the position of the oldest byte (`RingLog::begin`), `read` is
+/// `RingLog::read_from` of the buffer (taken for each chunk, so the buffer
+/// may be locked only briefly).
+pub async fn dump<W: embedded_io_async::Write>(
+    out: &mut W,
+    begin: u32,
+    mut read: impl FnMut(u32, &mut [u8]) -> (usize, u32),
+) -> Result<(), W::Error> {
+    let mut pos = begin;
+    let mut chunk = [0u8; 512];
+    loop {
+        let (n, next) = read(pos, &mut chunk);
+        if n == 0 {
+            return Ok(());
+        }
+        out.write_all(&chunk[..n]).await?;
+        pos = next;
+    }
+}
+
 /// What [`RingLog::attach`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Attach {

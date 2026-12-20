@@ -74,9 +74,7 @@ pub type EventSubscriber = embassy_sync::pubsub::Subscriber<
     1,
 >;
 
-/// Results a connection may wait for at once: more sends are refused
-/// (`queue_full`), so its [`Mailbox`] never overflows and no result is lost.
-pub const PENDING_PER_CLIENT: usize = 4;
+use openebus_device::ws::PENDING_PER_CLIENT;
 
 /// Results for one API connection, apart from [`EVENTS`] so that bus traffic
 /// cannot push them out.

@@ -57,6 +57,14 @@ impl Connection for Mem {
     fn set_keep_alive(&mut self, secs: Option<u64>) {
         self.keep_alive = secs;
     }
+    fn set_timeout(&mut self, _secs: Option<u64>) {}
+    fn peer(&self) -> impl core::fmt::Debug {
+        "test"
+    }
+    async fn readable(&mut self) {}
+    fn is_open(&self) -> bool {
+        true
+    }
 
     async fn read_until(
         &mut self,

@@ -24,6 +24,7 @@ log               = "0.4.27"
 critical-section  = "1.2"
 embassy-sync      = "0.8.0"
 embassy-futures   = "0.1.2"
+edge-ws           = { version = "0.8.0", default-features = false, features = ["io", "log"] }
 
 [features]
 # The in-memory HAL (`hal::mem`) for the host simulator; always built for tests.

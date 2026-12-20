@@ -85,6 +85,24 @@ impl Connection for Conn<'_> {
         self.0.set_keep_alive(secs.map(Duration::from_secs));
     }
 
+    fn set_timeout(&mut self, secs: Option<u64>) {
+        self.0.set_timeout(secs.map(Duration::from_secs));
+    }
+
+    fn peer(&self) -> impl core::fmt::Debug {
+        self.0.remote_endpoint()
+    }
+
+    async fn readable(&mut self) {
+        // waiting for data does not notice a close (smoltcp only wakes
+        // readers for data): the session checks `is_open` now and then
+        self.0.wait_read_ready().await;
+    }
+
+    fn is_open(&self) -> bool {
+        self.0.state() == embassy_net::tcp::State::Established
+    }
+
     async fn read_until(
         &mut self,
         buf: &mut [u8],
@@ -341,18 +359,16 @@ impl<'a> Platform<Conn<'a>> for Firmware {
         basic: bool,
         session: Option<session::Id>,
     ) {
-        let Some(_slot) = ws::Slot::take(bus::MAX_API_CLIENTS) else {
-            warn!("API: too many WebSocket clients");
-            let _ = respond(
-                conn,
-                "503 Service Unavailable",
-                "application/json",
-                br#"{"error":"too many WebSocket clients"}"#,
-            )
-            .await;
-            return;
-        };
-        ws::session(&mut conn.0, key, basic, session).await;
+        openebus_device::ws::serve(
+            &ws::STATE,
+            self,
+            &ws::FirmwareBus,
+            conn,
+            key,
+            basic,
+            session,
+        )
+        .await;
     }
 
     #[cfg(feature = "test-hang")]

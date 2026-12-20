@@ -9,8 +9,10 @@
 //! new image, the catalog and the downloads of device definitions, all from
 //! an update server over plain http ([`crate::net`]), and the MQTT client
 //! (settings, status and the publishing to a broker over plain TCP; TLS is
-//! not simulated). Everything else is a
-//! stub, marked `// sim: not simulated yet`.
+//! not simulated), the WebSocket API (`/ws`, the session of
+//! `openebus_device::ws`; the replay telegrams are its events, the send
+//! requests are answered by [`Sim::driver`]) and the log (`/api/log`).
+//! Everything else is a stub, marked `// sim: not simulated yet`.
 //!
 //! The running firmware ([`crate::image`]) is an image header with made-up
 //! metadata at first; an installed image replaces it at the next boot, and
@@ -28,8 +30,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use embedded_io_async::Write;
-use openebus_api::{Config, ConfigUpdate, ErrorCode};
+use openebus_api::{
+    Byte, Config, ConfigUpdate, ErrorCode, FromDevice, Hex, ResultMsg, TelegramMsg,
+};
+use openebus_device::api::SendRequest;
 use openebus_device::auth::{ButtonError, Caller, Login};
 use openebus_device::config::Settings;
 use openebus_device::defs::{self, InstallOutcome, Source};
@@ -51,6 +55,9 @@ use openebus_device::values::{self, DeviceSetting, DevicesError, SetError};
 use openebus_image::Metadata;
 use tokio::sync::Notify;
 
+use crate::logbuf;
+
+use crate::bus::SimBus;
 use crate::conn::SimConn;
 use crate::hal::SimHal;
 use crate::image;
@@ -63,6 +70,8 @@ const MAC: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
 
 /// How long a confirmation waits for the press (as on the adapter).
 const CONFIRM_MS: u64 = 60_000;
+/// How long the simulated bus takes for one send request.
+const SEND_MS: u64 = 20;
 /// Delay of the automatic press of a button login.
 const AUTO_LOGIN_PRESS: Duration = Duration::from_millis(300);
 
@@ -76,6 +85,12 @@ pub struct Inner {
     values: values::Store,
     updater: Updater,
     mqtt: mqtt::Client,
+    /// The simulated eBUS: events, results, requests, counters.
+    pub(crate) bus: SimBus,
+    /// The WebSocket sessions.
+    ws: openebus_device::ws::State,
+    /// The round of the replay (the answers follow its values).
+    round: Cell<u32>,
     /// The inactive app slot, which outlives the boot.
     slot: Rc<MemSlot>,
     /// The running image (at first only its header).
@@ -203,6 +218,9 @@ impl Sim {
                 origin_name: "openebus-sim",
                 origin_version: env!("CARGO_PKG_VERSION"),
             }),
+            bus: SimBus::new(),
+            ws: openebus_device::ws::State::new(),
+            round: Cell::new(0),
             slot,
             image,
             installed,
@@ -249,20 +267,122 @@ impl Sim {
 
     /// Feeds the replay telegrams (`openebus_device::replay`: the Wolf CHA
     /// at address 08, the outside temperature changing every round) to the
-    /// decoder, one every `interval`, as if they came from the bus. Runs
-    /// until dropped.
+    /// decoder and the WebSocket clients, one every `interval`, as if they
+    /// came from the bus. Runs until dropped.
     pub(crate) async fn replay(self, interval: Duration) {
         let mut replay = Replay::new();
         let mut ticker = tokio::time::interval(interval);
+        self.0.bus.update_stats(|s| s.signal = true);
         loop {
             ticker.tick().await;
             let ts = self.0.hal.now_ms();
             let t = replay.next_telegram(ts);
+            self.0.round.set(replay.round());
             self.0
                 .values
                 .on_telegram(&self.0.defs, &t, values::now_s(&self.0.hal));
+            self.0.bus.update_stats(|s| s.decoded += 1);
+            self.0.bus.publish(None, FromDevice::Telegram(t));
         }
     }
+
+    /// The simulated bus driver: takes the send requests one after the other
+    /// and answers them. The telegrams the replay knows (a request for the
+    /// same destination, command and data) get their recorded response;
+    /// a broadcast or a message to a master succeeds without one; the
+    /// destination of anything else does not answer (`no_ack`). Sending
+    /// disabled in the settings and the adapter's own address are refused
+    /// as the driver does. The telegram of a request that reached the bus
+    /// goes to the WebSocket clients like any other. Runs until dropped.
+    pub(crate) async fn driver(self) {
+        let inner = &*self.0;
+        let Some(mut requests) = inner.bus.take_requests() else {
+            return;
+        };
+        while let Some(SendRequest { conn, id, request }) = requests.recv().await {
+            let config = inner.settings.get();
+            let result = if !config.tx_enabled {
+                Err(ErrorCode::TxDisabled)
+            } else if request.dst == config.address.0 {
+                Err(ErrorCode::OwnAddress)
+            } else {
+                tokio::time::sleep(Duration::from_millis(SEND_MS)).await;
+                answer(&request, inner.round.get())
+            };
+            let reached_bus = matches!(result, Ok(_) | Err(ErrorCode::NoAck));
+            if reached_bus {
+                let (response, unanswered) = match &result {
+                    Ok(response) => (response.clone(), false),
+                    Err(_) => (None, true),
+                };
+                let t = TelegramMsg {
+                    ts: inner.hal.now_ms(),
+                    src: config.address,
+                    dst: Byte(request.dst),
+                    pb: Byte(request.pb),
+                    sb: Byte(request.sb),
+                    data: Hex::from(&request.data),
+                    response,
+                    unanswered,
+                    rejected: false,
+                };
+                inner
+                    .values
+                    .on_telegram(&inner.defs, &t, values::now_s(&inner.hal));
+                inner.bus.publish(None, FromDevice::Telegram(t));
+            }
+            inner.bus.update_stats(|s| match &result {
+                Ok(_) => {
+                    s.decoded += 1;
+                    s.sent_ok += 1;
+                }
+                Err(ErrorCode::NoAck) => {
+                    s.unanswered += 1;
+                    s.sent_failed += 1;
+                    s.send_failures.no_ack += 1;
+                }
+                // refused before the bus: not counted, as in the driver
+                Err(_) => {}
+            });
+            let msg = match result {
+                Ok(response) => ResultMsg {
+                    id,
+                    ok: true,
+                    response,
+                    error: None,
+                },
+                Err(error) => {
+                    log::info!("send failed: {error}");
+                    ResultMsg::err(id, error)
+                }
+            };
+            inner.bus.publish(Some(conn), FromDevice::Result(msg));
+        }
+    }
+}
+
+/// What the bus answers to `request` in replay round `round`: the response
+/// of the replay telegram with the same destination, command and data, none
+/// for a broadcast or a message to a master; else nobody answers.
+fn answer(request: &ebus_protocol::Request, round: u32) -> Result<Option<Hex>, ErrorCode> {
+    use openebus_device::replay::{TELEGRAMS, telegram};
+    if request.dst == ebus_protocol::symbols::BROADCAST
+        || ebus_protocol::symbols::is_master(request.dst)
+    {
+        return Ok(None);
+    }
+    TELEGRAMS
+        .iter()
+        .map(|line| telegram(line, round, 0))
+        .find(|t| {
+            t.dst.0 == request.dst
+                && t.pb.0 == request.pb
+                && t.sb.0 == request.sb
+                && t.data.0 == request.data.as_slice()
+                && t.response.is_some()
+        })
+        .map(|t| t.response)
+        .ok_or(ErrorCode::NoAck)
 }
 
 /// The button, claimed for one confirmation.
@@ -310,7 +430,7 @@ impl Confirm for SimConfirm {
 }
 
 /// What the updater needs of the simulated adapter: the RAM slot, no trial
-/// (an installed image is confirmed at once), no migration, no bus clients.
+/// (an installed image is confirmed at once), no migration.
 impl Host for Inner {
     type Sink = MemSink;
 
@@ -350,7 +470,7 @@ impl Host for Inner {
     }
 
     fn last_client_send_secs(&self) -> Option<u64> {
-        None
+        self.ws.last_client_send_secs()
     }
 
     fn heap_free(&self) -> usize {
@@ -479,8 +599,8 @@ impl Platform<SimConn> for Sim {
                 flash_size: 0,
                 tx_rest_ok: None,
                 config: self.0.settings.get(),
-                bus: Default::default(),
-                losses: Default::default(),
+                bus: self.0.bus.stats(),
+                losses: self.0.bus.losses(),
                 arbitration: openebus_device::timing::ArbitrationStats::new(),
                 log_port: 0,
                 updates: self.updates(),
@@ -496,8 +616,7 @@ impl Platform<SimConn> for Sim {
     }
 
     async fn write_log(&self, conn: &mut SimConn) -> Result<(), std::io::Error> {
-        // sim: not simulated yet
-        conn.write_all(b"the simulator has no log yet\n").await
+        openebus_device::ringlog::dump(conn, logbuf::begin(), logbuf::read).await
     }
 
     fn file(&self, path: &str) -> Option<&'static openebus_device::server::File> {
@@ -699,17 +818,54 @@ impl Platform<SimConn> for Sim {
     async fn websocket(
         &self,
         conn: &mut SimConn,
-        _key: &str,
-        _basic: bool,
-        _session: Option<session::Id>,
+        key: &str,
+        basic: bool,
+        session: Option<session::Id>,
     ) {
-        // sim: not simulated yet
-        let _ = openebus_device::server::respond(
-            conn,
-            "503 Service Unavailable",
-            "application/json",
-            br#"{"error":"the WebSocket API is not in the simulator yet"}"#,
-        )
-        .await;
+        openebus_device::ws::serve(&self.0.ws, self, &self.0.bus, conn, key, basic, session).await;
+    }
+}
+
+/// The WebSocket sessions' view of the adapter.
+impl openebus_device::ws::Host for Sim {
+    fn identity(&self) -> (&str, &str) {
+        let metadata = Metadata::parse(&self.0.image).expect("the running image has metadata");
+        (metadata.version, image::BOARD)
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.0.hal.now_ms()
+    }
+
+    async fn sleep_ms(&self, ms: u64) {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+
+    fn config(&self) -> Config {
+        self.0.settings.get()
+    }
+
+    async fn set_config(&self, update: &ConfigUpdate) -> Result<Config, ErrorCode> {
+        self.0.settings.update(&self.0.hal, update).await
+    }
+
+    fn password_set(&self) -> bool {
+        self.0.login.password_set()
+    }
+
+    fn session_active(&self, id: &session::Id) -> bool {
+        self.0.login.session_active(&self.0.hal, id)
+    }
+
+    fn challenge(&self) -> Option<openebus_api::auth::Challenge> {
+        self.0.login.challenge(&self.0.hal)
+    }
+
+    async fn check_plain(&self, password: &str) -> bool {
+        self.0.login.check_plain(&self.0.hal, password).await
+    }
+
+    async fn check_proof(&self, nonce: &str, proof: &str) -> bool {
+        self.0.login.check_proof(&self.0.hal, nonce, proof).await
     }
 }

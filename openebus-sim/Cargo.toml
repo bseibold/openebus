@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 openebus-device  = { path = "../openebus-device", features = ["mem"] }
 openebus-api     = { path = "../openebus-api" }
+ebus-protocol    = { path = "../ebus-protocol" }
 openebus-library = { path = "../openebus-library" }
 # `sign`: key files (PEM) for the trusted keys of the command line
 openebus-image   = { path = "../openebus-image", features = ["sign"] }
@@ -28,3 +29,5 @@ reqwest    = { version = "0.13", default-features = false, features = ["blocking
 tempfile   = "3"
 # a test builds and signs a definition image as `openebus definitions build` does
 ebus-decode      = { path = "../ebus-decode" }
+# a real WebSocket client for the tests of /ws
+tungstenite = "0.30"

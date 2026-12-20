@@ -61,7 +61,11 @@ fn key_ids(paths: &[PathBuf]) -> Vec<[u8; 32]> {
 }
 
 fn main() {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // stderr, and the buffer behind GET /api/log
+    let stderr =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).build();
+    log::set_max_level(stderr.filter());
+    openebus_sim::install_logger(Some(Box::new(stderr)));
     let args = Args::parse();
     let handle = match Sim::start_with(
         args.listen,

@@ -13,9 +13,11 @@
 //! counts the reboots that are complete. An installed firmware update is
 //! the image of the boot after that.
 
+mod bus;
 mod conn;
 mod hal;
 pub mod image;
+mod logbuf;
 mod net;
 mod sim;
 pub mod ui;
@@ -34,8 +36,10 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
+pub use bus::SimBus;
 pub use conn::SimConn;
 pub use hal::SimHal;
+pub use logbuf::install as install_logger;
 pub use net::SimNet;
 pub use sim::{Sim, SimConfirm};
 
@@ -101,6 +105,7 @@ impl Sim {
 
     /// Starts a simulated adapter on `addr`; it serves once this returns.
     pub fn start_with(addr: SocketAddr, options: Options) -> io::Result<Handle> {
+        logbuf::ensure();
         let files = match &options.ui {
             Some(dir) => ui::load(dir)?,
             None => ui::Files::new(),
@@ -263,6 +268,7 @@ async fn supervise(
         let mut tasks = JoinSet::new();
         tasks.spawn_local(sim.clone().update_task());
         tasks.spawn_local(sim.clone().mqtt_task());
+        tasks.spawn_local(sim.clone().driver());
         if let Some(interval) = replay_interval {
             tasks.spawn_local(sim.clone().replay(interval));
         }

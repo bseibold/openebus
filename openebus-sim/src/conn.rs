@@ -46,6 +46,24 @@ impl Connection for SimConn {
     /// Nothing to do: the simulator's sockets do not time out.
     fn set_keep_alive(&mut self, _secs: Option<u64>) {}
 
+    fn set_timeout(&mut self, _secs: Option<u64>) {}
+
+    fn peer(&self) -> impl std::fmt::Debug {
+        self.stream.peer_addr().ok()
+    }
+
+    async fn readable(&mut self) {
+        // peek, not `readable()`: that stays ready after the data was read
+        // (until a read finds nothing), and the session would wait in its
+        // read; this also returns at the end of the stream
+        let _ = self.stream.peek(&mut [0u8; 1]).await;
+    }
+
+    /// The simulator's sockets show a close by `readable` and a read of 0.
+    fn is_open(&self) -> bool {
+        true
+    }
+
     async fn read_until(
         &mut self,
         buf: &mut [u8],

@@ -70,6 +70,16 @@ pub trait Connection: Read + Write {
     /// TCP keep-alive probes every `secs` (`None`: off): keeps a peer that
     /// waits for an answer (the button) from looking idle.
     fn set_keep_alive(&mut self, secs: Option<u64>);
+    /// Reads and writes give up after `secs` without progress (`None`: never).
+    fn set_timeout(&mut self, secs: Option<u64>);
+    /// The peer's address, for the log.
+    fn peer(&self) -> impl core::fmt::Debug;
+    /// Completes when data (or the end of the stream) can be read, without
+    /// consuming it.
+    async fn readable(&mut self);
+    /// The peer has not closed the connection (as far as known without
+    /// reading).
+    fn is_open(&self) -> bool;
     /// Reads like [`Read::read`], but gives up at `deadline_ms` (the
     /// platform's clock); `None` then.
     async fn read_until(

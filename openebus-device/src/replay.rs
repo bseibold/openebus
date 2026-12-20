@@ -93,6 +93,11 @@ impl Replay {
         Self { round: 0, index: 0 }
     }
 
+    /// The round of the next telegram.
+    pub const fn round(&self) -> u32 {
+        self.round
+    }
+
     /// The next telegram, stamped `ts` (milliseconds); call every
     /// [`INTERVAL_MS`].
     pub fn next_telegram(&mut self, ts: u64) -> TelegramMsg {

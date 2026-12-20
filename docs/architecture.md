@@ -73,7 +73,7 @@ The split is deliberate:
 | `openebus-cli` | command line tool `openebus` | no | host |
 | `ebus-decode` | decoding of telegram data into named values with TOML definitions | no | host |
 | `definitions` | device definition library (TOML, one file per device type) | – | data |
-| `openebus-sim` | host simulator of the adapter: the firmware's HTTP server and state on a TCP port, over an in-memory HAL | no (tokio) | host; tests, web interface development |
+| `openebus-sim` | host simulator of the adapter: the firmware's HTTP server, WebSocket API and state on a TCP port, over an in-memory HAL | no (tokio) | host; tests, web interface development |
 | `openebus-daemon` | daemon with HTTP API, web UI and plugins (InfluxDB, MQTT, polling) | no | host |
 | `hardware` | KiCad schematic sketches for own adapter designs | – | – |
 
@@ -157,6 +157,18 @@ implementation (`firmware/src/hal.rs`: NVS, system timer, RNG, SHA
 accelerator, button, the mapped `defs` partition, the TCP/TLS `Net`) and the
 `static` instances with thin wrappers and tasks (`firmware/src/updates.rs`,
 `firmware/src/mqtt.rs`).
+The WebSocket session (`ws`: framing, the session loop, the idle close check,
+the session limit, the time of the last send, `execute` of a command) is
+generic over `server::Connection` too, and reaches the rest through two
+small traits: `ws::Bus` (the eBUS: a subscription to the events with lag
+reporting and a mailbox for the results of one connection, as one
+`BusSession`; posting a send request; broadcasting; the signal) and
+`ws::Host` (login, settings, clock). The firmware implements `Bus` with
+the embassy channels of `bus.rs`, which keeps the interrupt and driver
+parts (`firmware/src/ws.rs` is only that wiring); the simulator with tokio
+channels. The log is a byte source in the same way: `ringlog::dump` writes
+a ring buffer to any connection (`GET /api/log`), over the RTC-RAM ring on
+the firmware and over a captured ring in the simulator.
 `hal::mem` is a RAM implementation (feature `mem`) for host tests and the
 simulator, with a `MemNet` that answers canned HTTP responses, or acts as an
 MQTT broker (it answers CONNECT and records what the client wrote), and a
@@ -329,9 +341,11 @@ check passed; until then a restart switches it off again.
   implements (and accepts the connections); its host tests run every route
   against a fake device. Static files of the web interface
   are embedded gzipped by `firmware/build.rs`.
-- **WebSocket**: `edge-ws` for framing; message handling in
-  `openebus_device::api`. Each session subscribes to the `EVENTS` channel; a
-  client that is too slow loses messages instead of blocking the bus.
+- **WebSocket**: `edge-ws` for framing; the session in
+  `openebus_device::ws` (message handling in `openebus_device::api`), on the
+  `ws::Bus` that `firmware/src/ws.rs` implements with `bus.rs`. Each session
+  subscribes to the `EVENTS` channel; a client that is too slow loses
+  messages (reported as `missed`) instead of blocking the bus.
 - **OTA**: `POST /update` streams the image into the inactive app slot,
   checks its CRC-32 and its signature, and activates it. A new firmware is on
   trial: it confirms itself after 60 s with WiFi and an eBUS signal (each

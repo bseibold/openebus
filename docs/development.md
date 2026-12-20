@@ -100,7 +100,27 @@ removed records at the boot), the device bindings (`/api/devices`) and the
 decoded values (`/api/values`), fed by a simulated bus: the telegrams of the
 firmware's `test-replay` hook (`openebus_device::replay`, a Wolf CHA at
 address 08), one every 2 s (`--replay-ms <ms>`, `--no-replay`; `Options::
-replay_interval` in tests). A reboot (`POST /api/reboot`) drops all
+replay_interval` in tests). The same telegrams are the events of the
+WebSocket API (`/ws`, the session of `openebus_device::ws`, at most 5
+clients, then 503, as on the adapter): `hello` and `status` on connect,
+`telegram` for every replay telegram, `config` after a `set_config`, login
+(challenge and proof, or HTTP Basic on the upgrade) and the rights as with the
+real adapter. A `send` goes to a simulated driver (one request after the
+other, 20 ms each, a queue of 8): with sending off in the settings it is
+answered `tx_disabled` (as on the adapter, sending is off at first: send
+`set_config` `{"tx_enabled": true}` first), to the adapter's own address
+`own_address`; a broadcast or a message to a master succeeds without a
+response; a request for the same destination, command and data as a replay
+telegram (e.g. `08 50 22 cc0c00`, response `5300`) gets that response; any
+other message to a slave gets `no_ack`, as when nobody answers. A request that
+reached the bus is also a `telegram` event (source: the adapter's address)
+before its `result`, and counted in the status (`sent_ok`, `sent_failed`,
+`send_failures.no_ack`, `decoded`, `signal`, `api_missed`). The log (`GET
+/api/log`) is everything the process logs through the `log` crate, as lines
+`secs.ms LEVEL message` in a 64 KB ring buffer of the process, which the
+simulator binary also writes to stderr (with `RUST_LOG`; a program that
+starts a simulator without a logger of its own gets level `info`
+captured). A reboot (`POST /api/reboot`) drops all
 connections and sessions and loads the state from the same storage again.
 
 Updates are real (`openebus_device::updates::Updater`, over `Options::
@@ -122,10 +142,9 @@ text, and the publishing of the discovery messages and values to a broker over
 plain TCP with the last will, the re-publish after a reconnect and the
 backoff, as on the adapter (client id `openebus-000001`). TLS is not
 simulated: with `tls` set the state is `error`, "TLS is not simulated".
-Stubs, to be replaced step by step: WiFi, firmware upload and the
-WebSocket API (each is marked `// sim: not simulated yet` in
+Stubs, to be replaced step by step: WiFi and the firmware upload (each is marked `// sim: not simulated yet` in
 `openebus-sim/src/sim.rs`). Its tests (`openebus-sim/tests/`) speak real
-HTTP to it; `definitions.rs` builds the image of
+HTTP to it (and, in `websocket.rs`, a real WebSocket client); `definitions.rs` builds the image of
 `testdata/definitions/wolf/cha.toml` as `openebus definitions build` does,
 `updates.rs` runs a small update server of its own and builds signed images
 with `openebus_image::synthetic`, `mqtt.rs` a small MQTT broker that records
