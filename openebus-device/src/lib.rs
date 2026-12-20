@@ -26,6 +26,7 @@
 //! - [`replay`]: the telegram list of the `test-replay` hook
 //! - [`values`]: decoded values, device bindings (standalone adapter)
 //! - [`mqtt`]: MQTT settings and status (standalone adapter)
+//! - `testkit` (feature `mem`): the device on the in-memory HAL, for black-box tests
 
 #![no_std]
 
@@ -58,6 +59,8 @@ pub mod selfcheck;
 pub mod server;
 pub mod session;
 pub mod status;
+#[cfg(feature = "mem")]
+pub mod testkit;
 pub mod timing;
 pub mod updates;
 pub mod values;

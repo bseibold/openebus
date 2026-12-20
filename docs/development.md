@@ -155,6 +155,92 @@ with `openebus_image::synthetic`, `mqtt.rs` a small MQTT broker that records
 the packets of the client. The status has a `boot_id` (random at every boot).
 The browser tests of the web interface are in `firmware-ui/e2e/` (see there).
 
+## Testing device behaviour
+
+The tests form a pyramid; each level checks what the one below cannot:
+
+| Level | Where | What it checks | Speed |
+|-------|-------|----------------|-------|
+| Unit tests | `#[cfg(test)]` modules of each crate | one module's logic (parsing, the update policy, the session table) | ms |
+| Black-box tests of the device | `openebus-device/tests/*.rs` | the behaviour of the whole device logic as the HTTP server uses it (`server::Platform`), on the in-memory HAL, with the test kit | ms, no sockets or threads |
+| Simulator HTTP tests | `openebus-sim/tests/*.rs` | the same logic behind real HTTP, WebSocket and TCP (routing, headers, cookies, timing in real time) | seconds |
+| Browser tests | `firmware-ui/e2e/` (Playwright) | the web interface against the simulator | tens of seconds |
+| The devkit | an ESP32-C6 or C3 board ([Firmware](#firmware)) | what only hardware has: flash, WiFi, interrupts, the button, TLS | manual |
+
+The black-box tests are where a behaviour is specified once, in terms of what
+the user sees (an answer, a stored setting, a packet to the broker, a
+restart), not of the structs behind it. A test that fails there points at the
+device logic; one that fails only in the simulator points at the transport.
+
+### The test kit
+
+`openebus_device::testkit` (feature `mem`; the integration tests enable it
+through a dev-dependency of the crate on itself) builds a `TestDevice`: the
+generic `device::Device` of the firmware and the simulator, on `hal::mem::Mem`
+as "flash" and a made-up `Board` (a button, a RAM update slot, a running image
+of version 1.0.0 on the `dev` channel, the WiFi network `kit-net`). Its
+documentation (`cargo doc -p openebus-device --features mem --open`) has the
+rules for time, background tasks, restarts and reboots; in short:
+
+- `td.platform()` is the `Platform` the HTTP server calls; sync methods are
+  called directly, async ones through `td.call(|p| p.set_config(&update))`.
+  Import only `server::Platform` (the device also implements `ws::Host` and
+  `updates::Host` with methods of the same names). A future must not borrow a
+  temporary created inside the closure: build the argument first.
+- The clock is fake. A `sleep` (a wrong password waits a second) costs no real
+  time; `td.advance_ms(n)` moves the clock, `td.run_for(ms)` moves it while the
+  background tasks (the updater's schedule, the MQTT client) run.
+- `td.telegram("30 08 50 22 cc0c00 / 5300")` puts a telegram on the bus (the
+  format of `replay.rs`): decoded into the values, sent to WebSocket clients
+  (`td.websocket(..)`).
+- `td.net()` is the network: `serve` paths for an update server
+  (`td.offer_firmware(..)`, `offer_catalog`, `offer_definition`) or `broker(0)`
+  to be a MQTT broker, then read `written(i)` (`testkit::mqtt_packets` decodes
+  it). `td.slot()` is the update slot, `td.mem()` the storage.
+- `Platform::restart` never returns: the board counts it
+  (`td.restarts()`) and unwinds, the kit catches it. `td.expect_restart(..)`
+  runs a call that must restart; a restart in a background task (an installed
+  update) ends `run_for`. The boot is then over; the test calls `td.reboot()`
+  when it wants the next one: sessions, the updater and the MQTT client are
+  new, the settings, keys, definitions, WiFi and the slot are kept.
+- `td.press_button()`, `td.press_button_in(ms)` (while a request waits for
+  the button), `set_button_present`, `set_trial`, `set_migrating`,
+  `set_rolled_back` set up the board. `td.request(&Request::post(..))` sends a
+  request through `server::handle`, for what the routes decide (a confirmation
+  that waits for the button, a refusal during a trial, the answer before a
+  restart); prefer `Platform` calls everywhere else.
+- Test data: `testkit::{signed_firmware, signed_definition, definition,
+  device, manifest, login_proof}` and the signers `Signer::{Trusted, Other}`
+  (fixture keys of `openebus-image`; RSA signing is slow in debug builds, so
+  the results are cached).
+
+### Writing a black-box test
+
+Put it in the file of its area in `openebus-device/tests/` (or a new file;
+no setup is needed), named for the behaviour, with a comment on why when it
+is not obvious:
+
+```rust
+#[test]
+fn a_wrong_basic_password_is_refused_after_a_second_against_guessing() {
+    let td = TestDevice::new();
+    let by = td.call(|p| p.caller(None, None));
+    td.call(|p| p.set_password(PasswordOp::Plain("correct horse".into()), &by)).unwrap();
+    let before = td.now_ms();
+    let header = basic_header("wrong horse");
+    assert!(!td.call(|p| p.caller(Some(&header), None)).authorized());
+    assert_eq!(td.now_ms() - before, 1000);
+}
+```
+
+Assert on answers and observations (`with_status`, `td.mem()`, `td.net()`,
+`td.restarts()`), not on fields of the state structs, so a refactoring that
+keeps the behaviour keeps the tests. If a test needs something the kit cannot
+do yet, add it to the kit (with a line in its documentation), not to the
+device crate. A real bug found this way gets an `#[ignore = "bug: .."]` test
+until it is fixed. Run them with `cargo test -p openebus-device --tests`
+(about 3 s).
+
 ## Firmware
 
 ```sh

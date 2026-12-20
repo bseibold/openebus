@@ -25,12 +25,17 @@ critical-section  = "1.2"
 embassy-sync      = "0.8.0"
 embassy-futures   = "0.1.2"
 edge-ws           = { version = "0.8.0", default-features = false, features = ["io", "log"] }
+# only for the test kit (feature `mem`)
+openebus-library  = { path = "../openebus-library", optional = true }
 
 [features]
-# The in-memory HAL (`hal::mem`) for the host simulator; always built for tests.
-mem = []
+# The in-memory HAL (`hal::mem`) and the test kit (`testkit`) for the host
+# simulator and the black-box tests; the HAL is always built for unit tests.
+mem = ["dep:openebus-library", "ebus-decode/std", "openebus-image/sign", "critical-section/std"]
 
 [dev-dependencies]
 ebus-decode     = { path = "../ebus-decode" }
 critical-section = { version = "1.2", features = ["std"] }
 openebus-image  = { path = "../openebus-image", features = ["sign"] }
+# the black-box tests of `tests/` use the test kit
+openebus-device = { path = ".", features = ["mem"] }
