@@ -528,9 +528,20 @@ fn discovery_and_values_of_the_bound_device_are_published() {
     let a = Adapter::new();
     a.bind_heatpump();
     a.configure(&enable(&broker));
+    // everything checked below: the replay's telegrams arrive one by one, so
+    // waiting for one topic alone races with the later ones
     let conns = broker.wait("the values", |c| {
-        c.first()
-            .is_some_and(|c| c.payload("ebus/heatpump/water_temp").is_some())
+        c.first().is_some_and(|c| {
+            [
+                "homeassistant/sensor/ebus_heatpump/outside_temp/config",
+                "ebus/heatpump/outside_temp",
+                "ebus/heatpump/water_temp",
+                "ebus/heatpump/flow_temp",
+                "ebus/heatpump/operating_mode/label",
+            ]
+            .iter()
+            .all(|t| c.publishes().iter().any(|(topic, _)| topic == t))
+        })
     });
     let c = &conns[0];
     // discovery: a retained config message for the sensor, with the topics
