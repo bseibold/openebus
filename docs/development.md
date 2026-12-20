@@ -143,7 +143,11 @@ plain TCP with the last will, the re-publish after a reconnect and the
 backoff, as on the adapter (client id `openebus-000001`). TLS is not
 simulated: with `tls` set the state is `error`, "TLS is not simulated".
 Stubs, to be replaced step by step: WiFi and the firmware upload (each is marked `// sim: not simulated yet` in
-`openebus-sim/src/sim.rs`). Its tests (`openebus-sim/tests/`) speak real
+`openebus-sim/src/sim.rs`). The simulator has no `Platform` of its own: its
+`Sim` implements `device::Board` (the replay, the send responder, the RAM slot
+and the reboot, the button that presses by itself), and `Sim::device()` builds
+the generic `device::Device` from the state of the boot, as the firmware
+builds it from its statics (`http::device`). Its tests (`openebus-sim/tests/`) speak real
 HTTP to it (and, in `websocket.rs`, a real WebSocket client); `definitions.rs` builds the image of
 `testdata/definitions/wolf/cha.toml` as `openebus definitions build` does,
 `updates.rs` runs a small update server of its own and builds signed images

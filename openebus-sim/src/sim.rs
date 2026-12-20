@@ -1,4 +1,6 @@
-//! [`Sim`]: one boot of the simulated adapter, the server's [`Platform`].
+//! [`Sim`]: one boot of the simulated adapter. The server's platform is the
+//! generic `openebus_device::device::Device` ([`Sim::device`]); what differs
+//! from the adapter is [`Board`], implemented here.
 //!
 //! Real, with the device crate's own logic on a [`SimHal`]: login, password
 //! and sessions, settings, owner keys (and the button that confirms them),
@@ -30,28 +32,24 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use openebus_api::{
-    Byte, Config, ConfigUpdate, ErrorCode, FromDevice, Hex, ResultMsg, TelegramMsg,
-};
+use openebus_api::{Byte, ErrorCode, FromDevice, Hex, ResultMsg, TelegramMsg};
 use openebus_device::api::SendRequest;
-use openebus_device::auth::{ButtonError, Caller, Login};
+use openebus_device::auth::Login;
 use openebus_device::config::Settings;
-use openebus_device::defs::{self, InstallOutcome, Source};
+use openebus_device::defs;
+use openebus_device::device::{Board, BoardConn, BoardInfo, Device, Parts};
 use openebus_device::hal::mem::{MemSink, MemSlot};
 use openebus_device::hal::{Button, Clock, Random};
-use openebus_device::mqtt::{self, MqttSettingsError, MqttSettingsUpdate, MqttStatus};
+use openebus_device::mqtt;
 use openebus_device::ota::{Confirm, OtaError, OtaParams, Running};
-use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, Store};
+use openebus_device::ownerkeys::Store;
 use openebus_device::replay::Replay;
 use openebus_device::secureboot::SecureBootState;
 use openebus_device::selfcheck::{self, SignatureStatus};
-use openebus_device::server::{
-    ButtonLoginError, PasswordError, PasswordOp, Platform, RequestError, SaveError,
-};
-use openebus_device::session;
-use openebus_device::status::StatusInfo;
-use openebus_device::updates::{self, Ctx, Host, SettingsUpdate, Updater, UpdatesStatus};
-use openebus_device::values::{self, DeviceSetting, DevicesError, SetError};
+use openebus_device::server::File;
+use openebus_device::timing::ArbitrationStats;
+use openebus_device::updates::{self, Updater};
+use openebus_device::values;
 use openebus_image::Metadata;
 use tokio::sync::Notify;
 
@@ -100,6 +98,8 @@ pub struct Inner {
     signature: SignatureStatus,
     /// Random number of this boot (the status shows it).
     boot_id: u64,
+    /// Build id of the running image.
+    build: String,
     files: Rc<Files>,
     auto_button: bool,
     /// A press confirmed the waiting confirmation.
@@ -110,16 +110,6 @@ pub struct Inner {
 }
 
 impl Inner {
-    fn ctx(&self) -> Ctx<'_, SimHal, Inner> {
-        Ctx {
-            hal: &self.hal,
-            host: self,
-            defs: &self.defs,
-            values: &self.values,
-            owners: &self.owners,
-        }
-    }
-
     /// The self-check of the installed image, as the firmware does it at
     /// boot: is it signed by a key it trusts?
     fn check_signature(&self) -> SignatureStatus {
@@ -209,6 +199,11 @@ impl Sim {
             installed,
         } = boot;
         let boot_id = u64::from_le_bytes(hal.random16()[..8].try_into().expect("8 bytes"));
+        let build = image::build_id(
+            Metadata::parse(&image)
+                .expect("the running image has metadata")
+                .build_time,
+        );
         let inner = Inner {
             hal,
             settings: Settings::new(),
@@ -229,6 +224,7 @@ impl Sim {
             installed,
             signature: SignatureStatus::Unsigned,
             boot_id,
+            build,
             files,
             auto_button,
             pressed: Cell::new(false),
@@ -256,7 +252,8 @@ impl Sim {
     /// interface. Runs until dropped.
     pub(crate) async fn update_task(self) {
         let inner = &*self.0;
-        inner.updater.run(inner.ctx(), || SimNet).await;
+        let device = self.device();
+        inner.updater.run(device.ctx(), || SimNet).await;
     }
 
     /// The MQTT task: keeps the connection to the broker while MQTT is
@@ -433,204 +430,86 @@ impl Confirm for SimConfirm {
     }
 }
 
-/// What the updater needs of the simulated adapter: the RAM slot, no trial
-/// (an installed image is confirmed at once), no migration.
-impl Host for Inner {
-    type Sink = MemSink;
-
-    fn open_sink(&self) -> Option<MemSink> {
-        self.slot.open()
-    }
-
-    fn running<'a>(
-        &'a self,
-        trusted: &'a [[u8; 32]],
-        secure_boot: Option<&'a SecureBootState>,
-    ) -> Running<'a> {
-        Running {
-            metadata: Metadata::parse(&self.image).expect("the running image has metadata"),
-            trusted_keys: trusted,
-            secure_boot,
-            secure_version: openebus_image::secure_version(&self.image).unwrap_or(0),
-            slot_size: image::SLOT_SIZE,
-            now_ms: process_ms,
-        }
-    }
-
-    fn secure_boot(&self) -> Option<SecureBootState> {
-        None
-    }
-
-    fn rolled_back(&self) -> Option<u64> {
-        None
-    }
-
-    fn trial_remaining(&self) -> Option<u64> {
-        None
-    }
-
-    fn migrating(&self) -> bool {
-        false
-    }
-
-    fn last_client_send_secs(&self) -> Option<u64> {
-        self.ws.last_client_send_secs()
-    }
-
-    fn heap_free(&self) -> usize {
-        0
-    }
-
-    /// A reboot: tells the supervisor, which boots the installed image.
-    async fn restart(&self) {
-        self.restart.notify_one();
+impl Sim {
+    /// The device logic on this boot's state: the server's platform, the
+    /// WebSocket sessions' host and the updater's host.
+    pub(crate) fn device(&self) -> Device<'_, SimHal, Sim> {
+        let inner = &*self.0;
+        Device::new(
+            Parts {
+                settings: &inner.settings,
+                login: &inner.login,
+                owners: &inner.owners,
+                defs: &inner.defs,
+                values: &inner.values,
+                updater: &inner.updater,
+                mqtt: &inner.mqtt,
+                ws: &inner.ws,
+            },
+            &inner.hal,
+            self.clone(),
+        )
     }
 }
 
-impl Platform<SimConn> for Sim {
-    type Caller = Caller;
+/// What differs from the adapter: the RAM slot, the made-up image, no WiFi,
+/// no trial (an installed image is confirmed at once), no migration, the
+/// button pressed by a test or by itself; the firmware upload is not
+/// simulated yet.
+impl Board for Sim {
     type Confirm = SimConfirm;
+    type Sink = MemSink;
+    type Bus = SimBus;
 
-    fn now_ms(&self) -> u64 {
-        self.0.hal.now_ms()
+    fn bus(&self) -> &SimBus {
+        &self.0.bus
     }
 
-    // --- login (real) ---
-    async fn caller(&self, authorization: Option<&str>, cookie: Option<&str>) -> Caller {
-        self.0
-            .login
-            .caller(&self.0.hal, authorization, cookie)
-            .await
-    }
-
-    fn password_set(&self) -> bool {
-        self.0.login.password_set()
-    }
-
-    fn allow_plain(&self) -> bool {
-        self.0.login.allow_plain()
-    }
-
-    fn challenge_json(&self) -> Option<String> {
-        self.0
-            .login
-            .challenge(&self.0.hal)
-            .map(|c| serde_json::to_string(&c).unwrap_or_default())
-    }
-
-    async fn check_proof(&self, nonce: &str, proof: &str) -> bool {
-        self.0.login.check_proof(&self.0.hal, nonce, proof).await
-    }
-
-    async fn check_plain(&self, password: &str) -> bool {
-        self.0.login.check_plain(&self.0.hal, password).await
-    }
-
-    fn new_session(&self) -> session::Id {
-        self.0.login.new_session(&self.0.hal)
-    }
-
-    fn start_button_login(&self) -> Result<session::Id, ButtonLoginError> {
-        let id = self
-            .0
-            .login
-            .start_button(&self.0.hal)
-            .map_err(|e| match e {
-                ButtonError::NoPassword => ButtonLoginError::NoPassword,
-                ButtonError::NoButton => ButtonLoginError::NoButton,
-                ButtonError::Busy(busy) => ButtonLoginError::Busy {
-                    remaining_ms: busy.remaining_ms,
-                },
-            })?;
-        if self.0.auto_button {
-            let inner = self.0.clone();
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(AUTO_LOGIN_PRESS).await;
-                inner.press();
-            });
-        }
-        Ok(id)
-    }
-
-    fn button_pending_ms(&self) -> Option<u64> {
-        self.0.login.button_pending_ms(&self.0.hal)
-    }
-
-    fn logout(&self, id: &session::Id) {
-        self.0.login.logout(id);
-    }
-
-    async fn set_password(&self, op: PasswordOp, caller: &Caller) -> Result<(), PasswordError> {
-        self.0.login.set_password(&self.0.hal, op, caller).await
-    }
-
-    async fn set_allow_plain(&self, allow: bool) -> Result<(), PasswordError> {
-        self.0.login.set_allow_plain(&self.0.hal, allow).await
-    }
-
-    // --- status ---
-    fn with_status<R>(&self, f: impl FnOnce(&StatusInfo<'_>) -> R) -> R {
-        let secure_boot = SecureBootState::off();
+    fn identity(&self) -> (&str, &str) {
         let metadata = Metadata::parse(&self.0.image).expect("the running image has metadata");
-        let build = image::build_id(metadata.build_time);
-        self.0.owners.with_keys(|trusted_keys, trusted_names| {
-            let info = StatusInfo {
-                version: metadata.version,
-                commit: metadata.commit,
-                build: &build,
-                board: image::BOARD,
-                board_id: metadata.board,
-                channel: metadata.channel,
-                dirty: metadata.dirty(),
-                build_time: metadata.build_time,
-                secure_version: openebus_image::secure_version(&self.0.image).unwrap_or(0),
-                signature: self.0.signature,
-                trusted_names,
-                trusted_keys,
-                secure_boot: &secure_boot,
-                chip_signed: None,
-                uptime_secs: self.0.hal.now_ms() / 1000,
-                boot_id: self.0.boot_id,
-                ip: std::net::Ipv4Addr::LOCALHOST,
-                rssi: None,
-                free_heap: 0,
-                heap_total: 0,
-                heap_peak: 0,
-                stack_total: 0,
-                stack_peak: 0,
-                ram_total: 0,
-                image_size: self.0.installed.then_some(self.0.image.len() as u32),
-                slot_size: Some(image::SLOT_SIZE),
-                flash_size: 0,
-                tx_rest_ok: None,
-                config: self.0.settings.get(),
-                bus: self.0.bus.stats(),
-                losses: self.0.bus.losses(),
-                arbitration: openebus_device::timing::ArbitrationStats::new(),
-                log_port: 0,
-                updates: self.updates(),
-                rollback: Default::default(),
-            };
-            f(&info)
-        })
+        (metadata.version, image::BOARD)
+    }
+
+    fn info(&self) -> BoardInfo<'_> {
+        let inner = &*self.0;
+        let metadata = Metadata::parse(&inner.image).expect("the running image has metadata");
+        BoardInfo {
+            version: metadata.version,
+            commit: metadata.commit,
+            build: &inner.build,
+            board: image::BOARD,
+            board_id: metadata.board,
+            channel: metadata.channel,
+            dirty: metadata.dirty(),
+            build_time: metadata.build_time,
+            secure_version: openebus_image::secure_version(&inner.image).unwrap_or(0),
+            signature: inner.signature,
+            secure_boot: SecureBootState::off(),
+            chip_signed: None,
+            boot_id: inner.boot_id,
+            ip: std::net::Ipv4Addr::LOCALHOST,
+            rssi: None,
+            free_heap: 0,
+            heap_total: 0,
+            heap_peak: 0,
+            stack_total: 0,
+            stack_peak: 0,
+            ram_total: 0,
+            image_size: inner.installed.then_some(inner.image.len() as u32),
+            slot_size: Some(image::SLOT_SIZE),
+            flash_size: 0,
+            tx_rest_ok: None,
+            bus: inner.bus.stats(),
+            losses: inner.bus.losses(),
+            arbitration: ArbitrationStats::new(),
+            log_port: 0,
+            rollback: Default::default(),
+        }
     }
 
     fn ssid(&self) -> Option<String> {
         // sim: not simulated yet
         Some("simulator".into())
-    }
-
-    async fn write_log(&self, conn: &mut SimConn) -> Result<(), std::io::Error> {
-        openebus_device::ringlog::dump(conn, logbuf::begin(), logbuf::read).await
-    }
-
-    fn file(&self, path: &str) -> Option<&'static openebus_device::server::File> {
-        self.0.files.get(path).copied()
-    }
-
-    // --- settings ---
-    async fn set_config(&self, update: &ConfigUpdate) -> Result<Config, ErrorCode> {
-        self.0.settings.update(&self.0.hal, update).await
     }
 
     async fn save_wifi(&self, _ssid: &str, _password: &str) -> Result<(), &'static str> {
@@ -648,14 +527,6 @@ impl Platform<SimConn> for Sim {
         Ok(())
     }
 
-    fn trial_remaining(&self) -> Option<u64> {
-        None
-    }
-
-    async fn dismiss_rollback(&self) {
-        // sim: not simulated yet
-    }
-
     /// A reboot: tells the supervisor, which drops every connection (this
     /// task included) and boots again from the storage.
     async fn restart(&self) -> ! {
@@ -665,25 +536,20 @@ impl Platform<SimConn> for Sim {
         }
     }
 
-    // --- owner keys (real) ---
-    fn owner_keys(&self) -> Vec<(usize, OwnerKey)> {
-        self.0.owners.owner_keys()
+    fn trial_remaining(&self) -> Option<u64> {
+        None
     }
 
-    fn builtin_key_names(&self) -> &'static [&'static str] {
-        &[]
+    async fn dismiss_rollback(&self) {
+        // sim: not simulated yet
     }
 
-    fn check_owner_key(&self, id: &[u8; 32], name: &str) -> Result<(), OwnerKeyError> {
-        self.0.owners.check_add(id, name).map(|_| ())
+    fn rolled_back(&self) -> Option<u64> {
+        None
     }
 
-    async fn add_owner_key(&self, id: [u8; 32], name: &str) -> Result<usize, String> {
-        self.0.owners.add(&self.0.hal, id, name).await
-    }
-
-    async fn remove_owner_key(&self, slot: usize) -> Result<(), String> {
-        self.0.owners.remove(&self.0.hal, slot).await.map(|_| ())
+    fn migrating(&self) -> bool {
+        false
     }
 
     fn confirm(&self, what: &'static str) -> SimConfirm {
@@ -693,117 +559,54 @@ impl Platform<SimConn> for Sim {
         }
     }
 
-    fn button_waiting_ms(&self) -> Option<u64> {
-        self.0.hal.confirm_waiting_ms()
-    }
-
-    // --- automatic updates (real) ---
-    fn updates(&self) -> UpdatesStatus {
-        self.0.updater.status()
-    }
-
-    async fn set_updates(&self, update: &SettingsUpdate) -> Result<UpdatesStatus, String> {
-        self.0.updater.set_settings(&self.0.hal, update).await
-    }
-
-    async fn check_updates(&self) -> Result<UpdatesStatus, RequestError> {
-        self.0.updater.check_now(&self.0.hal).await
-    }
-
-    fn install_update(&self) -> Result<(), RequestError> {
-        self.0.updater.install_now(&*self.0)
-    }
-
-    // --- values and device definitions (real) ---
-    fn values_head_json(&self, language: &str) -> String {
-        self.0.values.head_json(&self.0.defs, language)
-    }
-
-    fn value_json(&self, index: usize, language: &str) -> Option<String> {
-        self.0
-            .values
-            .value_json(&self.0.hal, &self.0.defs, index, language)
-    }
-
-    fn devices(&self) -> Vec<DeviceSetting> {
-        self.0.values.settings()
-    }
-
-    async fn set_devices(&self, devices: &[DeviceSetting]) -> Result<(), SaveError<DevicesError>> {
-        self.0
-            .values
-            .set(&self.0.hal, &self.0.defs, devices)
-            .await
-            .map_err(|e| match e {
-                SetError::Invalid(e) => SaveError::Invalid(e),
-                SetError::Storage => SaveError::Storage,
-            })?;
-        // fetches the types that are not installed yet
-        self.0.updater.request_missing(&self.0.defs, &self.0.values);
-        Ok(())
-    }
-
-    fn catalog_stale(&self) -> bool {
-        self.0.defs.catalog_stale(&self.0.hal)
-    }
-
-    async fn fetch_catalog(&self) -> Result<(), RequestError> {
-        self.0.updater.catalog_now(&self.0.hal).await
-    }
-
-    fn library_json(&self) -> String {
-        self.0.defs.library_json()
-    }
-
-    fn definitions_json(&self) -> String {
-        self.0
-            .defs
-            .status_json(&self.0.hal, self.0.values.missing_types(&self.0.defs))
-    }
-
-    async fn install_definition(&self, file: &[u8]) -> Result<InstallOutcome, String> {
-        let trusted = self.0.owners.definitions_keys();
-        let outcome = self
-            .0
-            .defs
-            .install(&self.0.hal, &trusted, file, Source::Upload, || Ok(()))
-            .await?;
-        if matches!(outcome, InstallOutcome::Installed { .. }) {
-            self.0.values.library_changed(&self.0.defs);
+    /// With the automatic button the simulated owner presses shortly after.
+    fn button_login_started(&self) {
+        if self.0.auto_button {
+            let inner = self.0.clone();
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep(AUTO_LOGIN_PRESS).await;
+                inner.press();
+            });
         }
-        Ok(outcome)
     }
 
-    fn download_definitions(&self, types: Vec<String>) -> Result<(), RequestError> {
-        self.0.updater.definitions_now(types)
+    fn file(&self, path: &str) -> Option<&'static File> {
+        self.0.files.get(path).copied()
     }
 
-    fn remove_definition(&self, name: &str) -> Result<(), String> {
-        self.0.defs.remove(&self.0.hal, name)?;
-        self.0.values.library_changed(&self.0.defs);
-        Ok(())
+    fn open_sink(&self) -> Option<MemSink> {
+        self.0.slot.open()
     }
 
-    // --- MQTT ---
-    fn mqtt(&self) -> MqttStatus {
-        self.0.mqtt.status(&self.0.hal)
+    fn running<'a>(
+        &'a self,
+        trusted: &'a [[u8; 32]],
+        secure_boot: Option<&'a SecureBootState>,
+    ) -> Running<'a> {
+        Running {
+            metadata: Metadata::parse(&self.0.image).expect("the running image has metadata"),
+            trusted_keys: trusted,
+            secure_boot,
+            secure_version: openebus_image::secure_version(&self.0.image).unwrap_or(0),
+            slot_size: image::SLOT_SIZE,
+            now_ms: process_ms,
+        }
     }
 
-    async fn set_mqtt(
-        &self,
-        update: &MqttSettingsUpdate,
-    ) -> Result<MqttStatus, SaveError<MqttSettingsError>> {
-        self.0
-            .mqtt
-            .set(&self.0.hal, update)
-            .await
-            .map_err(|e| match e {
-                mqtt::SetError::Invalid(e) => SaveError::Invalid(e),
-                mqtt::SetError::Storage => SaveError::Storage,
-            })
+    fn secure_boot(&self) -> Option<SecureBootState> {
+        None
     }
 
-    // --- connections that stay ---
+    fn heap_free(&self) -> usize {
+        0
+    }
+}
+
+impl BoardConn<SimConn> for Sim {
+    async fn write_log(&self, conn: &mut SimConn) -> Result<(), std::io::Error> {
+        openebus_device::ringlog::dump(conn, logbuf::begin(), logbuf::read).await
+    }
+
     async fn firmware_upload(
         &self,
         conn: &mut SimConn,
@@ -818,59 +621,5 @@ impl Platform<SimConn> for Sim {
             b"ERROR:not in the simulator yet\n",
         )
         .await;
-    }
-
-    async fn websocket(
-        &self,
-        conn: &mut SimConn,
-        key: &str,
-        basic: bool,
-        session: Option<session::Id>,
-    ) {
-        openebus_device::ws::serve(&self.0.ws, self, &self.0.bus, conn, key, basic, session).await;
-    }
-}
-
-/// The WebSocket sessions' view of the adapter.
-impl openebus_device::ws::Host for Sim {
-    fn identity(&self) -> (&str, &str) {
-        let metadata = Metadata::parse(&self.0.image).expect("the running image has metadata");
-        (metadata.version, image::BOARD)
-    }
-
-    fn now_ms(&self) -> u64 {
-        self.0.hal.now_ms()
-    }
-
-    async fn sleep_ms(&self, ms: u64) {
-        tokio::time::sleep(Duration::from_millis(ms)).await;
-    }
-
-    fn config(&self) -> Config {
-        self.0.settings.get()
-    }
-
-    async fn set_config(&self, update: &ConfigUpdate) -> Result<Config, ErrorCode> {
-        self.0.settings.update(&self.0.hal, update).await
-    }
-
-    fn password_set(&self) -> bool {
-        self.0.login.password_set()
-    }
-
-    fn session_active(&self, id: &session::Id) -> bool {
-        self.0.login.session_active(&self.0.hal, id)
-    }
-
-    fn challenge(&self) -> Option<openebus_api::auth::Challenge> {
-        self.0.login.challenge(&self.0.hal)
-    }
-
-    async fn check_plain(&self, password: &str) -> bool {
-        self.0.login.check_plain(&self.0.hal, password).await
-    }
-
-    async fn check_proof(&self, nonce: &str, proof: &str) -> bool {
-        self.0.login.check_proof(&self.0.hal, nonce, proof).await
     }
 }

@@ -1,12 +1,12 @@
 //! HTTP server for normal operation (port 80): accepts connections and
 //! serves each with [`openebus_device::server`] (routes, password, answers),
-//! which reaches the adapter through [`Firmware`], its [`Platform`].
-//! Kept here: what needs the hardware (the firmware upload into flash, the
-//! WebSocket clients, the log, the status of the chip).
+//! which reaches the adapter through [`device`]: the generic
+//! `openebus_device::device::Device` on the adapter's statics, with the
+//! [`EspBoard`] for what is specific to the hardware (the firmware upload
+//! into flash, the log, the status of the chip, WiFi, restart).
 
 use alloc::string::String;
 use alloc::vec;
-use alloc::vec::Vec;
 
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
@@ -15,22 +15,13 @@ use embedded_io_async::{ErrorType, Read, Write};
 use embedded_storage::{ReadStorage, Storage};
 use esp_hal_wifimanager::WifiManager;
 use log::{info, warn};
-use openebus_api::{Config, ConfigUpdate, ErrorCode};
-use openebus_device::defs::InstallOutcome;
-use openebus_device::mqtt::{MqttSettingsError, MqttSettingsUpdate, MqttStatus};
+use openebus_device::device::{Board, BoardConn, BoardInfo, Device, Parts};
 use openebus_device::ota::{self, OtaOutcome, OtaParams, OtaSink, Running};
-use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError};
 use openebus_device::secureboot::SecureBootState;
-use openebus_device::server::{
-    self, ButtonLoginError, Connection, PasswordError, PasswordOp, Platform, RequestError,
-    SaveError, respond,
-};
-use openebus_device::session;
-use openebus_device::status::StatusInfo;
-use openebus_device::updates::{SettingsUpdate, UpdatesStatus};
-use openebus_device::values::{DeviceSetting, DevicesError};
+use openebus_device::server::{self, Connection, respond};
 use openebus_image::SECTOR_SIZE;
 
+use crate::hal::Esp;
 use crate::{auth, board, bus, config, mqtt, netlog, rollback, ui, updates, values, wifi, ws};
 
 /// Number of HTTP workers (each serves one connection at a time; a WebSocket
@@ -42,14 +33,14 @@ pub const WORKERS: usize = bus::MAX_CLIENTS;
 pub async fn server(stack: Stack<'static>, wifi: &'static WifiManager) {
     let mut rx_buffer = [0u8; 4096];
     let mut tx_buffer = [0u8; 1024];
-    let firmware = Firmware { wifi };
+    let device = device(wifi);
     loop {
         let mut conn = Conn(TcpSocket::new(stack, &mut rx_buffer, &mut tx_buffer));
         conn.0.set_timeout(Some(Duration::from_secs(20)));
         if conn.0.accept(80).await.is_err() {
             continue;
         }
-        server::handle(&mut conn, &firmware).await;
+        server::handle(&mut conn, &device).await;
         let _ = conn.0.flush().await;
         conn.0.close();
         Timer::after_millis(50).await;
@@ -118,100 +109,91 @@ impl Connection for Conn<'_> {
     }
 }
 
-/// The adapter, as the HTTP server sees it.
-pub struct Firmware {
+/// What is specific to the adapter; the rest of the HTTP server's
+/// [`Platform`] is `openebus_device::device::Device`.
+pub struct EspBoard {
     wifi: &'static WifiManager,
 }
 
-impl<'a> Platform<Conn<'a>> for Firmware {
-    type Caller = auth::Caller;
-    type Confirm = crate::leds::ConfirmButton;
+/// The adapter's [`Device`]: its statics, the HAL, and the [`EspBoard`].
+pub fn device(wifi: &'static WifiManager) -> Device<'static, Esp, EspBoard> {
+    Device::new(
+        Parts {
+            settings: config::settings(),
+            login: auth::login(),
+            owners: crate::trust::store(),
+            defs: crate::defs::store(),
+            values: values::store(),
+            updater: updates::updater(),
+            mqtt: mqtt::client(),
+            ws: &ws::STATE,
+        },
+        &Esp,
+        EspBoard { wifi },
+    )
+}
 
-    fn now_ms(&self) -> u64 {
-        Instant::now().as_millis()
+impl Board for EspBoard {
+    type Confirm = crate::leds::ConfirmButton;
+    type Sink = FlashSink;
+    type Bus = ws::FirmwareBus;
+
+    fn bus(&self) -> &ws::FirmwareBus {
+        &ws::FirmwareBus
+    }
+
+    fn identity(&self) -> (&str, &str) {
+        (crate::FULL_VERSION, board::NAME)
     }
 
     fn activity(&self) {
         crate::leds::network_activity();
     }
 
-    async fn caller(&self, authorization: Option<&str>, cookie: Option<&str>) -> auth::Caller {
-        auth::caller(authorization, cookie).await
-    }
-
-    fn password_set(&self) -> bool {
-        auth::password_set()
-    }
-
-    fn allow_plain(&self) -> bool {
-        auth::allow_plain()
-    }
-
-    fn challenge_json(&self) -> Option<String> {
-        auth::challenge().map(|c| serde_json::to_string(&c).unwrap_or_default())
-    }
-
-    async fn check_proof(&self, nonce: &str, proof: &str) -> bool {
-        auth::check_proof(nonce, proof).await
-    }
-
-    async fn check_plain(&self, password: &str) -> bool {
-        auth::check_plain(password).await
-    }
-
-    fn new_session(&self) -> session::Id {
-        auth::new_session()
-    }
-
-    fn start_button_login(&self) -> Result<session::Id, ButtonLoginError> {
-        auth::start_button().map_err(|e| match e {
-            auth::ButtonError::NoPassword => ButtonLoginError::NoPassword,
-            auth::ButtonError::NoButton => ButtonLoginError::NoButton,
-            auth::ButtonError::Busy(busy) => ButtonLoginError::Busy {
-                remaining_ms: busy.remaining_ms,
-            },
-        })
-    }
-
-    fn button_pending_ms(&self) -> Option<u64> {
-        auth::button_pending_ms()
-    }
-
-    fn logout(&self, id: &session::Id) {
-        auth::logout(id);
-    }
-
-    async fn set_password(
-        &self,
-        op: PasswordOp,
-        caller: &auth::Caller,
-    ) -> Result<(), PasswordError> {
-        auth::set_password(op, caller).await
-    }
-
-    async fn set_allow_plain(&self, allow: bool) -> Result<(), PasswordError> {
-        auth::set_allow_plain(allow).await
-    }
-
-    fn with_status<R>(&self, f: impl FnOnce(&StatusInfo<'_>) -> R) -> R {
-        let secure_boot = crate::secure_boot::state();
-        crate::trust::with_keys(|ids, names| f(&status_info(self.wifi, &secure_boot, ids, names)))
+    fn info(&self) -> BoardInfo<'_> {
+        let (bus, arbitration) = bus::stats();
+        let (image_size, slot_size) = crate::image_and_slot_size();
+        let free_heap = esp_alloc::HEAP.free();
+        BoardInfo {
+            version: crate::VERSION,
+            commit: crate::COMMIT,
+            build: crate::BUILD,
+            board: board::NAME,
+            board_id: board::ID,
+            channel: env!("OPENEBUS_CHANNEL"),
+            dirty: crate::image::FIRMWARE_BLOCK
+                .metadata()
+                .is_ok_and(|m| m.dirty()),
+            build_time: crate::image::FIRMWARE_BLOCK
+                .metadata()
+                .map_or(0, |m| m.build_time),
+            secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
+            signature: crate::image::signature(),
+            secure_boot: crate::secure_boot::state(),
+            chip_signed: crate::image::chip_signed(),
+            boot_id: boot_id(),
+            ip: self.wifi.ip(),
+            rssi: self.wifi.rssi(),
+            free_heap,
+            heap_total: esp_alloc::HEAP.used() + free_heap,
+            heap_peak: crate::memstats::heap_peak(),
+            stack_total: crate::memstats::stack().0,
+            stack_peak: crate::memstats::stack().1,
+            ram_total: crate::RAM_TOTAL,
+            image_size,
+            slot_size,
+            flash_size: ReadStorage::capacity(&crate::flash()),
+            tx_rest_ok: bus::tx_rest_ok(),
+            bus,
+            losses: bus::losses(),
+            arbitration,
+            log_port: netlog::PORT,
+            rollback: crate::rollback::status(),
+        }
     }
 
     fn ssid(&self) -> Option<String> {
         wifi::ssid()
-    }
-
-    async fn write_log(&self, conn: &mut Conn<'a>) -> Result<(), embassy_net::tcp::Error> {
-        netlog::dump(&mut conn.0).await
-    }
-
-    fn file(&self, path: &str) -> Option<&'static server::File> {
-        ui::file(path)
-    }
-
-    async fn set_config(&self, update: &ConfigUpdate) -> Result<Config, ErrorCode> {
-        config::update(update).await
     }
 
     async fn save_wifi(&self, ssid: &str, password: &str) -> Result<(), &'static str> {
@@ -226,6 +208,10 @@ impl<'a> Platform<Conn<'a>> for Firmware {
         crate::factory::reset(keep_wifi).await.map(|_| ())
     }
 
+    async fn restart(&self) -> ! {
+        crate::leds::restart().await
+    }
+
     fn trial_remaining(&self) -> Option<u64> {
         rollback::trial_remaining()
     }
@@ -234,113 +220,48 @@ impl<'a> Platform<Conn<'a>> for Firmware {
         rollback::dismiss().await;
     }
 
-    async fn restart(&self) -> ! {
-        wifi::restart_after(200).await
+    fn rolled_back(&self) -> Option<u64> {
+        rollback::rolled_back_build()
     }
 
-    fn owner_keys(&self) -> Vec<(usize, OwnerKey)> {
-        crate::trust::owner_keys()
-    }
-
-    fn builtin_key_names(&self) -> &'static [&'static str] {
-        &crate::image::TRUSTED_KEY_NAMES
-    }
-
-    fn check_owner_key(&self, id: &[u8; 32], name: &str) -> Result<(), OwnerKeyError> {
-        crate::trust::check_add(id, name).map(|_| ())
-    }
-
-    async fn add_owner_key(&self, id: [u8; 32], name: &str) -> Result<usize, String> {
-        crate::trust::add(id, name).await
-    }
-
-    async fn remove_owner_key(&self, slot: usize) -> Result<(), String> {
-        crate::trust::remove(slot).await.map(|_| ())
+    fn migrating(&self) -> bool {
+        crate::migrate::busy()
     }
 
     fn confirm(&self, what: &'static str) -> crate::leds::ConfirmButton {
         crate::leds::ConfirmButton { what }
     }
 
-    fn button_waiting_ms(&self) -> Option<u64> {
-        crate::leds::confirm_waiting_ms()
+    fn file(&self, path: &str) -> Option<&'static server::File> {
+        ui::file(path)
     }
 
-    fn updates(&self) -> UpdatesStatus {
-        updates::status()
+    fn open_sink(&self) -> Option<FlashSink> {
+        FlashSink::open()
+            .map_err(|e| warn!("updates: OTA init failed: {e:?}"))
+            .ok()
     }
 
-    async fn set_updates(&self, update: &SettingsUpdate) -> Result<UpdatesStatus, String> {
-        updates::set_settings(update).await
+    fn running<'a>(
+        &'a self,
+        trusted: &'a [[u8; 32]],
+        secure_boot: Option<&'a SecureBootState>,
+    ) -> Running<'a> {
+        running_firmware(secure_boot, trusted)
     }
 
-    async fn check_updates(&self) -> Result<UpdatesStatus, RequestError> {
-        updates::check_now().await
+    fn secure_boot(&self) -> Option<SecureBootState> {
+        crate::secure_boot::enforced()
     }
 
-    fn install_update(&self) -> Result<(), RequestError> {
-        updates::install_now()
+    fn heap_free(&self) -> usize {
+        esp_alloc::HEAP.free()
     }
+}
 
-    fn values_head_json(&self, language: &str) -> String {
-        values::head_json(language)
-    }
-
-    fn value_json(&self, index: usize, language: &str) -> Option<String> {
-        values::value_json(index, language)
-    }
-
-    fn devices(&self) -> Vec<DeviceSetting> {
-        values::settings()
-    }
-
-    async fn set_devices(&self, devices: &[DeviceSetting]) -> Result<(), SaveError<DevicesError>> {
-        values::set(devices).await.map_err(|e| match e {
-            values::SetError::Invalid(e) => SaveError::Invalid(e),
-            values::SetError::Storage => SaveError::Storage,
-        })
-    }
-
-    fn catalog_stale(&self) -> bool {
-        crate::defs::catalog_stale()
-    }
-
-    async fn fetch_catalog(&self) -> Result<(), RequestError> {
-        updates::catalog_now().await
-    }
-
-    fn library_json(&self) -> String {
-        crate::defs::library_json()
-    }
-
-    fn definitions_json(&self) -> String {
-        crate::defs::status_json()
-    }
-
-    async fn install_definition(&self, file: &[u8]) -> Result<InstallOutcome, String> {
-        crate::defs::install(file, crate::defs::Source::Upload).await
-    }
-
-    fn download_definitions(&self, types: Vec<String>) -> Result<(), RequestError> {
-        updates::definitions_now(types)
-    }
-
-    fn remove_definition(&self, name: &str) -> Result<(), String> {
-        crate::defs::remove(name)
-    }
-
-    fn mqtt(&self) -> MqttStatus {
-        mqtt::status()
-    }
-
-    async fn set_mqtt(
-        &self,
-        update: &MqttSettingsUpdate,
-    ) -> Result<MqttStatus, SaveError<MqttSettingsError>> {
-        mqtt::set(update).await.map_err(|e| match e {
-            mqtt::SetError::Invalid(e) => SaveError::Invalid(e),
-            mqtt::SetError::Storage => SaveError::Storage,
-        })
+impl<'a> BoardConn<Conn<'a>> for EspBoard {
+    async fn write_log(&self, conn: &mut Conn<'a>) -> Result<(), embassy_net::tcp::Error> {
+        netlog::dump(&mut conn.0).await
     }
 
     async fn firmware_upload(
@@ -350,25 +271,6 @@ impl<'a> Platform<Conn<'a>> for Firmware {
         initial: &[u8],
     ) {
         update(&mut conn.0, params, initial).await;
-    }
-
-    async fn websocket(
-        &self,
-        conn: &mut Conn<'a>,
-        key: &str,
-        basic: bool,
-        session: Option<session::Id>,
-    ) {
-        openebus_device::ws::serve(
-            &ws::STATE,
-            self,
-            &ws::FirmwareBus,
-            conn,
-            key,
-            basic,
-            session,
-        )
-        .await;
     }
 
     #[cfg(feature = "test-hang")]
@@ -418,58 +320,6 @@ fn boot_id() -> u64 {
         }
         cell.get()
     })
-}
-
-fn status_info<'a>(
-    wifi: &WifiManager,
-    secure_boot: &'a openebus_device::secureboot::SecureBootState,
-    trusted_keys: &'a [[u8; 32]],
-    trusted_names: &'a [&'a str],
-) -> StatusInfo<'a> {
-    let (bus, arbitration) = bus::stats();
-    let (image_size, slot_size) = crate::image_and_slot_size();
-    let free_heap = esp_alloc::HEAP.free();
-    StatusInfo {
-        version: crate::VERSION,
-        commit: crate::COMMIT,
-        build: crate::BUILD,
-        board: board::NAME,
-        board_id: board::ID,
-        channel: env!("OPENEBUS_CHANNEL"),
-        dirty: crate::image::FIRMWARE_BLOCK
-            .metadata()
-            .is_ok_and(|m| m.dirty()),
-        build_time: crate::image::FIRMWARE_BLOCK
-            .metadata()
-            .map_or(0, |m| m.build_time),
-        secure_version: esp_bootloader_esp_idf::SECURE_VERSION,
-        signature: crate::image::signature(),
-        trusted_names,
-        trusted_keys,
-        secure_boot,
-        chip_signed: crate::image::chip_signed(),
-        uptime_secs: Instant::now().as_secs(),
-        boot_id: boot_id(),
-        ip: wifi.ip(),
-        rssi: wifi.rssi(),
-        free_heap,
-        heap_total: esp_alloc::HEAP.used() + free_heap,
-        heap_peak: crate::memstats::heap_peak(),
-        stack_total: crate::memstats::stack().0,
-        stack_peak: crate::memstats::stack().1,
-        ram_total: crate::RAM_TOTAL,
-        image_size,
-        slot_size,
-        flash_size: ReadStorage::capacity(&crate::flash()),
-        tx_rest_ok: bus::tx_rest_ok(),
-        config: config::get(),
-        bus,
-        losses: bus::losses(),
-        arbitration,
-        log_port: netlog::PORT,
-        updates: updates::status(),
-        rollback: crate::rollback::status(),
-    }
 }
 
 /// The inactive app slot, via esp-hal-ota.

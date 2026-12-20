@@ -17,7 +17,7 @@ use embassy_sync::pubsub::WaitResult;
 use embassy_time::Instant;
 use log::warn;
 use openebus_api::FromDevice;
-use openebus_device::values::{DeviceSetting, Store, Values};
+use openebus_device::values::Store;
 
 use crate::bus;
 use crate::hal::Esp;
@@ -35,11 +35,6 @@ fn now_s() -> u32 {
     Instant::now().as_secs() as u32
 }
 
-/// Runs `f` with the store (created empty if not loaded).
-pub fn with<R>(f: impl FnOnce(&mut Values<'static>) -> R) -> R {
-    STORE.with(crate::defs::store(), f)
-}
-
 /// The library changed (definition installed or removed): the devices are
 /// bound again and the store starts empty (its values point into the old
 /// library).
@@ -55,30 +50,6 @@ pub fn missing_types() -> Vec<String> {
 /// Loads the device bindings from NVS.
 pub async fn load() {
     STORE.load(&Esp, crate::defs::store()).await;
-}
-
-/// The current bindings.
-pub fn settings() -> Vec<DeviceSetting> {
-    STORE.settings()
-}
-
-pub use openebus_device::values::SetError;
-
-/// Binds devices to addresses, saves them, and empties the store.
-pub async fn set(settings: &[DeviceSetting]) -> Result<(), SetError> {
-    STORE.set(&Esp, crate::defs::store(), settings).await?;
-    crate::defs::request_missing();
-    Ok(())
-}
-
-/// JSON before the values (see `values::values_head_json`).
-pub fn head_json(language: &str) -> String {
-    STORE.head_json(crate::defs::store(), language)
-}
-
-/// JSON of value `index`, `None` past the end.
-pub fn value_json(index: usize, language: &str) -> Option<String> {
-    STORE.value_json(&Esp, crate::defs::store(), index, language)
 }
 
 /// Decodes the telegrams of the bus.

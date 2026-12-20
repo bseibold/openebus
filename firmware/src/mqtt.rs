@@ -11,7 +11,7 @@
 //! is DER (`oe_mqtt_ca`); a change reconnects.
 
 use embassy_net::Stack;
-use openebus_device::mqtt::{Client, Config, MqttSettingsUpdate, MqttStatus};
+use openebus_device::mqtt::{Client, Config};
 
 use crate::hal::{Esp, Net};
 
@@ -27,19 +27,14 @@ static CLIENT: Client = Client::new(Config {
     origin_version: crate::FULL_VERSION,
 });
 
+/// The client, for the device (`openebus_device::device`).
+pub fn client() -> &'static Client {
+    &CLIENT
+}
+
 /// Loads the settings from NVS.
 pub async fn load() {
     CLIENT.load(&Esp).await;
-}
-
-/// `GET /api/mqtt`.
-pub fn status() -> MqttStatus {
-    CLIENT.status(&Esp)
-}
-
-/// `POST /api/mqtt`: applies, saves, and reconnects with the new settings.
-pub async fn set(update: &MqttSettingsUpdate) -> Result<MqttStatus, SetError> {
-    CLIENT.set(&Esp, update).await
 }
 
 /// Keeps the connection to the broker while MQTT is enabled.

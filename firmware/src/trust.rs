@@ -8,7 +8,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, Store};
+use openebus_device::ownerkeys::{OwnerKey, Store};
 
 use crate::hal::Esp;
 use crate::image::{DEFINITIONS_KEYS, TRUSTED_KEY_NAMES, TRUSTED_KEYS};
@@ -41,19 +41,9 @@ pub fn definitions_keys() -> Vec<[u8; 32]> {
     STORE.definitions_keys()
 }
 
-/// Names in the order of [`keys`].
-pub fn names() -> Vec<String> {
-    STORE.names()
-}
-
 /// Calls `f` with [`keys`] and [`names`] as slices.
 pub fn with_keys<R>(f: impl FnOnce(&[[u8; 32]], &[&str]) -> R) -> R {
     STORE.with_keys(f)
-}
-
-/// Whether `id` could be added now (the slot it would get).
-pub fn check_add(id: &[u8; 32], name: &str) -> Result<usize, OwnerKeyError> {
-    STORE.check_add(id, name)
 }
 
 /// Trusts an owner key (the caller made sure the owner confirmed it).

@@ -288,7 +288,8 @@ async fn supervise(
                     let sim = sim.clone();
                     tasks.spawn_local(async move {
                         let mut conn = SimConn::new(stream, boot);
-                        server::handle(&mut conn, &sim).await;
+                        let device = sim.device();
+                        server::handle(&mut conn, &device).await;
                         server::Connection::close(&mut conn).await;
                     });
                 }

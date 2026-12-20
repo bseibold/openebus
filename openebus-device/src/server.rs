@@ -157,6 +157,7 @@ impl From<crate::auth::PasswordError> for PasswordError {
 }
 
 /// Why a button login cannot start.
+#[derive(Debug, PartialEq, Eq)]
 pub enum ButtonLoginError {
     /// Without a password there is nothing to log in to.
     NoPassword,
@@ -167,6 +168,7 @@ pub enum ButtonLoginError {
 }
 
 /// Why new settings (devices, MQTT) were not taken.
+#[derive(Debug, PartialEq, Eq)]
 pub enum SaveError<E> {
     Invalid(E),
     Storage,

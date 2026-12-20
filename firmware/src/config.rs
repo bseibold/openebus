@@ -5,7 +5,7 @@ use core::cell::Cell;
 
 use critical_section::Mutex;
 use esp_hal_wifimanager::Nvs;
-use openebus_api::{Config, ConfigUpdate, ErrorCode};
+use openebus_api::Config;
 use openebus_device::config::Settings;
 
 use crate::hal::Esp;
@@ -26,6 +26,11 @@ pub fn nvs() -> Option<&'static Nvs> {
     critical_section::with(|cs| NVS.borrow(cs).get())
 }
 
+/// The settings, for the device (`openebus_device::device`).
+pub fn settings() -> &'static Settings {
+    &SETTINGS
+}
+
 /// The current settings.
 pub fn get() -> Config {
     SETTINGS.get()
@@ -35,11 +40,6 @@ pub fn get() -> Config {
 pub async fn load(nvs: Option<&'static Nvs>) {
     critical_section::with(|cs| NVS.borrow(cs).set(nvs));
     SETTINGS.load(&Esp).await;
-}
-
-/// Validates, applies and persists `update`; see [`Settings::update`].
-pub async fn update(update: &ConfigUpdate) -> Result<Config, ErrorCode> {
-    SETTINGS.update(&Esp, update).await
 }
 
 /// The bus works with the TX pin connected: save sending as enabled.

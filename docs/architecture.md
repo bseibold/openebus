@@ -163,7 +163,8 @@ generic over `server::Connection` too, and reaches the rest through two
 small traits: `ws::Bus` (the eBUS: a subscription to the events with lag
 reporting and a mailbox for the results of one connection, as one
 `BusSession`; posting a send request; broadcasting; the signal) and
-`ws::Host` (login, settings, clock). The firmware implements `Bus` with
+`ws::Host` (login, settings, clock), which the generic `device::Device`
+implements. The firmware implements `Bus` with
 the embassy channels of `bus.rs`, which keeps the interrupt and driver
 parts (`firmware/src/ws.rs` is only that wiring); the simulator with tokio
 channels. The log is a byte source in the same way: `ringlog::dump` writes
@@ -337,9 +338,26 @@ check passed; until then a restart switches it off again.
   portal. The network is stored in NVS.
 - **HTTP**: own minimal HTTP/1.1 server. `openebus_device::http` parses and
   routes, `openebus_device::server` answers every request (password,
-  bodies, errors) through the `Platform` trait, which `firmware/src/http.rs`
-  implements (and accepts the connections); its host tests run every route
-  against a fake device. Static files of the web interface
+  bodies, errors) through the `Platform` trait. The layers, from the
+  outside in: **server** (routes and answers, tested against a fake
+  `Platform`) -> **`Platform`** -> **`device::Device`** (the one
+  implementation of `Platform`, of `ws::Host` and of the updater's
+  `updates::Host`: it calls the state structs `config::Settings`,
+  `auth::Login`, `ownerkeys::Store`, `defs::Store`, `values::Store`,
+  `updates::Updater`, `mqtt::Client`, `ws::State`, bundled as
+  `device::Parts`, and maps their errors to the server's) -> **state**
+  (const-constructible structs whose methods take the HAL) -> **HAL**
+  (`hal::Hal`: storage, clock, random, crypto, button, `defs` flash,
+  network). What differs between devices is the small `device::Board` trait
+  (plus `BoardConn` for what writes to the connection): identity and
+  statistics for the status, WiFi, the factory reset's hardware part,
+  restart, the firmware slot and upload, the trial and rollback, the
+  button's confirmation, the bus of the WebSocket sessions, the log and the
+  web interface files. `firmware/src/http.rs` implements it for `EspBoard`
+  (and accepts the connections, the OTA upload); the simulator implements it
+  on its `Sim`. Its host tests run every route against a fake `Platform`, and
+  `device::Device` against `hal::mem` and a fake `Board`. Static files of the
+  web interface
   are embedded gzipped by `firmware/build.rs`.
 - **WebSocket**: `edge-ws` for framing; the session in
   `openebus_device::ws` (message handling in `openebus_device::api`), on the

@@ -8,17 +8,12 @@
 //! (`http://`) and, with the `tls` feature, a TLS 1.3 session over it
 //! (`https://`, no certificate verification: the images are signed).
 
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use embassy_net::Stack;
-use log::warn;
-use openebus_device::ota::Running;
-use openebus_device::secureboot::SecureBootState;
-use openebus_device::updates::{Config, Ctx, Host, SettingsUpdate, Updater, UpdatesStatus};
+use esp_hal_wifimanager::WifiManager;
+use openebus_device::updates::{Config, Updater};
 
 use crate::hal::{Esp, Net};
-use crate::{board, http, ws};
+use crate::{board, http};
 
 pub use openebus_device::server::RequestError;
 
@@ -51,68 +46,9 @@ const CONFIG: Config = Config {
 
 static UPDATER: Updater = Updater::new(CONFIG);
 
-/// The device as the updater sees it.
-struct Device;
-
-impl Host for Device {
-    type Sink = http::FlashSink;
-
-    fn open_sink(&self) -> Option<http::FlashSink> {
-        http::FlashSink::open()
-            .map_err(|e| warn!("updates: OTA init failed: {e:?}"))
-            .ok()
-    }
-
-    fn running<'a>(
-        &'a self,
-        trusted: &'a [[u8; 32]],
-        secure_boot: Option<&'a SecureBootState>,
-    ) -> Running<'a> {
-        http::running_firmware(secure_boot, trusted)
-    }
-
-    fn secure_boot(&self) -> Option<SecureBootState> {
-        crate::secure_boot::enforced()
-    }
-
-    fn rolled_back(&self) -> Option<u64> {
-        crate::rollback::rolled_back_build()
-    }
-
-    fn trial_remaining(&self) -> Option<u64> {
-        crate::rollback::trial_remaining()
-    }
-
-    fn migrating(&self) -> bool {
-        crate::migrate::busy()
-    }
-
-    fn last_client_send_secs(&self) -> Option<u64> {
-        ws::last_client_send_secs()
-    }
-
-    fn heap_free(&self) -> usize {
-        esp_alloc::HEAP.free()
-    }
-
-    async fn restart(&self) {
-        crate::leds::restart().await;
-    }
-}
-
-fn ctx() -> Ctx<'static, Esp, Device> {
-    Ctx {
-        hal: &Esp,
-        host: &Device,
-        defs: crate::defs::store(),
-        values: crate::values::store(),
-        owners: crate::trust::store(),
-    }
-}
-
-/// The settings and state for `GET /api/updates` and the status.
-pub fn status() -> UpdatesStatus {
-    UPDATER.status()
+/// The updater, for the device (`openebus_device::device`).
+pub fn updater() -> &'static Updater {
+    &UPDATER
 }
 
 /// Loads the settings; call once at boot, after [`crate::config::load`].
@@ -120,42 +56,15 @@ pub async fn load() {
     UPDATER.load(&Esp).await;
 }
 
-/// Validates, saves and applies new settings (`POST /api/updates`).
-pub async fn set_settings(update: &SettingsUpdate) -> Result<UpdatesStatus, String> {
-    UPDATER.set_settings(&Esp, update).await
-}
-
 /// The update task is checking or installing.
 pub fn busy() -> bool {
     UPDATER.busy()
 }
 
-/// `POST /api/updates/check`: asks the server and returns the new status.
-pub async fn check_now() -> Result<UpdatesStatus, RequestError> {
-    UPDATER.check_now(&Esp).await
-}
-
-/// `POST /api/updates/install`: installs the offered update (checking first
-/// if none is known); returns at once, the status shows the progress.
-pub fn install_now() -> Result<(), RequestError> {
-    UPDATER.install_now(&Device)
-}
-
-/// Downloads and installs device definitions from the update server (in
-/// the background; `GET /api/definitions` shows the result).
-pub fn definitions_now(types: Vec<String>) -> Result<(), RequestError> {
-    UPDATER.definitions_now(types)
-}
-
-/// Fetches the list of device types the update server offers
-/// (`<server>/definitions/v1/index.json`) into `defs`; waits for it.
-pub async fn catalog_now() -> Result<(), RequestError> {
-    UPDATER.catalog_now(&Esp).await
-}
-
 /// The periodic check (first a few minutes after boot, then every
 /// `interval_h` plus up to 10 %), and the commands of the web interface.
 #[embassy_executor::task]
-pub async fn run(stack: Stack<'static>) {
-    UPDATER.run(ctx(), || Net::new(stack)).await;
+pub async fn run(stack: Stack<'static>, wifi: &'static WifiManager) {
+    let device = http::device(wifi);
+    UPDATER.run(device.ctx(), || Net::new(stack)).await;
 }

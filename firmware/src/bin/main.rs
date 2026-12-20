@@ -199,7 +199,7 @@ async fn main(spawner: Spawner) -> ! {
     #[cfg(feature = "bench-pbkdf2")]
     openebus_firmware::hwsha::bench().await;
 
-    spawner.spawn(updates::run(stack).expect("spawn updates"));
+    spawner.spawn(updates::run(stack, wifi).expect("spawn updates"));
     let mac = esp_hal_wifimanager::get_efuse_mac().to_be_bytes();
     let mac = [mac[2], mac[3], mac[4], mac[5], mac[6], mac[7]];
     spawner.spawn(openebus_firmware::mqtt::run(stack, mac).expect("spawn MQTT"));

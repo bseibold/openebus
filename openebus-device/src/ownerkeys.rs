@@ -266,6 +266,11 @@ impl Store {
         critical_section::with(|cs| self.owner.borrow_ref(cs).trusted(self.definitions))
     }
 
+    /// The names of the compiled-in keys.
+    pub fn builtin_names(&self) -> &'static [&'static str] {
+        self.names
+    }
+
     /// Names in the order of [`Self::keys`].
     pub fn names(&self) -> Vec<String> {
         critical_section::with(|cs| self.owner.borrow_ref(cs).trusted_names(self.names))

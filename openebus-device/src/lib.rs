@@ -7,6 +7,7 @@
 //! - [`timing`]: arbitration timing decided in the receive interrupt
 //! - [`api`]: WebSocket API message handling
 //! - [`ws`]: the WebSocket session (framing, loop, limits) on the [`ws::Bus`]
+//! - [`device`]: the HTTP server's platform, once for every device (on the [`hal`])
 //! - [`http`]: request parsing, routing, WebSocket handshake
 //! - [`ota`]: firmware update core (upload and download)
 //! - [`updates`]: automatic updates from a server (settings, manifest, schedule)
@@ -36,6 +37,7 @@ pub mod button;
 pub mod config;
 pub mod console;
 pub mod defs;
+pub mod device;
 pub mod driver;
 pub mod hal;
 pub mod http;
