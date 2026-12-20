@@ -123,18 +123,29 @@ persistent key-value store, keys are the `hal::Key` enum), `Clock`, `Random`,
 `Crypto` (optional hardware PBKDF2), `Button`, `DefsFlash` (the flash
 partition `defs` of the downloaded device definitions: erase, write, and
 reading in place as `&'static [u8]` that the library borrows from, with the
-soundness rules in its documentation); `Hal` is all of them. State
+soundness rules in its documentation); `Hal` is all of them. `Network` is
+separate (a connection is opened per check or download and holds buffers, so
+it is `&mut`): it resolves a host name and connects, TCP or TLS, and returns
+an `embedded-io-async` stream; the stack is hardware, DNS and the connect
+timeouts live inside it. State
 such as the settings (`config::Settings`), the password and sessions
 (`auth::Login`), the owner keys (`ownerkeys::Store`), the installed device
 definitions (`defs::Store`) and the device bindings and decoded values
 (`values::Store`) lives in const-constructible structs in the device crate;
-their methods take the HAL as a parameter. The firmware supplies only the
-ESP32 implementation (`firmware/src/hal.rs`: NVS, system timer, RNG, SHA
-accelerator, button, the mapped `defs` partition) and the `static` instances;
-downloading from the update server stays in the firmware for now.
+their methods take the HAL as a parameter. So do the automatic updates
+(`updates::Updater`: settings, check, download into the OTA slot, catalog and
+definition downloads, the scheduled task and the status): the build's
+constants come in as a `updates::Config`, and what only the device knows
+(the OTA slot as an `ota::OtaSink`, the running image and its trial, the
+migration of the partition table, restarting) through the `updates::Host`
+trait and a `Ctx` of the stores. The firmware supplies only the ESP32
+implementation (`firmware/src/hal.rs`: NVS, system timer, RNG, SHA
+accelerator, button, the mapped `defs` partition, the TCP/TLS `Net`) and the
+`static` instances with thin wrappers (`firmware/src/updates.rs`).
 `hal::mem` is a RAM implementation (feature `mem`) for host tests and the
-simulator; its `defs` partition hands out a slice per image and panics if
-something would change what it handed out.
+simulator, with a `MemNet` that answers canned HTTP responses and a `MemSlot`
+as the OTA slot; its `defs` partition hands out a slice per image and panics
+if something would change what it handed out.
 
 **Safe by default.** Sending is off after installation, the default master
 address is `ff` (lowest priority), the TX pin is left unconfigured until

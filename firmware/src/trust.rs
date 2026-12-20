@@ -15,6 +15,11 @@ use crate::image::{DEFINITIONS_KEYS, TRUSTED_KEY_NAMES, TRUSTED_KEYS};
 
 static STORE: Store = Store::new(&TRUSTED_KEYS, &TRUSTED_KEY_NAMES, &DEFINITIONS_KEYS);
 
+/// The keys store, for `crate::updates`.
+pub fn store() -> &'static Store {
+    &STORE
+}
+
 /// Loads the owner keys (before the self-check runs).
 pub async fn load() {
     STORE.load(&Esp).await;

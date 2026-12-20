@@ -2,7 +2,8 @@
 //! adapter over HTTP: a signed definition of `testdata/definitions/wolf/
 //! cha.toml` is uploaded, a device bound to address 08, and the telegrams of
 //! the simulated bus (the replay of `openebus_device::replay`) decode to
-//! values. See docs/definitions.md, docs/websocket-api.md.
+//! values. See docs/definitions.md, docs/websocket-api.md. The downloads
+//! from an update server are in `updates.rs`.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -319,11 +320,11 @@ fn uploads_that_are_no_definition_are_refused() {
 }
 
 #[test]
-fn uploads_need_no_signature_downloads_are_not_simulated() {
+fn uploads_need_no_signature_and_downloads_need_a_server() {
     // docs/definitions.md: an uploaded file is accepted signed or not,
-    // whoever signed it (the user chose the file); the signature of a
-    // download is checked by the device logic's tests (downloads are not
-    // in the simulator yet)
+    // whoever signed it (the user chose the file); a download is checked
+    // against the trusted keys (tests/updates.rs), and without an update
+    // server there is none
     for file in [
         cha_image(),
         signed(&cha_image(), TRUSTED_KEY),

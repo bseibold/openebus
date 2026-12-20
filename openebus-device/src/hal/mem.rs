@@ -8,6 +8,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::{Cell, OnceCell, RefCell};
 
+mod net;
+
+pub use net::{MemNet, MemSink, MemSlot, MemStream, Request, ok};
+
 use super::{Button, Clock, Crypto, DefsFlash, FlashError, Key, Random, Storage, StoreError};
 
 /// Size of the simulated `defs` partition: the one of the 4 MB layout of
@@ -18,6 +22,7 @@ const DEFS_SECTOR: u32 = 4096;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Value {
     U8(u8),
+    U32(u32),
     Str(String),
 }
 
@@ -98,6 +103,19 @@ impl Mem {
         self.values.borrow_mut().insert(key, Value::U8(value));
     }
 
+    /// The stored word, if any.
+    pub fn word(&self, key: Key) -> Option<u32> {
+        match self.values.borrow().get(&key) {
+            Some(Value::U32(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// Puts a word in the storage directly.
+    pub fn put_u32(&self, key: Key, value: u32) {
+        self.values.borrow_mut().insert(key, Value::U32(value));
+    }
+
     /// Puts a text in the storage directly.
     pub fn put_str(&self, key: Key, value: &str) {
         self.values
@@ -121,6 +139,17 @@ impl Storage for Mem {
 
     async fn set_u8(&self, key: Key, value: u8) -> Result<(), StoreError> {
         self.write(key, Value::U8(value))
+    }
+
+    async fn get_u32(&self, key: Key) -> Option<u32> {
+        match self.values.borrow().get(&key) {
+            Some(Value::U32(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    async fn set_u32(&self, key: Key, value: u32) -> Result<(), StoreError> {
+        self.write(key, Value::U32(value))
     }
 
     async fn get_str(&self, key: Key) -> Option<String> {

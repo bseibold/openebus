@@ -49,6 +49,12 @@ impl Storage for SimHal {
     async fn set_u8(&self, key: Key, value: u8) -> Result<(), StoreError> {
         self.mem.set_u8(key, value).await
     }
+    async fn get_u32(&self, key: Key) -> Option<u32> {
+        self.mem.get_u32(key).await
+    }
+    async fn set_u32(&self, key: Key, value: u32) -> Result<(), StoreError> {
+        self.mem.set_u32(key, value).await
+    }
     async fn get_str(&self, key: Key) -> Option<String> {
         self.mem.get_str(key).await
     }

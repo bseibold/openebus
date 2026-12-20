@@ -27,6 +27,8 @@ pub mod keys;
 pub mod sector;
 #[cfg(feature = "sign")]
 pub mod sign;
+#[cfg(feature = "sign")]
+pub mod synthetic;
 #[cfg(test)]
 mod tests;
 

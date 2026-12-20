@@ -10,10 +10,13 @@
 //! accepting, drops every connection, builds new `Settings`/`Login`/`Store`
 //! instances and loads them from the same storage (sessions are gone, stored
 //! values stay), then serves again on the same listener. [`Handle::restarts`]
-//! counts the reboots that are complete.
+//! counts the reboots that are complete. An installed firmware update is
+//! the image of the boot after that.
 
 mod conn;
 mod hal;
+pub mod image;
+mod net;
 mod sim;
 pub mod ui;
 
@@ -25,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use openebus_device::hal::mem::Mem;
+use openebus_device::hal::mem::{Mem, MemSlot};
 use openebus_device::server;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -33,6 +36,7 @@ use tokio::task::JoinSet;
 
 pub use conn::SimConn;
 pub use hal::SimHal;
+pub use net::SimNet;
 pub use sim::{Sim, SimConfirm};
 
 /// What the simulator is started with.
@@ -50,9 +54,16 @@ pub struct Options {
     /// Key ids (`openebus image key-id`) trusted for device definitions
     /// besides the owner keys. The simulator has no compiled-in keys; a
     /// test that signs definitions puts its key here. Uploads need no
-    /// signature, downloads are not simulated yet, so the keys matter for
-    /// nothing yet.
+    /// signature; downloaded definitions must be signed by one of these.
     pub definitions_keys: Vec<[u8; 32]>,
+    /// Key ids trusted for firmware images, as the keys compiled into the
+    /// firmware (the fixtures of `openebus-image` in a test). Downloaded
+    /// updates must be signed by one of these or an owner key.
+    pub firmware_keys: Vec<[u8; 32]>,
+    /// The update server (`http://host[:port][/path]`; https is not
+    /// simulated) the adapter uses unless its settings name another;
+    /// `None`: no default server.
+    pub update_server: Option<String>,
 }
 
 impl Default for Options {
@@ -62,6 +73,8 @@ impl Default for Options {
             auto_button: false,
             replay_interval: Some(Duration::from_millis(openebus_device::replay::INTERVAL_MS)),
             definitions_keys: Vec::new(),
+            firmware_keys: Vec::new(),
+            update_server: None,
         }
     }
 }
@@ -103,6 +116,16 @@ impl Sim {
             let replay_interval = options.replay_interval;
             // trusted for the life of the process (the store wants 'static)
             let keys: &'static [[u8; 32]] = Box::leak(options.definitions_keys.into_boxed_slice());
+            let names: &'static [&'static str] = Box::leak(
+                (0..options.firmware_keys.len())
+                    .map(|i| &*Box::leak(format!("key {}", i + 1).into_boxed_str()))
+                    .collect::<Vec<&'static str>>()
+                    .into_boxed_slice(),
+            );
+            let firmware_keys: &'static [[u8; 32]] =
+                Box::leak(options.firmware_keys.into_boxed_slice());
+            let update_server: &'static str =
+                Box::leak(options.update_server.unwrap_or_default().into_boxed_str());
             std::thread::Builder::new()
                 .name("openebus-sim".into())
                 .spawn(move || {
@@ -115,10 +138,15 @@ impl Sim {
                         let listener = TcpListener::from_std(listener).expect("listener");
                         supervise(
                             listener,
-                            files,
-                            auto_button,
+                            Fixed {
+                                files,
+                                auto_button,
+                                firmware_keys,
+                                key_names: names,
+                                definitions_keys: keys,
+                                update_server,
+                            },
                             replay_interval,
-                            keys,
                             receiver,
                             restarts,
                         )
@@ -179,29 +207,61 @@ impl Drop for Handle {
     }
 }
 
-/// Boots, serves, reboots on request, until shut down. The storage (`Mem`)
-/// lives as long as the simulated adapter.
-async fn supervise(
-    listener: TcpListener,
+/// What does not change over reboots, besides the storage.
+struct Fixed {
     files: ui::Files,
     auto_button: bool,
-    replay_interval: Option<Duration>,
+    firmware_keys: &'static [[u8; 32]],
+    key_names: &'static [&'static str],
     definitions_keys: &'static [[u8; 32]],
+    update_server: &'static str,
+}
+
+/// Boots, serves, reboots on request, until shut down. The storage (`Mem`)
+/// and the update slot live as long as the simulated adapter; an image
+/// installed into the slot is what the next boot runs.
+async fn supervise(
+    listener: TcpListener,
+    fixed: Fixed,
+    replay_interval: Option<Duration>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     restarts: Arc<AtomicUsize>,
 ) {
-    let files = Rc::new(files);
+    let files = Rc::new(fixed.files);
     let mem = Rc::new(Mem::new());
+    let slot = MemSlot::new(image::SLOT_SIZE);
+    let mut running = Rc::new(image::initial());
+    let mut installed = false;
     let mut boots = 0;
     loop {
+        // the image an update activated is what runs now
+        if let Some(new) = slot.take_activated() {
+            running = Rc::new(new);
+            installed = true;
+        }
         let hal = SimHal::new(mem.clone());
         let boot = hal.boot();
-        let sim = Sim::boot(hal, files.clone(), auto_button, definitions_keys).await;
+        let sim = Sim::boot(
+            hal,
+            sim::Boot {
+                files: files.clone(),
+                auto_button: fixed.auto_button,
+                firmware_keys: fixed.firmware_keys,
+                key_names: fixed.key_names,
+                definitions_keys: fixed.definitions_keys,
+                update_server: fixed.update_server,
+                slot: slot.clone(),
+                image: running.clone(),
+                installed,
+            },
+        )
+        .await;
         if boots > 0 {
             restarts.fetch_add(1, Ordering::SeqCst);
         }
         boots += 1;
         let mut tasks = JoinSet::new();
+        tasks.spawn_local(sim.clone().update_task());
         if let Some(interval) = replay_interval {
             tasks.spawn_local(sim.clone().replay(interval));
         }

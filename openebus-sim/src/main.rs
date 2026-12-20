@@ -25,6 +25,39 @@ struct Args {
     /// No simulated bus: no telegrams, no values.
     #[arg(long)]
     no_replay: bool,
+    /// Default update server (http://host[:port][/path]; https is not
+    /// simulated): firmware updates and device definitions are fetched from
+    /// there.
+    #[arg(long)]
+    update_server: Option<String>,
+    /// Public key (PEM) trusted for firmware images, as the keys compiled
+    /// into the firmware; may be given more than once.
+    #[arg(long = "firmware-key")]
+    firmware_keys: Vec<PathBuf>,
+    /// Public key (PEM) trusted for device definitions; may be given more
+    /// than once.
+    #[arg(long = "definitions-key")]
+    definitions_keys: Vec<PathBuf>,
+}
+
+/// The key id of the public key in the PEM file `path`.
+fn key_id(path: &PathBuf) -> Result<[u8; 32], String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let key = openebus_image::keys::parse_public_pem(&text)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    openebus_image::keys::key_id(&key).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn key_ids(paths: &[PathBuf]) -> Vec<[u8; 32]> {
+    paths
+        .iter()
+        .map(|p| {
+            key_id(p).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(1);
+            })
+        })
+        .collect()
 }
 
 fn main() {
@@ -37,7 +70,9 @@ fn main() {
             auto_button: !args.manual_button,
             replay_interval: (!args.no_replay)
                 .then(|| std::time::Duration::from_millis(args.replay_ms.max(1))),
-            ..Options::default()
+            update_server: args.update_server,
+            firmware_keys: key_ids(&args.firmware_keys),
+            definitions_keys: key_ids(&args.definitions_keys),
         },
     ) {
         Ok(handle) => handle,

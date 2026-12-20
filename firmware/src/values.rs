@@ -26,6 +26,11 @@ use crate::hal::Esp;
 /// `openebus_device::values::Store`).
 static STORE: Store = Store::new();
 
+/// The store, for `crate::updates`.
+pub fn store() -> &'static Store {
+    &STORE
+}
+
 fn now_s() -> u32 {
     Instant::now().as_secs() as u32
 }

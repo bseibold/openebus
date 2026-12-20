@@ -175,10 +175,11 @@ clock). The web server stays plain HTTP (see [adapter.md](adapter.md));
 TLS there would cost about 40 KB RAM per connection and needs a certificate
 browsers trust.
 
-The client is written against a `Connector` trait
-(`firmware/src/updates.rs`) that turns a target (scheme, host, port) and an
-address into an `embedded-io-async` `Read + Write` stream; the `Net`
-connector returns plain TCP or, for `https://`, TLS over the same socket.
+The client is written against the `hal::Network` trait
+(`openebus-device/src/hal.rs`) that resolves a host name and turns scheme,
+host and port into an `embedded-io-async` `Read + Write` stream; the
+firmware's `Net` (`firmware/src/hal.rs`) returns plain TCP or, for
+`https://`, TLS over the same socket.
 Everything above the connector (HTTP, redirects, the update session) is shared.
 
 TLS is the firmware feature `tls` (default on): embedded-tls 0.19 (TLS 1.3
@@ -305,7 +306,9 @@ Limits:
 | `openebus-device/src/ota.rs` | the update core as a session (`OtaSession`: `feed`/`finish`) shared by the upload (`receive`) and the download; `Source::Upload` / `Source::Server{manifest, channel}` with the download policy (signature required, image equals the manifest, selected channel, newer build, secure version not lower) |
 | `openebus-device/src/updates.rs` | settings (validation, defaults), server URL, manifest, the "is it newer" decision, schedule with jitter, `Date` parsing, status types |
 | `openebus-device/src/httpclient.rs` | request and response-head parsing of the client |
-| `firmware/src/updates.rs` | the client (`Connector`, TCP + DNS), the periodic task, NVS storage (`oe_upd_auto`, `oe_upd_chan`, `oe_upd_srv`, `oe_upd_int`) |
+| `openebus-device/src/updates/` | `Updater` (state, settings in the HAL storage, check, install, catalog and definition downloads, the periodic task; `Host`, `Config`), `client` (the HTTP `get`) |
+| `firmware/src/updates.rs`, `firmware/src/hal.rs` | the build's constants and the `static` updater, the device side of `Host`, the task; `Net` (TCP + DNS, TLS), NVS keys `oe_upd_auto`, `oe_upd_chan`, `oe_upd_srv`, `oe_upd_int` (a `u32`) |
+| `openebus-sim` | the same updater on the host: plain http, a RAM slot, a reboot into the installed image (no trial), see [development.md](development.md#host-simulator) |
 | `openebus-device/src/server.rs` | `/api/updates`, `/api/updates/check`, `/api/updates/install` (the firmware's part: `firmware/src/http.rs`) |
 | `firmware-ui` | update page: auto on/off, channel, server, interval, check now, install |
 | `openebus-cli` | `image publish` |

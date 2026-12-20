@@ -4,8 +4,17 @@
 //! and sessions, settings, owner keys (and the button that confirms them),
 //! the status, the device definitions (the `defs` partition is in the
 //! [`SimHal`]'s memory and survives reboots), the device bindings and the
-//! decoded values, fed by the replay telegrams ([`Sim::replay`]). Everything
-//! else is a stub, marked `// sim: not simulated yet`.
+//! decoded values, fed by the replay telegrams ([`Sim::replay`]), and the
+//! updates: the check, the download into a RAM slot and the reboot into the
+//! new image, the catalog and the downloads of device definitions, all from
+//! an update server over plain http ([`crate::net`]). Everything else is a
+//! stub, marked `// sim: not simulated yet`.
+//!
+//! The running firmware ([`crate::image`]) is an image header with made-up
+//! metadata at first; an installed image replaces it at the next boot, and
+//! the status shows its version, build and signature. There is no trial
+//! after an update: the new image counts as confirmed at once, and
+//! nothing rolls back.
 //!
 //! The button: a confirmation (a new owner key) or a button login waits for
 //! a press, as on the adapter ([`Inner::press`], the test hook
@@ -22,34 +31,36 @@ use openebus_api::{Config, ConfigUpdate, ErrorCode};
 use openebus_device::auth::{ButtonError, Caller, Login};
 use openebus_device::config::Settings;
 use openebus_device::defs::{self, InstallOutcome, Source};
+use openebus_device::hal::mem::{MemSink, MemSlot};
 use openebus_device::hal::{Button, Clock};
 use openebus_device::mqtt::{
     MqttSettings, MqttSettingsError, MqttSettingsUpdate, MqttState, MqttStatus,
 };
-use openebus_device::ota::{Confirm, OtaError, OtaParams};
+use openebus_device::ota::{Confirm, OtaError, OtaParams, Running};
 use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, Store};
 use openebus_device::replay::Replay;
 use openebus_device::secureboot::SecureBootState;
-use openebus_device::selfcheck::SignatureStatus;
+use openebus_device::selfcheck::{self, SignatureStatus};
 use openebus_device::server::{
     ButtonLoginError, PasswordError, PasswordOp, Platform, RequestError, SaveError,
 };
 use openebus_device::session;
 use openebus_device::status::StatusInfo;
-use openebus_device::updates::{SettingsUpdate, UpdatesStatus};
+use openebus_device::updates::{self, Ctx, Host, SettingsUpdate, Updater, UpdatesStatus};
 use openebus_device::values::{self, DeviceSetting, DevicesError, SetError};
+use openebus_image::Metadata;
 use tokio::sync::Notify;
 
 use crate::conn::SimConn;
 use crate::hal::SimHal;
+use crate::image;
+use crate::net::SimNet;
 use crate::ui::Files;
 
 /// How long a confirmation waits for the press (as on the adapter).
 const CONFIRM_MS: u64 = 60_000;
 /// Delay of the automatic press of a button login.
 const AUTO_LOGIN_PRESS: Duration = Duration::from_millis(300);
-
-const NOT_YET: &str = "not in the simulator yet";
 
 /// The state of one boot; shared by the connection tasks.
 pub struct Inner {
@@ -59,6 +70,14 @@ pub struct Inner {
     owners: Store,
     defs: defs::Store,
     values: values::Store,
+    updater: Updater,
+    /// The inactive app slot, which outlives the boot.
+    slot: Rc<MemSlot>,
+    /// The running image (at first only its header).
+    image: Rc<Vec<u8>>,
+    /// An update installed it (there is a signature to check).
+    installed: bool,
+    signature: SignatureStatus,
     files: Rc<Files>,
     auto_button: bool,
     /// A press confirmed the waiting confirmation.
@@ -69,6 +88,36 @@ pub struct Inner {
 }
 
 impl Inner {
+    fn ctx(&self) -> Ctx<'_, SimHal, Inner> {
+        Ctx {
+            hal: &self.hal,
+            host: self,
+            defs: &self.defs,
+            values: &self.values,
+            owners: &self.owners,
+        }
+    }
+
+    /// The self-check of the installed image, as the firmware does it at
+    /// boot: is it signed by a key it trusts?
+    fn check_signature(&self) -> SignatureStatus {
+        let Some(block) = image::block_of(&self.image) else {
+            return SignatureStatus::Mismatch;
+        };
+        selfcheck::check_image(
+            &block,
+            &self.owners.keys(),
+            image::SLOT_SIZE as usize,
+            4096,
+            |at, buf| {
+                self.image
+                    .get(at..at + buf.len())
+                    .map(|bytes| buf.copy_from_slice(bytes))
+                    .ok_or(())
+            },
+        )
+    }
+
     /// A short press of the button: confirms what waits for it, else a
     /// pending button login.
     pub fn press(&self) {
@@ -81,25 +130,74 @@ impl Inner {
     }
 }
 
+/// What a boot starts from, besides the storage.
+pub(crate) struct Boot {
+    pub files: Rc<Files>,
+    pub auto_button: bool,
+    /// Compiled-in trust: the keys of firmware images and their names, and
+    /// those of device definitions.
+    pub firmware_keys: &'static [[u8; 32]],
+    pub key_names: &'static [&'static str],
+    pub definitions_keys: &'static [[u8; 32]],
+    /// The default update server (empty: none).
+    pub update_server: &'static str,
+    pub slot: Rc<MemSlot>,
+    pub image: Rc<Vec<u8>>,
+    pub installed: bool,
+}
+
+/// The build's constants of the simulated adapter.
+fn updater_config(update_server: &'static str) -> updates::Config {
+    updates::Config {
+        default_server: update_server,
+        default_channel: image::CHANNEL,
+        board: image::BOARD,
+        user_agent: concat!("openebus-sim/", env!("CARGO_PKG_VERSION")),
+        first_check_secs: 300,
+        hour_secs: 3600,
+    }
+}
+
+/// Milliseconds since the first call (the OTA session logs how long a
+/// verification took).
+fn process_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+
 /// One boot of the simulated adapter.
 #[derive(Clone)]
 pub struct Sim(pub(crate) Rc<Inner>);
 
 impl Sim {
     /// Boots: fresh state loaded from the storage in `hal`.
-    pub(crate) async fn boot(
-        hal: SimHal,
-        files: Rc<Files>,
-        auto_button: bool,
-        definitions_keys: &'static [[u8; 32]],
-    ) -> Self {
+    pub(crate) async fn boot(hal: SimHal, boot: Boot) -> Self {
+        let Boot {
+            files,
+            auto_button,
+            firmware_keys,
+            key_names,
+            definitions_keys,
+            update_server,
+            slot,
+            image,
+            installed,
+        } = boot;
         let inner = Inner {
             hal,
             settings: Settings::new(),
             login: Login::new(),
-            owners: Store::new(&[], &[], definitions_keys),
+            owners: Store::new(firmware_keys, key_names, definitions_keys),
             defs: defs::Store::new(openebus_library::BASE),
             values: values::Store::new(),
+            updater: Updater::new(updater_config(update_server)),
+            slot,
+            image,
+            installed,
+            signature: SignatureStatus::Unsigned,
             files,
             auto_button,
             pressed: Cell::new(false),
@@ -114,7 +212,19 @@ impl Sim {
         // bindings are bound against the library
         inner.defs.init(&inner.hal);
         inner.values.load(&inner.hal, &inner.defs).await;
+        inner.updater.load(&inner.hal).await;
+        let mut inner = inner;
+        if inner.installed {
+            inner.signature = inner.check_signature();
+        }
         Sim(Rc::new(inner))
+    }
+
+    /// The update task: the scheduled checks and the commands of the web
+    /// interface. Runs until dropped.
+    pub(crate) async fn update_task(self) {
+        let inner = &*self.0;
+        inner.updater.run(inner.ctx(), || SimNet).await;
     }
 
     /// Feeds the replay telegrams (`openebus_device::replay`: the Wolf CHA
@@ -176,6 +286,60 @@ impl Confirm for SimConfirm {
         } else {
             Err(OtaError::NotConfirmed)
         }
+    }
+}
+
+/// What the updater needs of the simulated adapter: the RAM slot, no trial
+/// (an installed image is confirmed at once), no migration, no bus clients.
+impl Host for Inner {
+    type Sink = MemSink;
+
+    fn open_sink(&self) -> Option<MemSink> {
+        self.slot.open()
+    }
+
+    fn running<'a>(
+        &'a self,
+        trusted: &'a [[u8; 32]],
+        secure_boot: Option<&'a SecureBootState>,
+    ) -> Running<'a> {
+        Running {
+            metadata: Metadata::parse(&self.image).expect("the running image has metadata"),
+            trusted_keys: trusted,
+            secure_boot,
+            secure_version: openebus_image::secure_version(&self.image).unwrap_or(0),
+            slot_size: image::SLOT_SIZE,
+            now_ms: process_ms,
+        }
+    }
+
+    fn secure_boot(&self) -> Option<SecureBootState> {
+        None
+    }
+
+    fn rolled_back(&self) -> Option<u64> {
+        None
+    }
+
+    fn trial_remaining(&self) -> Option<u64> {
+        None
+    }
+
+    fn migrating(&self) -> bool {
+        false
+    }
+
+    fn last_client_send_secs(&self) -> Option<u64> {
+        None
+    }
+
+    fn heap_free(&self) -> usize {
+        0
+    }
+
+    /// A reboot: tells the supervisor, which boots the installed image.
+    async fn restart(&self) {
+        self.restart.notify_one();
     }
 }
 
@@ -263,43 +427,47 @@ impl Platform<SimConn> for Sim {
     // --- status ---
     fn with_status<R>(&self, f: impl FnOnce(&StatusInfo<'_>) -> R) -> R {
         let secure_boot = SecureBootState::off();
-        let info = StatusInfo {
-            version: env!("CARGO_PKG_VERSION"),
-            commit: "sim",
-            build: "sim",
-            board: "sim",
-            board_id: "sim",
-            channel: "dev",
-            dirty: false,
-            build_time: 0,
-            secure_version: 0,
-            signature: SignatureStatus::Unsigned,
-            trusted_names: &[],
-            trusted_keys: &[],
-            secure_boot: &secure_boot,
-            chip_signed: None,
-            uptime_secs: self.0.hal.now_ms() / 1000,
-            ip: std::net::Ipv4Addr::LOCALHOST,
-            rssi: None,
-            free_heap: 0,
-            heap_total: 0,
-            heap_peak: 0,
-            stack_total: 0,
-            stack_peak: 0,
-            ram_total: 0,
-            image_size: None,
-            slot_size: None,
-            flash_size: 0,
-            tx_rest_ok: None,
-            config: self.0.settings.get(),
-            bus: Default::default(),
-            losses: Default::default(),
-            arbitration: openebus_device::timing::ArbitrationStats::new(),
-            log_port: 0,
-            updates: self.updates(),
-            rollback: Default::default(),
-        };
-        f(&info)
+        let metadata = Metadata::parse(&self.0.image).expect("the running image has metadata");
+        let build = image::build_id(metadata.build_time);
+        self.0.owners.with_keys(|trusted_keys, trusted_names| {
+            let info = StatusInfo {
+                version: metadata.version,
+                commit: metadata.commit,
+                build: &build,
+                board: image::BOARD,
+                board_id: metadata.board,
+                channel: metadata.channel,
+                dirty: metadata.dirty(),
+                build_time: metadata.build_time,
+                secure_version: openebus_image::secure_version(&self.0.image).unwrap_or(0),
+                signature: self.0.signature,
+                trusted_names,
+                trusted_keys,
+                secure_boot: &secure_boot,
+                chip_signed: None,
+                uptime_secs: self.0.hal.now_ms() / 1000,
+                ip: std::net::Ipv4Addr::LOCALHOST,
+                rssi: None,
+                free_heap: 0,
+                heap_total: 0,
+                heap_peak: 0,
+                stack_total: 0,
+                stack_peak: 0,
+                ram_total: 0,
+                image_size: self.0.installed.then_some(self.0.image.len() as u32),
+                slot_size: Some(image::SLOT_SIZE),
+                flash_size: 0,
+                tx_rest_ok: None,
+                config: self.0.settings.get(),
+                bus: Default::default(),
+                losses: Default::default(),
+                arbitration: openebus_device::timing::ArbitrationStats::new(),
+                log_port: 0,
+                updates: self.updates(),
+                rollback: Default::default(),
+            };
+            f(&info)
+        })
     }
 
     fn ssid(&self) -> Option<String> {
@@ -385,25 +553,21 @@ impl Platform<SimConn> for Sim {
         self.0.hal.confirm_waiting_ms()
     }
 
-    // --- automatic updates ---
+    // --- automatic updates (real) ---
     fn updates(&self) -> UpdatesStatus {
-        // sim: not simulated yet
-        UpdatesStatus::default()
+        self.0.updater.status()
     }
 
-    async fn set_updates(&self, _update: &SettingsUpdate) -> Result<UpdatesStatus, String> {
-        // sim: not simulated yet
-        Err(NOT_YET.into())
+    async fn set_updates(&self, update: &SettingsUpdate) -> Result<UpdatesStatus, String> {
+        self.0.updater.set_settings(&self.0.hal, update).await
     }
 
     async fn check_updates(&self) -> Result<UpdatesStatus, RequestError> {
-        // sim: not simulated yet
-        Err(RequestError::NoServer)
+        self.0.updater.check_now(&self.0.hal).await
     }
 
     fn install_update(&self) -> Result<(), RequestError> {
-        // sim: not simulated yet
-        Err(RequestError::NoServer)
+        self.0.updater.install_now(&*self.0)
     }
 
     // --- values and device definitions (real) ---
@@ -429,18 +593,18 @@ impl Platform<SimConn> for Sim {
             .map_err(|e| match e {
                 SetError::Invalid(e) => SaveError::Invalid(e),
                 SetError::Storage => SaveError::Storage,
-            })
-        // sim: no download of the types that are not installed
+            })?;
+        // fetches the types that are not installed yet
+        self.0.updater.request_missing(&self.0.defs, &self.0.values);
+        Ok(())
     }
 
     fn catalog_stale(&self) -> bool {
-        // there is no update server in the simulator: no catalog to fetch
-        false
+        self.0.defs.catalog_stale(&self.0.hal)
     }
 
     async fn fetch_catalog(&self) -> Result<(), RequestError> {
-        // sim: not simulated yet (never asked while `catalog_stale` is false)
-        Err(RequestError::NoServer)
+        self.0.updater.catalog_now(&self.0.hal).await
     }
 
     fn library_json(&self) -> String {
@@ -466,9 +630,8 @@ impl Platform<SimConn> for Sim {
         Ok(outcome)
     }
 
-    fn download_definitions(&self, _types: Vec<String>) -> Result<(), RequestError> {
-        // sim: not simulated yet
-        Err(RequestError::NoServer)
+    fn download_definitions(&self, types: Vec<String>) -> Result<(), RequestError> {
+        self.0.updater.definitions_now(types)
     }
 
     fn remove_definition(&self, name: &str) -> Result<(), String> {

@@ -26,6 +26,13 @@ pub enum Key {
     OwnerKeys,
     /// The devices bound to addresses (JSON text, `values::DeviceSetting`).
     Devices,
+    /// The settings of the automatic updates (`updates::Settings`): on or
+    /// off (`u8`), the channel and the server (text, absent: the build's
+    /// default) and the check interval in hours (`u32`).
+    UpdatesAuto,
+    UpdatesChannel,
+    UpdatesServer,
+    UpdatesInterval,
 }
 
 /// A value could not be stored.
@@ -44,6 +51,8 @@ impl core::fmt::Display for StoreError {
 pub trait Storage {
     async fn get_u8(&self, key: Key) -> Option<u8>;
     async fn set_u8(&self, key: Key, value: u8) -> Result<(), StoreError>;
+    async fn get_u32(&self, key: Key) -> Option<u32>;
+    async fn set_u32(&self, key: Key, value: u32) -> Result<(), StoreError>;
     async fn get_str(&self, key: Key) -> Option<String>;
     async fn set_str(&self, key: Key, value: &str) -> Result<(), StoreError>;
     /// Removes a value (removing a missing one is fine).
@@ -80,6 +89,49 @@ pub trait Button {
     /// Milliseconds a confirmation (an upload or a new owner key) still
     /// waits for the press.
     fn confirm_waiting_ms(&self) -> Option<u64>;
+}
+
+/// Why a connection to a server could not be made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetError {
+    /// Not possible with this build or device (the message says why, e.g.
+    /// `https://` without TLS).
+    Unsupported(&'static str),
+    /// The TLS handshake failed (the server must speak TLS 1.3).
+    Tls,
+    /// The name was not found.
+    Dns,
+    /// The server refused or could not be reached.
+    Connect,
+    /// DNS, the connection or the handshake took too long.
+    Timeout,
+}
+
+/// Outgoing connections (the update client). The network stack is
+/// hardware: the name is resolved inside [`Self::connect`], and the
+/// implementation applies the connect and I/O timeouts of a connection
+/// (the device uses 15 s to resolve and connect, 20 s without data). The
+/// buffers of a connection may live in the implementation, so a
+/// connection borrows it: one at a time, and `connect` is called again for
+/// the next.
+#[allow(async_fn_in_trait, reason = "used with concrete types only")]
+pub trait Network {
+    /// A connected byte stream: TCP, or TLS over TCP for `https://`. Closed
+    /// (aborted) when dropped.
+    type Stream<'a>: embedded_io_async::Read + embedded_io_async::Write
+    where
+        Self: 'a;
+
+    /// Connects to `host:port` (`host` is a name or an IPv4 address); with
+    /// `https` TLS 1.3 follows, without verifying the server's certificate
+    /// (what the device downloads is signed) and with `host` as the server
+    /// name unless it is an address.
+    async fn connect<'a>(
+        &'a mut self,
+        host: &str,
+        port: u16,
+        https: bool,
+    ) -> Result<Self::Stream<'a>, NetError>;
 }
 
 /// The flash partition `defs` could not be read or written.

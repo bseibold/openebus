@@ -83,7 +83,14 @@ cargo run -p openebus-sim -- --ui firmware-ui/dist   # http://127.0.0.1:8080
 ```
 
 `--listen <addr>` changes the address, `--manual-button` stops the simulated
-owner from pressing the button by itself. Real, with the device crate's own
+owner from pressing the button by itself, `--update-server <url>` sets the
+default update server (`http://host[:port][/path]`; https gives the error
+"https is not simulated"), `--firmware-key <pem>` and `--definitions-key
+<pem>` (repeatable) name the public keys trusted for firmware images and for
+downloaded device definitions (the simulator has no compiled-in keys; the
+fixtures of `openebus-image/tests/fixtures/keys` do for a try-out, together
+with a server directory made by `openebus image publish --server-dir`, board
+`sim`, chip id 5). Real, with the device crate's own
 logic on an in-memory "flash": login, password and sessions, settings, owner
 keys (adding one needs the button: confirmed by the simulated owner, or in
 tests by `Handle::press_button`), the status (board `sim`), the device
@@ -95,12 +102,27 @@ firmware's `test-replay` hook (`openebus_device::replay`, a Wolf CHA at
 address 08), one every 2 s (`--replay-ms <ms>`, `--no-replay`; `Options::
 replay_interval` in tests). A reboot (`POST /api/reboot`) drops all
 connections and sessions and loads the state from the same storage again.
-Stubs, to be replaced step by step: downloading definitions and the catalog
-of the update server (`catalog` is always false), updates, MQTT, WiFi,
-firmware upload and the WebSocket API (each is marked `// sim: not simulated
-yet` in `openebus-sim/src/sim.rs`). Its tests (`openebus-sim/tests/`) speak
-real HTTP to it; `definitions.rs` builds the image of
-`testdata/definitions/wolf/cha.toml` as `openebus definitions build` does.
+
+Updates are real (`openebus_device::updates::Updater`, over `Options::
+update_server` and plain-http connections on tokio sockets): the settings,
+the check, the install, the catalog (`/api/library`) and the downloads of the
+definitions of bound devices (`Options::definitions_keys` are the trusted
+keys). The simulator is board `sim` (chip id 5, channel `dev`, a first image
+that is only a header with made-up metadata, `openebus_sim::image`) and
+trusts the keys of `Options::firmware_keys` besides owner keys, with the
+rules of the device (signature required, image equal to its manifest, the
+selected channel, newer build). An install writes the image into a RAM
+"slot" (`MemSlot`) and restarts: the next boot runs it, and the status shows
+its version, commit, build, build time, size and signature (checked at that
+boot). There is no trial after an install: the new image counts as
+confirmed at once and nothing rolls back (`firmware.trial` stays `null`).
+Stubs, to be replaced step by step: MQTT, WiFi, firmware upload and the
+WebSocket API (each is marked `// sim: not simulated yet` in
+`openebus-sim/src/sim.rs`). Its tests (`openebus-sim/tests/`) speak real
+HTTP to it; `definitions.rs` builds the image of
+`testdata/definitions/wolf/cha.toml` as `openebus definitions build` does,
+`updates.rs` runs a small update server of its own and builds signed images
+with `openebus_image::synthetic`.
 
 ## Firmware
 

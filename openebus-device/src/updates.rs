@@ -1,13 +1,20 @@
 //! Automatic firmware updates from a server (design: `docs/updates.md`):
 //! settings, server URL, manifest, the "is it newer" decision, the schedule
-//! and the status. Hardware independent; the HTTP client, the periodic task
-//! and the storage are in `firmware/src/updates.rs`, the checks of the
-//! downloaded image in [`crate::ota`] ([`crate::ota::Source::Server`]).
+//! and the status. Hardware independent. The state and the task are the
+//! [`Updater`] (on the HAL; the firmware's `firmware/src/updates.rs` and the
+//! simulator only add the hardware), the HTTP client is in [`client`], the
+//! checks of the downloaded image in [`crate::ota`]
+//! ([`crate::ota::Source::Server`]).
 
 use alloc::format;
 use alloc::string::{String, ToString};
 
 use serde::{Deserialize, Serialize};
+
+pub mod client;
+mod updater;
+
+pub use updater::{Config, Ctx, Host, Updater, missing_types};
 
 /// Check interval if not set (hours).
 pub const DEFAULT_INTERVAL_H: u32 = 24;
