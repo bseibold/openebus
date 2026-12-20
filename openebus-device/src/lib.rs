@@ -47,6 +47,7 @@ pub mod rollback;
 pub mod rtcmem;
 pub mod secureboot;
 pub mod selfcheck;
+pub mod server;
 pub mod session;
 pub mod status;
 pub mod timing;

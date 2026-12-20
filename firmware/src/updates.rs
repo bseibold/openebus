@@ -217,38 +217,7 @@ pub async fn set_settings(update: &SettingsUpdate) -> Result<UpdatesStatus, Stri
 // ---------------------------------------------------------------------------
 // Requests from the web interface
 
-/// Why a check or install cannot start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestError {
-    /// A check or download is already running.
-    Busy,
-    /// No server configured.
-    NoServer,
-    /// The task did not answer in time.
-    Timeout,
-    /// A new firmware is on trial (seconds it runs at most still).
-    Trial(u64),
-}
-
-impl RequestError {
-    pub fn status(&self) -> &'static str {
-        match self {
-            Self::Busy => "409 Conflict",
-            Self::NoServer => "400 Bad Request",
-            Self::Timeout => "504 Gateway Timeout",
-            Self::Trial(_) => "409 Conflict",
-        }
-    }
-
-    pub fn message(&self) -> String {
-        match self {
-            Self::Busy => "an update check or download is already running".into(),
-            Self::NoServer => SettingsError::NoServer.message().into(),
-            Self::Timeout => "the check takes too long, see the status".into(),
-            Self::Trial(secs) => crate::rollback::trial_refusal(*secs),
-        }
-    }
-}
+pub use openebus_device::server::RequestError;
 
 #[derive(Clone)]
 enum Command {

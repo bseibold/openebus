@@ -198,18 +198,7 @@ pub fn free_bytes() -> u32 {
     u32::from(sectors) * store::SECTOR
 }
 
-/// What an install did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InstallOutcome {
-    Installed {
-        name: String,
-        bytes: u32,
-    },
-    /// This version is installed already.
-    Unchanged {
-        name: String,
-    },
-}
+pub use openebus_device::defs::InstallOutcome;
 
 /// An install or removal is running.
 pub fn busy() -> bool {

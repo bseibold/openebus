@@ -15,7 +15,7 @@ use embassy_time::{Instant, Timer};
 use esp_hal_wifimanager::Key;
 use log::{info, warn};
 use openebus_api::auth as proto;
-use openebus_device::auth::{self, KeyError, PasswordError, Stored};
+use openebus_device::auth::{self, KeyError, Stored};
 use openebus_device::session::{self, ButtonBusy, Id, Info, Sessions, Via};
 use sha2::{Digest, Sha256};
 
@@ -305,54 +305,8 @@ pub fn session_active(id: &Id) -> bool {
     sessions(|s| s.is_active(id, now_ms()))
 }
 
-/// A password operation (`POST /api/password`, the console).
-pub enum PasswordOp {
-    /// Sealed with the current key: proves the current password.
-    Change {
-        nonce: String,
-        iterations: u32,
-        salt: String,
-        key: String,
-        mac: String,
-    },
-    /// A new key, unprotected.
-    Key {
-        iterations: u32,
-        salt: String,
-        key: String,
-    },
-    /// A new password in plain text (the adapter derives the key).
-    Plain(String),
-    /// Remove the password: with a login proof (nonce, proof), or without.
-    Remove(Option<(String, String)>),
-}
-
-/// Why the password was not changed.
-#[derive(Debug)]
-pub enum SetError {
-    /// Not allowed for this caller (`403`).
-    Forbidden(&'static str),
-    /// Invalid input (`400`).
-    Invalid(String),
-    /// NVS unavailable or write failed.
-    Storage,
-}
-
-impl core::fmt::Display for SetError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Forbidden(why) => write!(f, "{why}"),
-            Self::Invalid(why) => write!(f, "{why}"),
-            Self::Storage => write!(f, "could not be saved"),
-        }
-    }
-}
-
-impl From<PasswordError> for SetError {
-    fn from(e: PasswordError) -> Self {
-        Self::Invalid(e.to_string())
-    }
-}
+/// A password operation and why it failed (`openebus_device::server`).
+pub use openebus_device::server::{PasswordError as SetError, PasswordOp};
 
 const NEED_CURRENT: &str =
     "changing the password needs the current one (or a button login): use `change`";

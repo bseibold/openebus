@@ -1,12 +1,6 @@
 //! The web interface's files, embedded by `build.rs` (gzipped where smaller).
 
-/// One embedded file.
-pub struct File {
-    pub content_type: &'static str,
-    /// `data` is gzip-compressed (sent with `Content-Encoding: gzip`).
-    pub gzip: bool,
-    pub data: &'static [u8],
-}
+pub use openebus_device::server::File;
 
 include!(concat!(env!("OUT_DIR"), "/ui_files.rs"));
 

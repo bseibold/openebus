@@ -276,8 +276,11 @@ check passed; until then a restart switches it off again.
 - **WiFi**: a patched copy of esp-hal-wifimanager connects to the saved
   network or opens the setup access point `openebus-XXXXXX` with a captive
   portal. The network is stored in NVS.
-- **HTTP**: own minimal HTTP/1.1 server (`openebus_device::http` parses and
-  routes, `firmware/src/http.rs` serves). Static files of the web interface
+- **HTTP**: own minimal HTTP/1.1 server. `openebus_device::http` parses and
+  routes, `openebus_device::server` answers every request (password,
+  bodies, errors) through the `Platform` trait, which `firmware/src/http.rs`
+  implements (and accepts the connections); its host tests run every route
+  against a fake device. Static files of the web interface
   are embedded gzipped by `firmware/build.rs`.
 - **WebSocket**: `edge-ws` for framing; message handling in
   `openebus_device::api`. Each session subscribes to the `EVENTS` channel; a

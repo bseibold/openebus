@@ -475,9 +475,7 @@ pub fn trial_remaining() -> Option<u64> {
 
 /// The answer text for a request refused because of the trial.
 pub fn trial_refusal(secs: u64) -> String {
-    alloc::format!(
-        "the new firmware is still being checked (at most {secs} s more), try again afterwards"
-    )
+    openebus_device::server::trial_refusal(secs)
 }
 
 /// Trial and last rollback for the status.

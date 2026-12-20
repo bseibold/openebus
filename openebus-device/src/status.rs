@@ -636,7 +636,7 @@ impl Losses {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::DEFAULT;
 
@@ -955,7 +955,7 @@ mod tests {
         }
     }
 
-    fn base_info(secure_boot: &SecureBootState) -> StatusInfo<'_> {
+    pub(crate) fn base_info(secure_boot: &SecureBootState) -> StatusInfo<'_> {
         StatusInfo {
             version: "1",
             commit: "c",

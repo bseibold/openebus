@@ -263,6 +263,19 @@ pub fn next_seq(records: &[Record]) -> u32 {
         .map_or(1, |s| s.wrapping_add(1).max(1))
 }
 
+/// What installing a definition file did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallOutcome {
+    Installed {
+        name: String,
+        bytes: u32,
+    },
+    /// This version is installed already.
+    Unchanged {
+        name: String,
+    },
+}
+
 /// Whether `name` is a plausible type name (`maker/type`: a-z, 0-9, `-`,
 /// `_`, one `/`): safe in a server path.
 pub fn valid_type_name(name: &str) -> bool {

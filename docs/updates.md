@@ -306,7 +306,7 @@ Limits:
 | `openebus-device/src/updates.rs` | settings (validation, defaults), server URL, manifest, the "is it newer" decision, schedule with jitter, `Date` parsing, status types |
 | `openebus-device/src/httpclient.rs` | request and response-head parsing of the client |
 | `firmware/src/updates.rs` | the client (`Connector`, TCP + DNS), the periodic task, NVS storage (`oe_upd_auto`, `oe_upd_chan`, `oe_upd_srv`, `oe_upd_int`) |
-| `firmware/src/http.rs` | `/api/updates`, `/api/updates/check`, `/api/updates/install` |
+| `openebus-device/src/server.rs` | `/api/updates`, `/api/updates/check`, `/api/updates/install` (the firmware's part: `firmware/src/http.rs`) |
 | `firmware-ui` | update page: auto on/off, channel, server, interval, check now, install |
 | `openebus-cli` | `image publish` |
 
