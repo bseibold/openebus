@@ -5,6 +5,7 @@
   import { api, ApiError, upload } from "../lib/api";
   import { crc32 } from "../lib/crc32";
   import { device } from "../lib/device.svelte";
+  import { onRestart, trackDirty } from "../lib/restart.svelte";
   import { t, i18n } from "../lib/i18n.svelte";
   import { uptime } from "../lib/format";
   import type { Updates } from "../lib/api";
@@ -69,20 +70,37 @@
   const intervalOk = $derived(Number.isInteger(intervalH) && intervalH >= 1 && intervalH <= 168);
   const working = $derived(updBusy || !!up?.busy);
 
+  /** The form as last filled from the adapter. */
+  let filled = $state("");
+  let stale = $state(false);
+  const fields = () => JSON.stringify([auto, channelChoice, customChannel, server, intervalH]);
+  const dirty = $derived(filled !== "" && fields() !== filled);
+  function fill(u: Updates) {
+    auto = u.auto;
+    if (CHANNELS.includes(u.channel)) channelChoice = u.channel;
+    else {
+      channelChoice = "custom";
+      customChannel = u.channel;
+    }
+    server = u.server_setting;
+    intervalH = u.interval_h;
+    filled = fields();
+    stale = false;
+  }
   $effect(() => {
     const u = up;
     if (u && !loaded) {
       loaded = true;
-      auto = u.auto;
-      if (CHANNELS.includes(u.channel)) channelChoice = u.channel;
-      else {
-        channelChoice = "custom";
-        customChannel = u.channel;
-      }
-      server = u.server_setting;
-      intervalH = u.interval_h;
+      fill(u);
     }
   });
+  onRestart(() => {
+    if (dirty) stale = true;
+    else if (up) fill(up);
+  });
+  trackDirty("update.auto", () => dirty);
+  // an upload running, or a file chosen for one
+  trackDirty("update.firmware", () => busy || !!files?.length);
 
   function fail(e: unknown) {
     if (e instanceof ApiError && e.status === 401) void device.refresh();
@@ -103,6 +121,7 @@
       });
       updMessage = { ok: true, text: t("updates.saved") };
       await device.refresh();
+      if (device.status) fill(device.status.updates);
     } catch (err) {
       fail(err);
       auto = up?.auto ?? false;
@@ -275,6 +294,7 @@
             {up.busy === "downloading" ? t("updates.downloading") : t("updates.checking")}
           </p>
         {/if}
+        {#if stale}<p class="banner" role="status">{t("app.stale_form")}</p>{/if}
         {#if updMessage}<p class="banner {updMessage.ok ? 'ok' : 'bad'}" role={updMessage.ok ? "status" : "alert"}>
             {updMessage.text}
           </p>{/if}

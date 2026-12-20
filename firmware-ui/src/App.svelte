@@ -38,6 +38,11 @@
     return () => device.stop();
   });
 
+  // A new firmware brings its own web interface: load it, unless a form has unsaved changes.
+  $effect(() => {
+    if (device.newFirmware && !device.editing) location.reload();
+  });
+
   $effect(() => {
     document.title = `${routeLabel(router.route.name)} · openebus`;
   });
@@ -104,6 +109,12 @@
 <main id="content" tabindex="-1" bind:this={main}>
   {#if device.error}
     <p class="banner bad" role="alert">{t("app.unreachable", { error: device.error })}</p>
+  {/if}
+  {#if device.newFirmware}
+    <p class="banner" role="status">
+      {t("app.new_firmware")}
+      <button type="button" class="small" onclick={() => location.reload()}>{t("app.reload")}</button>
+    </p>
   {/if}
   {#if sessionLeft !== null}
     <p class="banner" role="status">{t("app.button_session", { time: minutesSeconds(sessionLeft) })}</p>

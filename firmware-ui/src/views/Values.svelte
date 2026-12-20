@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { onRestart, trackDirty } from "../lib/restart.svelte";
   import Card from "../components/Card.svelte";
   import LoginForm from "../components/LoginForm.svelte";
   import { api, ApiError } from "../lib/api";
@@ -56,8 +57,7 @@
     }
   }
 
-  onMount(() => {
-    void load();
+  function loadLibrary() {
     api
       .library()
       .then((l) => {
@@ -65,6 +65,14 @@
         noCatalog = l.catalog === false;
       })
       .catch(() => {});
+  }
+  // after a restart the adapter may know other types (definitions removed or installed)
+  onRestart(loadLibrary);
+  trackDirty("values.devices", () => editing);
+
+  onMount(() => {
+    void load();
+    loadLibrary();
     const timer = setInterval(() => void load(), REFRESH_MS);
     return () => clearInterval(timer);
   });

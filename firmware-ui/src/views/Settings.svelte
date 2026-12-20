@@ -9,6 +9,7 @@
   import { uptime } from "../lib/format";
   import { i18n } from "../lib/i18n.svelte";
   import { device } from "../lib/device.svelte";
+  import { onRestart, trackDirty } from "../lib/restart.svelte";
   import { keyFor, proofFor } from "../lib/session.svelte";
   import {
     DEFAULT_ITERATIONS,
@@ -25,20 +26,30 @@
 
   type Message = { ok: boolean; text: string } | null;
 
-  // --- eBUS settings, filled from the status once ---
+  // --- eBUS settings, filled from the status once (and after a restart) ---
   let address = $state("");
   let txEnabled = $state(false);
   let lockout = $state(3);
   let retries = $state(3);
   let loaded = false;
+  /** The form as last filled from the adapter. */
+  let ebusFilled = $state("");
+  const ebusFields = () => JSON.stringify([address, txEnabled, lockout, retries]);
+  const ebusDirty = $derived(ebusFilled !== "" && ebusFields() !== ebusFilled);
+  let ebusStale = $state(false);
+  function fillEbus(c: { address: string; tx_enabled: boolean; lockout: number; retries: number }) {
+    address = c.address;
+    txEnabled = c.tx_enabled;
+    lockout = c.lockout;
+    retries = c.retries;
+    ebusFilled = ebusFields();
+    ebusStale = false;
+  }
   $effect(() => {
     const c = device.status?.config;
     if (c && !loaded) {
       loaded = true;
-      address = c.address;
-      txEnabled = c.tx_enabled;
-      lockout = c.lockout;
-      retries = c.retries;
+      fillEbus(c);
     }
   });
   let ebusMessage = $state<Message>(null);
@@ -65,6 +76,9 @@
   const MQTT_REFRESH_MS = 5000;
   let mqtt = $state<Mqtt | null>(null);
   let mqttForm = false;
+  /** The form as last filled from the adapter. */
+  let mqttFilled = $state("");
+  let mqttStale = $state(false);
   let mqttEnabled = $state(false);
   let mqttHost = $state("");
   let mqttPort = $state(1883);
@@ -104,7 +118,43 @@
     mqttCa = "";
     mqttPassword = "";
     mqttRemovePassword = false;
+    mqttFilled = mqttFields();
+    mqttStale = false;
   }
+  function mqttFields(): string {
+    return JSON.stringify([
+      mqttEnabled,
+      mqttHost,
+      mqttPort,
+      mqttUser,
+      mqttPassword,
+      mqttRemovePassword,
+      mqttBase,
+      mqttDiscovery,
+      mqttPrefix,
+      mqttClientId,
+      mqttTls,
+      mqttCa,
+    ]);
+  }
+  const mqttDirty = $derived(mqttFilled !== "" && mqttFields() !== mqttFilled);
+
+  // a restart (a factory reset, say) may have changed the settings: fill the
+  // forms again, unless they hold unsaved changes
+  onRestart(() => {
+    const c = device.status?.config;
+    if (ebusDirty) ebusStale = true;
+    else if (c) fillEbus(c);
+    if (mqttDirty) mqttStale = true;
+    else {
+      mqttForm = false;
+      void loadMqtt();
+    }
+  });
+  trackDirty("settings.ebus", () => ebusDirty);
+  trackDirty("settings.mqtt", () => mqttDirty);
+  trackDirty("settings.wifi", () => ssid !== "" || wifiPassword !== "");
+  trackDirty("settings.password", () => currentPassword !== "" || newPassword !== "" || repeat !== "");
 
   async function loadMqtt() {
     if (device.locked) return;
@@ -189,7 +239,7 @@
         lockout,
         retries,
       });
-      address = c.address;
+      fillEbus(c);
       ebusMessage = { ok: true, text: t("settings.saved") };
       await device.refresh();
     } catch (err) {
@@ -344,6 +394,7 @@
           <input type="number" min="0" max="25" bind:value={retries} />
         </label>
         <div><button type="submit" class="primary" disabled={!addressOk}>{t("settings.save")}</button></div>
+        {#if ebusStale}<p class="banner" role="status">{t("app.stale_form")}</p>{/if}
         {@render message(ebusMessage)}
       </form>
     </Card>
@@ -486,6 +537,7 @@
         <div>
           <button type="submit" class="primary" disabled={!mqtt || mqttBusy || !mqttOk}>{t("settings.save")}</button>
         </div>
+        {#if mqttStale}<p class="banner" role="status">{t("app.stale_form")}</p>{/if}
         {@render message(mqttMessage)}
       </form>
     </Card>

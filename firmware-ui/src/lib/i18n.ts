@@ -10,6 +10,11 @@ const en = {
   "app.skip": "Skip to content",
   "app.language": "Language",
   "app.unreachable": "Cannot reach the adapter: {error}",
+  "app.new_firmware":
+    "The adapter runs a new firmware; this page is still the old one. Save your changes, then reload.",
+  "app.reload": "Reload",
+  "app.stale_form":
+    "The adapter restarted and this form has unsaved changes: its settings may have changed meanwhile. Save writes what the form shows.",
   "app.unknown_page": "Unknown page, showing the status.",
   "app.no_password": "No password is set: anyone on this network can change settings and install firmware.",
   "app.set_password": "Set a password",
@@ -367,6 +372,11 @@ const de: Record<MessageKey, string> = {
   "app.skip": "Zum Inhalt springen",
   "app.language": "Sprache",
   "app.unreachable": "Adapter nicht erreichbar: {error}",
+  "app.new_firmware":
+    "Der Adapter hat eine neue Firmware; diese Seite ist noch die alte. Änderungen speichern, dann neu laden.",
+  "app.reload": "Neu laden",
+  "app.stale_form":
+    "Der Adapter wurde neu gestartet und dieses Formular hat ungespeicherte Änderungen: seine Einstellungen können sich inzwischen geändert haben. Speichern schreibt, was das Formular zeigt.",
   "app.unknown_page": "Unbekannte Seite, der Status wird angezeigt.",
   "app.no_password": "Kein Passwort gesetzt: jeder in diesem Netz kann Einstellungen ändern und Firmware installieren.",
   "app.set_password": "Passwort setzen",

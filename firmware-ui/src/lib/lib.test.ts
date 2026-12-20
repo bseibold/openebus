@@ -173,3 +173,19 @@ describe("mqtt validation", () => {
     expect(validCaCert(`${b}\nA\n${e}\n${b}\nB\n${e}`)).toBe(false);
   });
 });
+
+describe("restart detection", () => {
+  it("tells a restart from request jitter", async () => {
+    const { bootTime, restarted } = await import("./restart");
+    const first = bootTime(1_000_000, 500);
+    expect(restarted(null, first)).toBe(false);
+    // 5 s later, uptime 5 s more, a slow answer: same boot
+    expect(restarted(first, bootTime(1_005_000, 502))).toBe(false);
+    // restarted 20 s later: uptime 3 s
+    expect(restarted(first, bootTime(1_020_000, 3))).toBe(true);
+    // restarted right after the page loaded, down for 10 s: the uptime is
+    // higher than before, the boot time still moved
+    const early = bootTime(1_000_000, 3);
+    expect(restarted(early, bootTime(1_030_000, 10))).toBe(true);
+  });
+});

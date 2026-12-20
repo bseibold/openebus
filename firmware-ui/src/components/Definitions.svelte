@@ -4,6 +4,7 @@
   import Card from "./Card.svelte";
   import { api, ApiError, type Definitions } from "../lib/api";
   import { device } from "../lib/device.svelte";
+  import { onRestart, trackDirty } from "../lib/restart.svelte";
   import { bytes } from "../lib/format";
   import { t, i18n } from "../lib/i18n.svelte";
 
@@ -23,6 +24,9 @@
   }
 
   onMount(load);
+  // a factory reset removes them all, a restart frees removed ones' space
+  onRestart(() => void load());
+  trackDirty("definitions", () => busy || !!files?.length);
 
   function fail(e: unknown) {
     if (e instanceof ApiError && e.status === 401) void device.refresh();

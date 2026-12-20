@@ -4,6 +4,7 @@
   import Card from "./Card.svelte";
   import { api, WaitError, type OwnerKeys } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
+  import { onRestart, trackDirty } from "../lib/restart.svelte";
 
   let keys = $state<OwnerKeys | null>(null);
   let id = $state("");
@@ -26,6 +27,8 @@
   }
 
   onMount(load);
+  onRestart(() => void load());
+  trackDirty("owner-keys", () => busy || id !== "" || name !== "");
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
