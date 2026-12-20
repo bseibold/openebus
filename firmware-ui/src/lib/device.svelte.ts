@@ -2,7 +2,7 @@
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { api, type Status } from "./api";
-import { bootTime, restarted as isRestart } from "./restart";
+import { bootOf, restarted as isRestart, type Boot } from "./restart";
 
 const INTERVAL_MS = 5000;
 
@@ -16,7 +16,7 @@ class Device {
   /** Forms with unsaved changes (see `trackDirty`). */
   private dirty = new SvelteSet<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
-  private bootAt: number | null = null;
+  private boot: Boot | null = null;
   private build: string | null = null;
 
   async refresh() {
@@ -24,10 +24,10 @@ class Device {
       const status = await api.status();
       this.status = status;
       this.error = null;
-      const bootAt = bootTime(Date.now(), status.uptime_secs);
+      const boot = bootOf(Date.now(), status.uptime_secs, status.boot_id);
       const build = `${status.firmware.version} ${status.firmware.build}`;
-      const restarted = isRestart(this.bootAt, bootAt);
-      this.bootAt = bootAt;
+      const restarted = isRestart(this.boot, boot);
+      this.boot = boot;
       if (this.build === null) this.build = build;
       else if (build !== this.build) this.newFirmware = true;
       // after the status, so who reacts to a restart sees the new one

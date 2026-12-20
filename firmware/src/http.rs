@@ -398,6 +398,28 @@ async fn close(socket: &mut TcpSocket<'_>) {
     .await;
 }
 
+/// Random number of this boot, drawn at the first status.
+fn boot_id() -> u64 {
+    use core::cell::Cell;
+    use openebus_device::hal::Random;
+    static ID: critical_section::Mutex<Cell<u64>> = critical_section::Mutex::new(Cell::new(0));
+    let id = critical_section::with(|cs| ID.borrow(cs).get());
+    if id != 0 {
+        return id;
+    }
+    let bytes = crate::hal::Esp.random16();
+    let new = u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ]) | 1;
+    critical_section::with(|cs| {
+        let cell = ID.borrow(cs);
+        if cell.get() == 0 {
+            cell.set(new);
+        }
+        cell.get()
+    })
+}
+
 fn status_info<'a>(
     wifi: &WifiManager,
     secure_boot: &'a openebus_device::secureboot::SecureBootState,
@@ -427,6 +449,7 @@ fn status_info<'a>(
         secure_boot,
         chip_signed: crate::image::chip_signed(),
         uptime_secs: Instant::now().as_secs(),
+        boot_id: boot_id(),
         ip: wifi.ip(),
         rssi: wifi.rssi(),
         free_heap,

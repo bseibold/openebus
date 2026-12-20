@@ -45,6 +45,8 @@ pub struct StatusInfo<'a> {
     /// running image by one of the chip's keys (`None` while pending).
     pub chip_signed: Option<bool>,
     pub uptime_secs: u64,
+    /// Random number of this boot: a restart changes it.
+    pub boot_id: u64,
     pub ip: Ipv4Addr,
     pub rssi: Option<i8>,
     pub free_heap: usize,
@@ -282,6 +284,7 @@ struct Json<'a> {
     firmware: JsonFirmware<'a>,
     board: &'a str,
     uptime_secs: u64,
+    boot_id: String,
     wifi: JsonWifi<'a>,
     memory: JsonMemory,
     config: openebus_api::Config,
@@ -498,6 +501,7 @@ pub fn status_json(info: &StatusInfo<'_>, extra: &StatusExtra<'_>) -> String {
         },
         board: info.board,
         uptime_secs: info.uptime_secs,
+        boot_id: format!("{:016x}", info.boot_id),
         wifi: JsonWifi {
             ssid: extra.ssid,
             ip: format!("{}", info.ip),
@@ -661,6 +665,7 @@ pub(crate) mod tests {
             secure_boot: &SecureBootState::off(),
             chip_signed: None,
             uptime_secs: 90061, // 1d 01:01:01
+            boot_id: 1,
             ip: Ipv4Addr::new(192, 168, 1, 50),
             rssi: Some(-61),
             free_heap: 1234,
@@ -740,6 +745,7 @@ pub(crate) mod tests {
             secure_boot: &SecureBootState::off(),
             chip_signed: None,
             uptime_secs: 0,
+            boot_id: 0x0123_4567_89ab_cdef,
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
             free_heap: 0,
@@ -819,6 +825,7 @@ pub(crate) mod tests {
             secure_boot: &SecureBootState::off(),
             chip_signed: None,
             uptime_secs: 5,
+            boot_id: 2,
             ip: Ipv4Addr::new(10, 0, 2, 136),
             rssi: Some(-50),
             free_heap: 1000,
@@ -888,6 +895,7 @@ pub(crate) mod tests {
             secure_boot: &SecureBootState::off(),
             chip_signed: None,
             uptime_secs: 0,
+            boot_id: 0x0123_4567_89ab_cdef,
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
             free_heap: 0,
@@ -972,6 +980,7 @@ pub(crate) mod tests {
             secure_boot,
             chip_signed: None,
             uptime_secs: 0,
+            boot_id: 0x0123_4567_89ab_cdef,
             ip: Ipv4Addr::UNSPECIFIED,
             rssi: None,
             free_heap: 0,
@@ -992,6 +1001,15 @@ pub(crate) mod tests {
             updates: Default::default(),
             rollback: Default::default(),
         }
+    }
+
+    #[test]
+    fn boot_id_in_status() {
+        let sb = SecureBootState::from_raw(&crate::secureboot::RawEfuse::BLANK);
+        let mut info = base_info(&sb);
+        info.boot_id = 0xabc;
+        let v: serde_json::Value = serde_json::from_str(&status_json(&info, &extra())).unwrap();
+        assert_eq!(v["boot_id"], "0000000000000abc");
     }
 
     #[test]

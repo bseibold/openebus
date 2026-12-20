@@ -8,7 +8,23 @@ export function bootTime(nowMs: number, uptimeSecs: number): number {
   return nowMs / 1000 - uptimeSecs;
 }
 
-/** The boot time moved: the adapter restarted between the two answers. */
-export function restarted(previous: number | null, current: number): boolean {
-  return previous !== null && Math.abs(current - previous) > RESTART_SLACK_S;
+/** What identifies one boot of the adapter: its random id (newer firmware) and its boot time. */
+export interface Boot {
+  id: string | null;
+  at: number;
+}
+
+/** The boot of the adapter as one status answer shows it (`id`: the status' `boot_id`, if it has one). */
+export function bootOf(nowMs: number, uptimeSecs: number, id?: string | null): Boot {
+  return { id: id ?? null, at: bootTime(nowMs, uptimeSecs) };
+}
+
+/**
+ * The adapter restarted between the two answers: its boot id changed, or, when either answer has no
+ * id (older firmware), its boot time moved. The id also catches two restarts less than the slack apart.
+ */
+export function restarted(previous: Boot | null, current: Boot): boolean {
+  if (previous === null) return false;
+  if (previous.id !== null && current.id !== null) return previous.id !== current.id;
+  return Math.abs(current.at - previous.at) > RESTART_SLACK_S;
 }

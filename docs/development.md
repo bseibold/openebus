@@ -148,7 +148,8 @@ HTTP to it (and, in `websocket.rs`, a real WebSocket client); `definitions.rs` b
 `testdata/definitions/wolf/cha.toml` as `openebus definitions build` does,
 `updates.rs` runs a small update server of its own and builds signed images
 with `openebus_image::synthetic`, `mqtt.rs` a small MQTT broker that records
-the packets of the client.
+the packets of the client. The status has a `boot_id` (random at every boot).
+The browser tests of the web interface are in `firmware-ui/e2e/` (see there).
 
 ## Firmware
 
@@ -293,7 +294,43 @@ npm run dev       # Vite dev server
 npm run format    # Prettier (CI: npm run format:check)
 npm run check     # type check
 npm test          # unit tests
+npm run e2e       # browser tests against the host simulator, see below
 ```
+
+#### Browser tests
+
+`firmware-ui/e2e/` has Playwright tests (Chromium) of the web interface against
+the [host simulator](#host-simulator): the real interface in a real browser on
+the device logic of the firmware. Every test starts a simulator of its own on a
+free port (`e2e/fixtures.ts`), so it begins with the adapter's factory state
+and no test depends on another. The simulator answers only what the adapter
+answers; a test that restarts the adapter does it with `POST /api/reboot`.
+Nothing is built by the tests, build first:
+
+```sh
+cargo build -p openebus-sim -p openebus-cli   # target/debug/ (OPENEBUS_BIN_DIR: elsewhere)
+cd firmware-ui
+npm ci && npm run build                       # dist/, what the simulator serves
+npx playwright install chromium               # once (CI: --with-deps)
+npm run e2e                                   # about a minute
+npx playwright test restart                   # one file
+```
+
+The global setup (`e2e/global-setup.ts`) makes the files the tests use with the
+workspace's tools: the definition file of `wolf/cha` (`openebus definitions
+build`) and a firmware update for the simulator, signed with a throwaway key
+(`sim-image`, a binary of `openebus-sim` that writes a synthetic image,
+`openebus image sign` and `publish`); the test of the new firmware serves it
+with a static server and starts the simulator with `--update-server` and
+`--firmware-key`. The simulator's restarts and the page's status poll (every
+5 s) set the pace of the restart tests.
+
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE=/path/to/chrome` runs another Chromium than
+the one Playwright installed (e.g. when the cached browser is of another
+version than `@playwright/test`; a `chrome-headless-shell` of the cache works).
+After a failure `npx playwright show-report` (CI: artifact `playwright-report`)
+and `npx playwright show-trace test-results/<test>/trace.zip` show what the
+browser saw.
 
 ### Boards
 

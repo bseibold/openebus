@@ -38,7 +38,7 @@ use openebus_device::auth::{ButtonError, Caller, Login};
 use openebus_device::config::Settings;
 use openebus_device::defs::{self, InstallOutcome, Source};
 use openebus_device::hal::mem::{MemSink, MemSlot};
-use openebus_device::hal::{Button, Clock};
+use openebus_device::hal::{Button, Clock, Random};
 use openebus_device::mqtt::{self, MqttSettingsError, MqttSettingsUpdate, MqttStatus};
 use openebus_device::ota::{Confirm, OtaError, OtaParams, Running};
 use openebus_device::ownerkeys::{OwnerKey, OwnerKeyError, Store};
@@ -98,6 +98,8 @@ pub struct Inner {
     /// An update installed it (there is a signature to check).
     installed: bool,
     signature: SignatureStatus,
+    /// Random number of this boot (the status shows it).
+    boot_id: u64,
     files: Rc<Files>,
     auto_button: bool,
     /// A press confirmed the waiting confirmation.
@@ -206,6 +208,7 @@ impl Sim {
             image,
             installed,
         } = boot;
+        let boot_id = u64::from_le_bytes(hal.random16()[..8].try_into().expect("8 bytes"));
         let inner = Inner {
             hal,
             settings: Settings::new(),
@@ -225,6 +228,7 @@ impl Sim {
             image,
             installed,
             signature: SignatureStatus::Unsigned,
+            boot_id,
             files,
             auto_button,
             pressed: Cell::new(false),
@@ -586,6 +590,7 @@ impl Platform<SimConn> for Sim {
                 secure_boot: &secure_boot,
                 chip_signed: None,
                 uptime_secs: self.0.hal.now_ms() / 1000,
+                boot_id: self.0.boot_id,
                 ip: std::net::Ipv4Addr::LOCALHOST,
                 rssi: None,
                 free_heap: 0,

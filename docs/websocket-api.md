@@ -280,6 +280,7 @@ and (at debug level) bus telegrams.
                                         "soft_disabled": false}}},
   "board": "eBUS Adapter Shield v5 (ESP32-C3)",
   "uptime_secs": 86400,
+  "boot_id": "9f3a61c27be40d15",
   "wifi": {"ssid": "home", "ip": "192.168.1.50", "rssi": -61},
   "memory": {"heap_free": 79944, "heap_total": 139264, "heap_peak": 83712,
              "stack_total": 85040, "stack_peak": 16404, "ram_total": 409600,
@@ -314,6 +315,11 @@ and (at debug level) bus telegrams.
               "last_result": null, "last_error": null, "available": null, "busy": null}
 }
 ```
+
+`boot_id` is a random number (16 hex digits) drawn at every boot: it differs
+after a restart, even one a few seconds after the previous. A client that sees
+it change knows the adapter restarted; `uptime_secs` alone leaves two quick
+restarts unnoticed. Firmware without the field has no `boot_id`.
 
 In `bus`, `send_failures` splits `sent_failed` by the final error of each
 request (after its retries; the names are the `result` error codes).

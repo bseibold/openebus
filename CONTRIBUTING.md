@@ -21,7 +21,9 @@ documentation under restrictive terms).
 
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (what CI runs)
 - firmware: `cd firmware && cargo clippy --release -- -D warnings && cargo build --release`
-- web interface: `cd firmware-ui && npm run format && npm run check && npm test`
+- web interface: `cd firmware-ui && npm run format && npm run check && npm test`; with `npm run build` and
+  `cargo build -p openebus-sim -p openebus-cli` done, also `npm run e2e` (browser
+  tests against the simulator, see [docs/development.md](docs/development.md#browser-tests))
 - Firmware changes that touch the bus need a test on real hardware, or a
   clear note that they are untested.
 

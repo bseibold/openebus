@@ -139,6 +139,8 @@ export interface Status {
   };
   board: string;
   uptime_secs: number;
+  /** Random per boot, differs after every restart (not in older firmware). */
+  boot_id?: string;
   wifi: { ssid: string | null; ip: string; rssi: number | null };
   memory: {
     heap_free: number;

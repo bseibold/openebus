@@ -175,17 +175,39 @@ describe("mqtt validation", () => {
 });
 
 describe("restart detection", () => {
-  it("tells a restart from request jitter", async () => {
-    const { bootTime, restarted } = await import("./restart");
-    const first = bootTime(1_000_000, 500);
+  it("tells a restart from request jitter by the boot time (no boot id)", async () => {
+    const { bootOf, restarted } = await import("./restart");
+    const first = bootOf(1_000_000, 500);
     expect(restarted(null, first)).toBe(false);
     // 5 s later, uptime 5 s more, a slow answer: same boot
-    expect(restarted(first, bootTime(1_005_000, 502))).toBe(false);
+    expect(restarted(first, bootOf(1_005_000, 502))).toBe(false);
     // restarted 20 s later: uptime 3 s
-    expect(restarted(first, bootTime(1_020_000, 3))).toBe(true);
+    expect(restarted(first, bootOf(1_020_000, 3))).toBe(true);
     // restarted right after the page loaded, down for 10 s: the uptime is
     // higher than before, the boot time still moved
-    const early = bootTime(1_000_000, 3);
-    expect(restarted(early, bootTime(1_030_000, 10))).toBe(true);
+    const early = bootOf(1_000_000, 3);
+    expect(restarted(early, bootOf(1_030_000, 10))).toBe(true);
+  });
+
+  it("uses the boot id when there is one", async () => {
+    const { bootOf, restarted } = await import("./restart");
+    const first = bootOf(1_000_000, 500, "aaaa");
+    expect(restarted(null, first)).toBe(false);
+    expect(restarted(first, bootOf(1_005_000, 505, "aaaa"))).toBe(false);
+    // the same id with a boot time that jumped (a slow answer): no restart
+    expect(restarted(first, bootOf(1_060_000, 505, "aaaa"))).toBe(false);
+    // a restart that the boot time cannot see: 5 s later, uptime 4 s
+    // (a second restart a few seconds after the first)
+    const quick = bootOf(1_000_000, 4, "aaaa");
+    expect(restarted(quick, bootOf(1_005_000, 4, "bbbb"))).toBe(true);
+    expect(restarted(quick, bootOf(1_005_000, 9, "aaaa"))).toBe(false);
+  });
+
+  it("falls back to the boot time when one side has no id", async () => {
+    const { bootOf, restarted } = await import("./restart");
+    // firmware updated from one without ids to one with: the restart moved the boot time
+    expect(restarted(bootOf(1_000_000, 500), bootOf(1_020_000, 3, "aaaa"))).toBe(true);
+    expect(restarted(bootOf(1_000_000, 500), bootOf(1_005_000, 505, "aaaa"))).toBe(false);
+    expect(restarted(bootOf(1_000_000, 500, "aaaa"), bootOf(1_020_000, 3))).toBe(true);
   });
 });
