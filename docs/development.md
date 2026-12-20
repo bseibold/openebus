@@ -73,6 +73,26 @@ be regenerated: `espsecure sign_data --version 2 --keyfile firmware/keys/test.pe
 --output openebus-image/tests/fixtures/synthetic.espsecure-signed.bin
 openebus-image/tests/fixtures/synthetic.bin`.
 
+### Host simulator
+
+`openebus-sim` runs the firmware's HTTP server and state on a TCP port of the
+host, for tests and for developing the web interface without an adapter:
+
+```sh
+cargo run -p openebus-sim -- --ui firmware-ui/dist   # http://127.0.0.1:8080
+```
+
+`--listen <addr>` changes the address, `--manual-button` stops the simulated
+owner from pressing the button by itself. Real, with the device crate's own
+logic on an in-memory "flash": login, password and sessions, settings, owner
+keys (adding one needs the button: confirmed by the simulated owner, or in
+tests by `Handle::press_button`), the status (board `sim`). A reboot
+(`POST /api/reboot`) drops all connections and sessions and loads the state
+from the same storage again. Stubs, to be replaced step by step: values,
+devices, definitions, updates, MQTT, WiFi, firmware upload and the WebSocket
+API (each is marked `// sim: not simulated yet` in `openebus-sim/src/sim.rs`).
+Its tests (`openebus-sim/tests/`) speak real HTTP to it.
+
 ## Firmware
 
 ```sh

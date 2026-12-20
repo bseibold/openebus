@@ -73,6 +73,7 @@ The split is deliberate:
 | `openebus-cli` | command line tool `openebus` | no | host |
 | `ebus-decode` | decoding of telegram data into named values with TOML definitions | no | host |
 | `definitions` | device definition library (TOML, one file per device type) | – | data |
+| `openebus-sim` | host simulator of the adapter: the firmware's HTTP server and state on a TCP port, over an in-memory HAL | no (tokio) | host; tests, web interface development |
 | `openebus-daemon` | daemon with HTTP API, web UI and plugins (InfluxDB, MQTT, polling) | no | host |
 | `hardware` | KiCad schematic sketches for own adapter designs | – | – |
 
