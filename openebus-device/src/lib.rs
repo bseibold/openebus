@@ -13,9 +13,11 @@
 //! - [`rollback`]: trial of a new firmware, rollback decisions
 //! - [`rtcmem`]: tagged entries in the memory that survives resets
 //! - [`selfcheck`]: signature check of the running image
-//! - [`config`]: settings storage
+//! - [`hal`]: the traits for what the hardware provides (storage, clock, ...)
+//! - [`config`]: settings: state, loading and saving
 //! - [`status`]: status page and status JSON
-//! - [`auth`]: password hashing and checking
+//! - [`auth`]: password hashing and checking, login state
+//! - [`ownerkeys`]: owner keys and the trusted key lists
 //! - [`console`]: serial console
 //! - [`image`]: partition table and app image size
 //! - [`leds`]: what the status LEDs show
@@ -33,6 +35,7 @@ pub mod config;
 pub mod console;
 pub mod defs;
 pub mod driver;
+pub mod hal;
 pub mod http;
 pub mod httpclient;
 pub mod image;

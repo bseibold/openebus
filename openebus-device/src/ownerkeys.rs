@@ -11,7 +11,13 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::fmt::Write as _;
+
+use critical_section::Mutex;
+use log::{info, warn};
+
+use crate::hal::{Key, Storage};
 
 /// Number of owner key slots.
 pub const SLOTS: usize = 3;
@@ -186,6 +192,120 @@ impl OwnerKeys {
     }
 }
 
+/// The keys a device trusts: the compiled-in keys and the owner keys, for
+/// uploads, server updates and the boot self-check. Adding an owner key over
+/// the network needs the button (`server.rs`); the console adds without
+/// (physical access already).
+pub struct Store {
+    owner: Mutex<RefCell<OwnerKeys>>,
+    /// The compiled-in keys (key ids) and their names.
+    compiled: &'static [[u8; 32]],
+    names: &'static [&'static str],
+    /// The compiled-in keys for device definitions.
+    definitions: &'static [[u8; 32]],
+}
+
+impl Store {
+    pub const fn new(
+        compiled: &'static [[u8; 32]],
+        names: &'static [&'static str],
+        definitions: &'static [[u8; 32]],
+    ) -> Self {
+        Self {
+            owner: Mutex::new(RefCell::new(OwnerKeys::new())),
+            compiled,
+            names,
+            definitions,
+        }
+    }
+
+    /// Loads the owner keys (before the self-check runs).
+    pub async fn load(&self, hal: &impl Storage) {
+        if let Some(text) = hal.get_str(Key::OwnerKeys).await {
+            let keys = OwnerKeys::parse(&text);
+            for (slot, key) in keys.iter() {
+                info!("owner key {slot}: {}", key.name);
+            }
+            critical_section::with(|cs| *self.owner.borrow_ref_mut(cs) = keys);
+        }
+    }
+
+    async fn save(hal: &impl Storage, keys: &OwnerKeys) -> Result<(), &'static str> {
+        let text = keys.to_text();
+        let result = if text.is_empty() {
+            hal.delete(Key::OwnerKeys).await
+        } else {
+            hal.set_str(Key::OwnerKeys, text.as_str()).await
+        };
+        result.map_err(|_| {
+            warn!("owner keys: could not save");
+            "could not save the owner keys"
+        })
+    }
+
+    /// The owner keys.
+    pub fn owner_keys(&self) -> Vec<(usize, OwnerKey)> {
+        critical_section::with(|cs| {
+            self.owner
+                .borrow_ref(cs)
+                .iter()
+                .map(|(slot, k)| (slot, k.clone()))
+                .collect()
+        })
+    }
+
+    /// The trusted key ids: compiled-in, then one per owner slot.
+    pub fn keys(&self) -> Vec<[u8; 32]> {
+        critical_section::with(|cs| self.owner.borrow_ref(cs).trusted(self.compiled))
+    }
+
+    /// The key ids trusted for device definitions: the compiled-in
+    /// definitions keys, then the owner keys (an owner may sign definitions
+    /// of their own).
+    pub fn definitions_keys(&self) -> Vec<[u8; 32]> {
+        critical_section::with(|cs| self.owner.borrow_ref(cs).trusted(self.definitions))
+    }
+
+    /// Names in the order of [`Self::keys`].
+    pub fn names(&self) -> Vec<String> {
+        critical_section::with(|cs| self.owner.borrow_ref(cs).trusted_names(self.names))
+    }
+
+    /// Calls `f` with [`Self::keys`] and [`Self::names`] as slices.
+    pub fn with_keys<R>(&self, f: impl FnOnce(&[[u8; 32]], &[&str]) -> R) -> R {
+        let (ids, names) = (self.keys(), self.names());
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        f(&ids, &names)
+    }
+
+    /// Whether `id` could be added now (the slot it would get).
+    pub fn check_add(&self, id: &[u8; 32], name: &str) -> Result<usize, OwnerKeyError> {
+        critical_section::with(|cs| self.owner.borrow_ref(cs).check_add(id, name, self.compiled))
+    }
+
+    /// Trusts an owner key (the caller made sure the owner confirmed it).
+    pub async fn add(&self, hal: &impl Storage, id: [u8; 32], name: &str) -> Result<usize, String> {
+        let mut keys = critical_section::with(|cs| self.owner.borrow_ref(cs).clone());
+        let slot = keys
+            .add(id, name, self.compiled)
+            .map_err(|e| String::from(e.message()))?;
+        Self::save(hal, &keys).await.map_err(String::from)?;
+        critical_section::with(|cs| *self.owner.borrow_ref_mut(cs) = keys);
+        warn!("owner key added in slot {slot}: {name}");
+        Ok(slot)
+    }
+
+    /// No longer trusts the owner key in `slot`.
+    pub async fn remove(&self, hal: &impl Storage, slot: usize) -> Result<OwnerKey, String> {
+        let mut keys = critical_section::with(|cs| self.owner.borrow_ref(cs).clone());
+        let key = keys.remove(slot).map_err(|e| String::from(e.message()))?;
+        Self::save(hal, &keys).await.map_err(String::from)?;
+        critical_section::with(|cs| *self.owner.borrow_ref_mut(cs) = keys);
+        warn!("owner key removed from slot {slot}: {}", key.name);
+        Ok(key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +370,79 @@ mod tests {
         // garbage lines are skipped
         let mixed = alloc::format!("{text}junk\n9 {} far\n0 zz name\n", "cc".repeat(32));
         assert_eq!(OwnerKeys::parse(&mixed), k);
+    }
+
+    mod store {
+        use embassy_futures::block_on;
+
+        use super::*;
+        use crate::hal::mem::Mem;
+
+        static COMPILED: [[u8; 32]; 1] = COMPILED_IDS;
+        static NAMES: [&str; 1] = ["official"];
+        static DEFINITIONS: [[u8; 32]; 1] = [[0x22; 32]];
+        const COMPILED_IDS: [[u8; 32]; 1] = [[0x11; 32]];
+
+        fn store() -> Store {
+            Store::new(&COMPILED, &NAMES, &DEFINITIONS)
+        }
+
+        #[test]
+        fn add_persists_and_reloads() {
+            let hal = Mem::new();
+            let keys = store();
+            assert_eq!(keys.check_add(&A, "mine"), Ok(0));
+            assert_eq!(block_on(keys.add(&hal, A, "mine")), Ok(0));
+            assert_eq!(block_on(keys.add(&hal, B, "other")), Ok(1));
+            assert_eq!(hal.text(Key::OwnerKeys).unwrap(), keys_text(&keys));
+            let reloaded = store();
+            block_on(reloaded.load(&hal));
+            assert_eq!(reloaded.owner_keys(), keys.owner_keys());
+            assert_eq!(reloaded.keys(), [[0x11; 32], A, B, [0; 32]]);
+            assert_eq!(reloaded.definitions_keys()[0], [0x22; 32]);
+            assert_eq!(reloaded.names()[0], "official");
+            assert_eq!(reloaded.names()[1], "owner: mine");
+            reloaded.with_keys(|ids, names| assert_eq!(ids.len(), names.len()));
+        }
+
+        fn keys_text(store: &Store) -> String {
+            critical_section::with(|cs| store.owner.borrow_ref(cs).to_text())
+        }
+
+        #[test]
+        fn remove_persists_and_last_one_deletes_the_entry() {
+            let hal = Mem::new();
+            let keys = store();
+            block_on(keys.add(&hal, A, "mine")).unwrap();
+            let removed = block_on(keys.remove(&hal, 0)).unwrap();
+            assert_eq!(removed.id, A);
+            assert!(keys.owner_keys().is_empty());
+            assert_eq!(hal.text(Key::OwnerKeys), None);
+            let reloaded = store();
+            block_on(reloaded.load(&hal));
+            assert!(reloaded.owner_keys().is_empty());
+            assert!(block_on(keys.remove(&hal, 0)).is_err());
+        }
+
+        #[test]
+        fn compiled_and_duplicate_keys_are_refused() {
+            let hal = Mem::new();
+            let keys = store();
+            assert!(block_on(keys.add(&hal, [0x11; 32], "dup")).is_err());
+            block_on(keys.add(&hal, A, "mine")).unwrap();
+            assert!(block_on(keys.add(&hal, A, "again")).is_err());
+        }
+
+        #[test]
+        fn storage_failure_is_reported_and_nothing_changes() {
+            let hal = Mem::new();
+            hal.fail_writes.set(true);
+            let keys = store();
+            assert_eq!(
+                block_on(keys.add(&hal, A, "mine")),
+                Err(String::from("could not save the owner keys"))
+            );
+            assert!(keys.owner_keys().is_empty());
+        }
     }
 }

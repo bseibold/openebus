@@ -16,6 +16,7 @@ pub mod console;
 pub mod defs;
 pub mod factory;
 pub mod flashmap;
+pub mod hal;
 pub mod http;
 pub mod hwsha;
 pub mod image;

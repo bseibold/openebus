@@ -100,20 +100,6 @@ impl Connection for Conn<'_> {
     }
 }
 
-impl server::Caller for auth::Caller {
-    fn authorized(&self) -> bool {
-        auth::Caller::authorized(self)
-    }
-
-    fn session(&self) -> Option<(session::Id, session::Info)> {
-        self.session
-    }
-
-    fn basic(&self) -> bool {
-        self.basic
-    }
-}
-
 /// The adapter, as the HTTP server sees it.
 pub struct Firmware {
     wifi: &'static WifiManager,

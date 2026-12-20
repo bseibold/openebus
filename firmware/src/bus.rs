@@ -489,7 +489,7 @@ pub async fn run(mut tx_pin: Option<AnyPin<'static>>) {
             RX.receive(),
             next_request,
             Timer::after_micros(wait_us),
-            config::CHANGED.wait(),
+            config::changed().wait(),
         )
         .await
         {

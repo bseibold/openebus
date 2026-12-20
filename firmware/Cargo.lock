@@ -2028,8 +2028,11 @@ name = "openebus-device"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "critical-section",
  "ebus-decode",
  "ebus-protocol",
+ "embassy-futures",
+ "embassy-sync 0.8.0",
  "embedded-io-async 0.7.0",
  "log",
  "md-5",
